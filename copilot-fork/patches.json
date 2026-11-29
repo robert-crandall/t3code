@@ -60,7 +60,7 @@
       "title": "fix(provider-acp): retire Copilot tasks when their runtime ends",
       "status": "integrated",
       "reviewedHeadSha": "5bdcc10f12fd0cea65ebb4c05c19f7da601aff02",
-      "notes": "Scopes Copilot subagent attribution per runtime WeakMap and terminalizes runtime-owned subagents when the Copilot process exits; preserved Copilot 1.0.114+ agentId delta, toolIdentityByCallId routing, and replay sourceRuntime normalization (8734e6e52c)."
+      "notes": "Scopes Copilot subagent attribution per runtime WeakMap and terminalizes runtime-owned subagents when the Copilot process exits; preserved Copilot 1.0.114+ agentId delta, toolIdentityByCallId routing, and replay sourceRuntime normalization (8734e6e52c). Auto-closed upstream on 2026-11-29 by conflict-window bot; retained cleanly in fork."
     },
     {
       "pr": 24740,
@@ -157,7 +157,7 @@
       "url": "https://github.com/pingdotgg/t3code/pull/33683",
       "title": "fix(acp-registry): ACP v2 agent prompt handling + state updates",
       "status": "skipped",
-      "reviewedHeadSha": "270925a2878fb9cbbf43e6fa5981a1d722a7ab05",
+      "reviewedHeadSha": "7ff794fb9a8dd9e6376e47658d27ccf58055cffe",
       "skipReason": "Unresolved Major review defect: enabling followAgentWorkState unconditionally merges distinct mid-turn user_message events into one prompt bubble."
     },
     {
@@ -501,7 +501,7 @@
       "url": "https://github.com/pingdotgg/t3code/pull/43315",
       "title": "fix(provider-acp): Stop during outcome-failure resume settles instead of timing out",
       "status": "skipped",
-      "reviewedHeadSha": "5dc12331d0c3d481a00f22f5b31ed97e684b8f53",
+      "reviewedHeadSha": "1f5b8299f2bfbb88263ef67d2a0c06117b9dc288",
       "skipReason": "Unvouched (+475/-59) watchPromptOutcome resumeWith state-machine change with 3 unresolved Major review findings on terminal settlement and unacknowledged steers."
     },
     {
@@ -524,7 +524,7 @@
       "pr": 43728,
       "title": "fix(server): stop injecting fake SSH_CONNECTION into Antigravity 1.5.17+ sessions",
       "url": "https://github.com/pingdotgg/t3code/pull/43728",
-      "reviewedHeadSha": "5fb45d434df2b254a021417408dbda50ab257489",
+      "reviewedHeadSha": "5fb45d434d49e7988e11df80f26460afd75a8b12",
       "status": "skipped",
       "skipReason": "Antigravity 1.5.17+ SSH_CONNECTION workaround (takeover:blocked) unrelated to Copilot ACP."
     },
@@ -532,7 +532,7 @@
       "pr": 41982,
       "title": "fix(server): Antigravity 1.5.16 Google sign-ins stay in profile storage",
       "url": "https://github.com/pingdotgg/t3code/pull/41982",
-      "reviewedHeadSha": "02f8fd0c52686742b3cd528b29b252095dbab08f",
+      "reviewedHeadSha": "02f8fd0c52aec2cd4d60db08078dbcd444a2ecaf",
       "status": "skipped",
       "skipReason": "Antigravity 1.5.16 Google sign-in profile storage workaround (takeover:blocked) unrelated to Copilot ACP."
     },
@@ -540,7 +540,7 @@
       "pr": 39452,
       "title": "fix(server): pause Antigravity prompt inactivity timeout during live schedule timers",
       "url": "https://github.com/pingdotgg/t3code/pull/39452",
-      "reviewedHeadSha": "734ab1e7aa56d9d5eb76e830f2704e0f049b465b",
+      "reviewedHeadSha": "734ab1e7aa482318bfc40955e7c947594e6a5ee5",
       "status": "skipped",
       "skipReason": "Large (+863/-0) Antigravity-only schedule timer inactivity timeout change unrelated to Copilot ACP."
     },
@@ -548,7 +548,7 @@
       "pr": 39450,
       "title": "fix(server): reconcile canceled Antigravity background commands at turn settlement",
       "url": "https://github.com/pingdotgg/t3code/pull/39450",
-      "reviewedHeadSha": "902703d643ca3ba73884be1c591bc557206bb0e2",
+      "reviewedHeadSha": "902703d6433e5f24ca068dd7f79687749a5f3a94",
       "status": "skipped",
       "skipReason": "Conflicting (+1017/-2) Antigravity-only background command settlement refactor unrelated to Copilot ACP."
     },
@@ -564,7 +564,7 @@
       "pr": 43150,
       "title": "fix(acp): a steered Antigravity turn keeps the answer to the earlier prompt visible",
       "url": "https://github.com/pingdotgg/t3code/pull/43150",
-      "reviewedHeadSha": "b67a6dc9f9a23a9fa20e0d4a46c8e454a1be7b78",
+      "reviewedHeadSha": "b67a6dc9f9f78749979d0437925f5007d6d09ea4",
       "status": "skipped",
       "skipReason": "Antigravity steersWithPrompt final_answer heuristic with unresolved review feedback; Copilot ACP does not use steersWithPrompt."
     },
@@ -604,7 +604,7 @@
       "pr": 40407,
       "title": "fix(antigravity): a long turn is no longer stopped after 15 minutes",
       "url": "https://github.com/pingdotgg/t3code/pull/40407",
-      "reviewedHeadSha": "492fcd4027556173ca5b642da928901db783553e",
+      "reviewedHeadSha": "492fcd402787107845c14ca8f700e222f5227c2c",
       "status": "skipped",
       "skipReason": "Antigravity-only 15-minute turn timeout change unrelated to Copilot ACP."
     },
@@ -712,7 +712,72 @@
       "reviewedHeadSha": "95cafe81446a6dc31358a184c5366ce5b1207a20",
       "status": "skipped",
       "skipReason": "Passes --dangerously-allow-all-scripts to npm 12 global installs (flagged Needs Human Approval for supply-chain risk and Major review finding on npm_config_prefix hiding global npmrc script policy); Copilot CLI does not rely on npm 12 global install scripts."
+    },
+    {
+      "pr": 45286,
+      "title": "fix(acp-registry): / menu lists commands an agent advertises after the first half second",
+      "url": "https://github.com/pingdotgg/t3code/pull/45286",
+      "reviewedHeadSha": "df3aa5aba101318c129da60b9b3f30d2969f1f3e",
+      "forkCommits": ["a0f9194fde"],
+      "status": "integrated",
+      "notes": "Raises COMMAND_ADVERTISEMENT_GRACE in packages/provider-acp-registry/src/server/probe.ts from 500ms to 5s (matching MODEL_ADVERTISEMENT_GRACE) while resolving immediately via Deferred when available_commands_update arrives, so ACP Registry agents like Copilot CLI with many skills on disk keep their / commands and $ skills when startup advertisement exceeds 500ms."
+    },
+    {
+      "pr": 45060,
+      "title": "fix(provider-acp): multi-line and scripted acp-mcp-call fallbacks render html_render inline",
+      "url": "https://github.com/pingdotgg/t3code/pull/45060",
+      "reviewedHeadSha": "fb1d777ea5546c32dc017576d4dfd7ca90c3df43",
+      "status": "skipped",
+      "skipReason": "Large (+949/-33, size:XL, vouch:unvouched, takeover:blocked) acp-mcp-call shell/file-extraction parser with rejected proof and multiple open review defects."
+    },
+    {
+      "pr": 45176,
+      "title": "feat(antigravity): read plan usage limits over ACP",
+      "url": "https://github.com/pingdotgg/t3code/pull/45176",
+      "reviewedHeadSha": "df9e748eb8af831f3f17073a1d405e1b5a80be38",
+      "status": "skipped",
+      "skipReason": "Draft Antigravity-only feature (+1383/-38, vouch:unvouched) reading plan usage limits; unrelated to Copilot ACP."
+    },
+    {
+      "pr": 44749,
+      "title": "fix(acp): a steer while the agent waits on a question queues as a follow-up",
+      "url": "https://github.com/pingdotgg/t3code/pull/44749",
+      "reviewedHeadSha": "aa2c6eaa053e6b27fd0a802f6f07ac7a74cdb567",
+      "status": "skipped",
+      "skipReason": "Antigravity steersWithPrompt-only path (+69/-1) unused by Copilot ACP, with open TOCTOU lock-window review comment on pendingRuntimeRequests."
+    },
+    {
+      "pr": 45090,
+      "title": "fix(server): Grok runs in its agent scope on Linux instead of the server's unit",
+      "url": "https://github.com/pingdotgg/t3code/pull/45090",
+      "reviewedHeadSha": "da7aac3868b92822935d4621e4017dfeeffd6cf1",
+      "status": "skipped",
+      "skipReason": "Grok-only Linux cgroup scope fix (+53/-12) gated on ownDescendantProcessGroups (only enabled in provider-grok, unused by Copilot ACP)."
+    },
+    {
+      "pr": 45318,
+      "title": "fix(acp): stop mid-turn steers from wedging sessions with open questions",
+      "url": "https://github.com/pingdotgg/t3code/pull/45318",
+      "reviewedHeadSha": "e7cc396835b748a3202c67e68c6425401525e8c9",
+      "status": "skipped",
+      "skipReason": "Unvouched steersWithPrompt-only duplicate of #44749 (+197/-5) unused by Copilot ACP, with open Major test-verification review finding."
+    },
+    {
+      "pr": 45405,
+      "title": "fix(acp): instructions are no longer resent after re-attach, and return after a silent summary",
+      "url": "https://github.com/pingdotgg/t3code/pull/45405",
+      "reviewedHeadSha": "04f2ea66622a0396365c289c2bf4465499ecf3b7",
+      "status": "skipped",
+      "skipReason": "Unvouched, takeover:blocked (+503/-11) ACP instruction re-attach refactor with 8 review findings and overlap with integrated #24740."
+    },
+    {
+      "pr": 40674,
+      "title": "fix(acp-registry): Devin /compact waits for Devin to finish compacting",
+      "url": "https://github.com/pingdotgg/t3code/pull/40674",
+      "reviewedHeadSha": "410e19872c0767817c81fc57ae69e96d5dadb404",
+      "status": "skipped",
+      "skipReason": "Unvouched Devin-only /compact extension handler (+240/-2) unrelated to Copilot ACP."
     }
   ],
-  "lastAuditedAt": "2026-11-28T15:22:28Z"
+  "lastAuditedAt": "2026-11-29T15:11:10Z"
 }
