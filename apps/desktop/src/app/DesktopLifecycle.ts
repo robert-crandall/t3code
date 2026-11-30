@@ -234,9 +234,20 @@ export const make = DesktopLifecycle.of({
       // Startup already acted on the app link that launched it; passing it on replays it.
       const appLinkPrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}:`;
       const args = yield* HostProcess.Arguments;
+      const executablePath = yield* HostProcess.ExecutablePath;
+      const launcherPath =
+        environment.platform === "linux" && environment.isPackaged
+          ? environment.desktopLauncherPath
+          : Option.none();
       yield* electronApp.relaunch({
-        execPath: yield* HostProcess.ExecutablePath,
-        args: args.slice(1).filter((arg) => !arg.toLowerCase().startsWith(appLinkPrefix)),
+        execPath: Option.getOrElse(launcherPath, () => executablePath),
+        args: args
+          .slice(1)
+          .filter(
+            (arg) =>
+              !arg.toLowerCase().startsWith(appLinkPrefix) &&
+              !(Option.isSome(launcherPath) && arg === environment.appPath),
+          ),
       });
       yield* electronApp.exit(0);
     }).pipe(
