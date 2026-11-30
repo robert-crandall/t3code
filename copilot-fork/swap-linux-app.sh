@@ -31,6 +31,7 @@ INSTALL_PARENT="$HOME/.local/opt"
 TARGET_DIR="$INSTALL_PARENT/t3code"
 STATE_DIR="$HOME/.local/state/t3code-custom"
 LOCK_FILE="$STATE_DIR/linux-desktop-swap.lock"
+RUN_LOCK_FILE="$STATE_DIR/linux-desktop-run.lock"
 SEEDED_MARKER="$STATE_DIR/linux-desktop-seeded-pure-client"
 LAUNCHER_BIN="$HOME/.local/bin/t3code-desktop"
 DESKTOP_FILE="$HOME/.local/share/applications/T3 Code.desktop"
@@ -54,25 +55,32 @@ install_desktop_integration() {
   fi
 
   local swap_script="$SCRIPT_DIR/swap-linux-app.sh"
+  local swap_script_q
+  swap_script_q="'$(printf '%s' "$swap_script" | sed "s/'/'\\\\''/g")'"
   local launcher_tmp="${LAUNCHER_BIN}.$$.tmp"
-  cat > "$launcher_tmp" <<EOF_LAUNCHER
-#!/usr/bin/env sh
-if [ -d "\$HOME/.local/state/t3code-custom/staged/linux-unpacked" ] && [ -x "$swap_script" ]; then
-  "$swap_script" >/dev/null 2>&1 || true
-elif command -v flock >/dev/null 2>&1 && [ -f "\$HOME/.local/state/t3code-custom/linux-desktop-swap.lock" ]; then
-  flock -s "\$HOME/.local/state/t3code-custom/linux-desktop-swap.lock" true 2>/dev/null || true
+  {
+    printf '#!/usr/bin/env sh\nSWAP_SCRIPT=%s\n' "$swap_script_q"
+    cat <<'EOF_LAUNCHER'
+STATE_DIR="$HOME/.local/state/t3code-custom"
+RUN_LOCK="$STATE_DIR/linux-desktop-run.lock"
+mkdir -p "$STATE_DIR"
+if [ -d "$STATE_DIR/staged/linux-unpacked" ] && [ -x "$SWAP_SCRIPT" ]; then
+  "$SWAP_SCRIPT" >/dev/null 2>&1 || true
 fi
-export T3CODE_DESKTOP_LAUNCHER_PATH="\$HOME/.local/bin/t3code-desktop"
+export T3CODE_DESKTOP_LAUNCHER_PATH="$HOME/.local/bin/t3code-desktop"
+exec flock -s -o -- "$RUN_LOCK" sh -c '
 SANDBOX_FLAG=""
-if [ "\$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = "1" ] || \\
-   [ "\$(cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null || echo 1)" = "0" ]; then
-  SANDBOX_BIN="\$HOME/.local/opt/t3code/chrome-sandbox"
-  if [ ! -u "\$SANDBOX_BIN" ] || [ "\$(stat -c %u "\$SANDBOX_BIN" 2>/dev/null || echo 1)" != "0" ]; then
+if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = "1" ] || \
+   [ "$(cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null || echo 1)" = "0" ]; then
+  SANDBOX_BIN="$HOME/.local/opt/t3code/chrome-sandbox"
+  if [ ! -u "$SANDBOX_BIN" ] || [ "$(stat -c %u "$SANDBOX_BIN" 2>/dev/null || echo 1)" != "0" ]; then
     SANDBOX_FLAG="--no-sandbox"
   fi
 fi
-exec "\$HOME/.local/opt/t3code/t3code" \${SANDBOX_FLAG:+"\$SANDBOX_FLAG"} "\$@"
+exec "$HOME/.local/opt/t3code/t3code" ${SANDBOX_FLAG:+"$SANDBOX_FLAG"} "$@"
+' sh "$@"
 EOF_LAUNCHER
+  } > "$launcher_tmp"
   chmod +x "$launcher_tmp"
   mv "$launcher_tmp" "$LAUNCHER_BIN"
 
@@ -94,43 +102,9 @@ EOF_DESKTOP
   chmod +x "$desktop_tmp"
   mv "$desktop_tmp" "$DESKTOP_FILE"
   update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
-
-  # One-time pure-client default when t3code.service owns ~/.t3/userdata so the Desktop app
-  # does not compete for SQLite or port 3773. Tracked via a marker because DesktopAppSettings
-  # omits localEnvironmentEnabled when a user later re-enables the default true value.
-  if [[ ! -f "$SEEDED_MARKER" && -f "$HOME/.config/systemd/user/t3code.service" ]]; then
-    mkdir -p "$HOME/.t3/userdata"
-    if node -e '
-const fs = require("node:fs");
-const pathMod = require("node:path");
-const p = process.env.HOME + "/.t3/userdata/desktop-settings.json";
-let targetPath = p;
-try {
-  targetPath = fs.realpathSync(p);
-} catch {
-  if (fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) {
-    targetPath = pathMod.resolve(pathMod.dirname(p), fs.readlinkSync(p));
-    fs.mkdirSync(pathMod.dirname(targetPath), { recursive: true });
-  }
-}
-let data = {};
-if (fs.existsSync(targetPath)) {
-  const parsed = JSON.parse(fs.readFileSync(targetPath, "utf8"));
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) process.exit(0);
-  data = parsed;
-}
-if (typeof data.localEnvironmentEnabled === "boolean") process.exit(0);
-data.localEnvironmentEnabled = false;
-const tmp = `${targetPath}.${process.pid}.tmp`;
-fs.writeFileSync(tmp, JSON.stringify(data) + "\n", { mode: 0o600 });
-fs.renameSync(tmp, targetPath);
-'; then
-      : > "$SEEDED_MARKER"
-    fi
-  fi
 }
 
-exec 9>"$LOCK_FILE"
+exec 9>>"$LOCK_FILE"
 flock -x 9
 
 if [[ -n "$STAGE_FROM" ]]; then
@@ -160,7 +134,8 @@ if [[ ! -x "$STAGED_APP/t3code" ]]; then
   exit 1
 fi
 
-if is_target_running; then
+exec 8>>"$RUN_LOCK_FILE"
+if ! flock -x -n 8 || is_target_running; then
   if [[ -x "$TARGET_DIR/t3code" ]]; then
     install_desktop_integration
   fi
@@ -197,3 +172,37 @@ else
 fi
 
 install_desktop_integration
+
+# One-time pure-client default when t3code.service owns ~/.t3/userdata so the Desktop app
+# does not compete for SQLite or port 3773. Only runs here (while holding the exclusive
+# run lock and after verifying Desktop is stopped) so a running instance cannot overwrite it.
+if [[ ! -f "$SEEDED_MARKER" && -f "$HOME/.config/systemd/user/t3code.service" ]]; then
+  mkdir -p "$HOME/.t3/userdata"
+  if node -e '
+const fs = require("node:fs");
+const pathMod = require("node:path");
+const p = process.env.HOME + "/.t3/userdata/desktop-settings.json";
+let targetPath = p;
+try {
+  targetPath = fs.realpathSync(p);
+} catch {
+  if (fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    targetPath = pathMod.resolve(pathMod.dirname(p), fs.readlinkSync(p));
+    fs.mkdirSync(pathMod.dirname(targetPath), { recursive: true });
+  }
+}
+let data = {};
+if (fs.existsSync(targetPath)) {
+  const parsed = JSON.parse(fs.readFileSync(targetPath, "utf8"));
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) process.exit(0);
+  data = parsed;
+}
+if (typeof data.localEnvironmentEnabled === "boolean") process.exit(0);
+data.localEnvironmentEnabled = false;
+const tmp = `${targetPath}.${process.pid}.tmp`;
+fs.writeFileSync(tmp, JSON.stringify(data) + "\n", { mode: 0o600 });
+fs.renameSync(tmp, targetPath);
+'; then
+    : > "$SEEDED_MARKER"
+  fi
+fi
