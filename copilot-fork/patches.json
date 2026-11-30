@@ -506,19 +506,19 @@
     },
     {
       "pr": 44206,
-      "title": "fix(server): a cancelled ACP turn start no longer strands the session",
+      "title": "fix(server): a cancelled ACP turn start no longer breaks a thread",
       "url": "https://github.com/pingdotgg/t3code/pull/44206",
-      "reviewedHeadSha": "195eedbfbf42b1f1d92576fa072e4aed248ffff5",
+      "reviewedHeadSha": "e891c670d250ed64ba680a168c308c75c201a477",
       "status": "skipped",
-      "skipReason": "Unvouched <1-day-old ACP mid-turn steer PR with 4 open review findings including a Major steerWithPrompt message-order data integrity bug."
+      "skipReason": "Large (+871/-53, size:L, vouch:unvouched, CONFLICTING) ACP turn-start cancellation refactor touching adapter.ts and OrchestrationEngine.ts."
     },
     {
       "pr": 43675,
       "title": "fix(antigravity): isolate per-session app-data directories so concurrent threads stop resuming each other",
       "url": "https://github.com/pingdotgg/t3code/pull/43675",
-      "reviewedHeadSha": "a58dd5e4f48140b9fb709d951a0af647d88d6b93",
+      "reviewedHeadSha": "94d0d9413e5c69f1f16590c410f2c3a53a03ba3e",
       "status": "skipped",
-      "skipReason": "Large (+2540/-202, takeover:blocked) Antigravity-only app-data directory isolation unrelated to Copilot ACP."
+      "skipReason": "Large (+2526/-186, takeover:blocked, needs-rebase) Antigravity-only app-data directory isolation unrelated to Copilot ACP."
     },
     {
       "pr": 43728,
@@ -719,16 +719,16 @@
       "url": "https://github.com/pingdotgg/t3code/pull/45286",
       "reviewedHeadSha": "df3aa5aba101318c129da60b9b3f30d2969f1f3e",
       "forkCommits": ["a0f9194fde"],
-      "status": "integrated",
-      "notes": "Raises COMMAND_ADVERTISEMENT_GRACE in packages/provider-acp-registry/src/server/probe.ts from 500ms to 5s (matching MODEL_ADVERTISEMENT_GRACE) while resolving immediately via Deferred when available_commands_update arrives, so ACP Registry agents like Copilot CLI with many skills on disk keep their / commands and $ skills when startup advertisement exceeds 500ms."
+      "status": "merged_upstream",
+      "notes": "Raises COMMAND_ADVERTISEMENT_GRACE in packages/provider-acp-registry/src/server/probe.ts from 500ms to 5s (matching MODEL_ADVERTISEMENT_GRACE) while resolving immediately via Deferred when available_commands_update arrives, so ACP Registry agents like Copilot CLI with many skills on disk keep their / commands and $ skills when startup advertisement exceeds 500ms. Merged upstream on 2026-11-29T18:49:35Z in dc04f35af7; fork commit a0f9194fde remains active until dc04f35af7 ages >= 7 days."
     },
     {
       "pr": 45060,
       "title": "fix(provider-acp): multi-line and scripted acp-mcp-call fallbacks render html_render inline",
       "url": "https://github.com/pingdotgg/t3code/pull/45060",
-      "reviewedHeadSha": "fb1d777ea5546c32dc017576d4dfd7ca90c3df43",
+      "reviewedHeadSha": "bef32fe9f120bb298c2ab1d153c978cd8aa9ae14",
       "status": "skipped",
-      "skipReason": "Large (+949/-33, size:XL, vouch:unvouched, takeover:blocked) acp-mcp-call shell/file-extraction parser with rejected proof and multiple open review defects."
+      "skipReason": "Large (+1422/-57, size:XL, vouch:unvouched, takeover:blocked) acp-mcp-call shell/file-extraction parser with rejected proof."
     },
     {
       "pr": 45176,
@@ -777,7 +777,65 @@
       "reviewedHeadSha": "410e19872c0767817c81fc57ae69e96d5dadb404",
       "status": "skipped",
       "skipReason": "Unvouched Devin-only /compact extension handler (+240/-2) unrelated to Copilot ACP."
+    },
+    {
+      "pr": 45639,
+      "title": "fix(server): ACP-injected instructions name T3 Code as the host",
+      "url": "https://github.com/pingdotgg/t3code/pull/45639",
+      "reviewedHeadSha": "ff6f9268242bb1bb5dbc2ec23679d1ce1a57c67e",
+      "forkCommits": ["e4e68d4dc5"],
+      "status": "integrated",
+      "notes": "Prepends T3_CODE_ACP_HOST_INSTRUCTIONS to <t3_code_instructions> in packages/provider-core/src/server/orchestrationInstructions.ts so ACP agents (including Copilot CLI) recognize T3 Code as the host app instead of anchoring on their standalone CLI system prompt."
+    },
+    {
+      "pr": 46108,
+      "title": "fix(acp): keep question items distinct across restarts",
+      "url": "https://github.com/pingdotgg/t3code/pull/46108",
+      "reviewedHeadSha": "72d3a827e34557a3250822ccf3111a56f22514fa",
+      "forkCommits": ["4eb6d21e60"],
+      "status": "integrated",
+      "notes": "Scopes ACP elicitation item/request IDs to context.nativeTurnId in packages/provider-acp/src/server/adapter.ts so resumed sessions after a server/adapter restart do not collide on nextElicitationOrdinal=0, and expires orphaned message-mode user_input requests missing a turnItem card in ProviderRuntimeRecoveryService.ts."
+    },
+    {
+      "pr": 45934,
+      "title": "fix(acp-registry): show Kimi Code in search when npm is missing",
+      "url": "https://github.com/pingdotgg/t3code/pull/45934",
+      "reviewedHeadSha": "51d37183dc5bb6bc410bb911681bfd060b5834d4",
+      "status": "skipped",
+      "skipReason": "Ports already-integrated #34853 onto <7-day-old upstream AcpRegistrySupport catalog loop refactor; our fork already ships #34853."
+    },
+    {
+      "pr": 45704,
+      "title": "fix(acp-registry): preserve whole Unicode characters in model names",
+      "url": "https://github.com/pingdotgg/t3code/pull/45704",
+      "reviewedHeadSha": "23337c45c8b5b2fe943c549ef3c51a168f646e62",
+      "status": "skipped",
+      "skipReason": "Cosmetic 160-char model-name trailing high-surrogate strip in probe.ts with 2 unresolved review findings (boundedText mutates already-fitting strings such as listSessions nextCursor tokens)."
+    },
+    {
+      "pr": 45751,
+      "title": "fix(server): keep waiting for ACP commands after an empty list",
+      "url": "https://github.com/pingdotgg/t3code/pull/45751",
+      "reviewedHeadSha": "800de2f36ceb01402f2cbf74a611bf06fdeef24d",
+      "status": "skipped",
+      "skipReason": "Speculative bug-hunter probe refactor stopped by upstream takeover gate (no real ACP agent reproduction) and conflicts with 7-day-aged probe.ts base."
+    },
+    {
+      "pr": 45792,
+      "title": "fix(acp): blank elicitation messages no longer produce a blank question",
+      "url": "https://github.com/pingdotgg/t3code/pull/45792",
+      "reviewedHeadSha": "57927735d771c4684a11514e797932a625a47745",
+      "status": "skipped",
+      "skipReason": "Speculative bug-hunter blank-message elicitation fallback stopped by upstream takeover gate (no real ACP agent emits blank elicitation messages)."
+    },
+    {
+      "pr": 45731,
+      "title": "fix(acp): keep running outliving commands live across settled soft interrupts",
+      "url": "https://github.com/pingdotgg/t3code/pull/45731",
+      "reviewedHeadSha": "47d792e1a277b1e2ac77361192db82210032bfcd",
+      "status": "skipped",
+      "skipReason": "Unvouched Antigravity toolOutlivesPrompt soft-interrupt fix (+156/-8); Copilot ACP does not set toolOutlivesPrompt."
     }
   ],
-  "lastAuditedAt": "2026-11-29T15:11:10Z"
+  "lastAuditedAt": "2026-11-30T15:16:34Z"
 }
