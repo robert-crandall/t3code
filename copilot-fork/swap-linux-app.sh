@@ -113,8 +113,11 @@ if [[ -n "$STAGE_FROM" ]]; then
   fi
   STAGE_TMP="${STAGED_APP}.tmp.$$"
   trap 'rm -rf "$STAGE_TMP"' EXIT
-  mkdir -p "$(dirname "$STAGED_APP")" && rm -rf "$STAGE_TMP"
-  mv "$STAGE_FROM" "$STAGE_TMP" && rm -rf "$STAGED_APP" && mv "$STAGE_TMP" "$STAGED_APP"
+  mkdir -p "$(dirname "$STAGED_APP")"
+  rm -rf "$STAGE_TMP"
+  mv "$STAGE_FROM" "$STAGE_TMP"
+  rm -rf "$STAGED_APP"
+  mv "$STAGE_TMP" "$STAGED_APP"
   trap - EXIT
   if [[ -n "$VERSION" ]]; then
     printf '%s\n' "$VERSION" > "$STATE_DIR/staged-linux-desktop-version"
