@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import afterPack from "./linux-after-pack.ts";
-import { parseGlibcNeeds, scanGlibcNeeds } from "./linux-glibc.ts";
+import { parseGlibcNeeds, resolveGlibcBuildCeiling, scanGlibcNeeds } from "./linux-glibc.ts";
 
 it.each([
   ["GLIBC_2.9", "2.9"],
@@ -59,6 +59,23 @@ it.each(["GLIBC_PRIVATE", "GLIBC_ABI_UNKNOWN"])("rejects unhandled requirement %
   ).toThrow(name);
 });
 
+it("resolves glibc build ceiling with optional override", () => {
+  const prevCeiling = process.env.T3CODE_LINUX_GLIBC_CEILING;
+  delete process.env.T3CODE_LINUX_GLIBC_CEILING;
+  try {
+    expect(resolveGlibcBuildCeiling(undefined)).toBe("2.39");
+    expect(resolveGlibcBuildCeiling("  ")).toBe("2.39");
+    expect(resolveGlibcBuildCeiling("2.42")).toBe("2.42");
+    expect(() => resolveGlibcBuildCeiling("not-a-version")).toThrow(/T3CODE_LINUX_GLIBC_CEILING/);
+  } finally {
+    if (prevCeiling === undefined) {
+      delete process.env.T3CODE_LINUX_GLIBC_CEILING;
+    } else {
+      process.env.T3CODE_LINUX_GLIBC_CEILING = prevCeiling;
+    }
+  }
+});
+
 // Minimal ELF64 with a linked string table and a version NEEDS section, for both release CPUs.
 function elfFixture(machine: number, version: string): Buffer {
   const strings = Buffer.from(`\0libc.so.6\0GLIBC_${version}\0`);
@@ -107,6 +124,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("packaged ELF s
     "checks executable, addon and extensionless ELF requirements for machine %s",
     async (machine) => {
       const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-glibc-"));
+      const prevCeiling = process.env.T3CODE_LINUX_GLIBC_CEILING;
+      delete process.env.T3CODE_LINUX_GLIBC_CEILING;
       try {
         const app = NodePath.join(root, "app");
         const native = NodePath.join(app, "resources/app.asar.unpacked/node_modules/addon");
@@ -126,9 +145,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("packaged ELF s
         await expect(
           afterPack({ appOutDir: app, electronPlatformName: "linux", targets: [deb] }),
         ).rejects.toThrow(/helper.*GLIBC_2\.40.*2\.39/s);
+        process.env.T3CODE_LINUX_GLIBC_CEILING = "2.42";
+        expect(await scanGlibcNeeds(app)).toEqual({ minimum: "2.40", elfCount: 3 });
+        delete process.env.T3CODE_LINUX_GLIBC_CEILING;
         await NodeFSP.writeFile(NodePath.join(native, "helper"), Buffer.from("\x7fELFbroken"));
         await expect(scanGlibcNeeds(app)).rejects.toThrow(/helper/);
       } finally {
+        if (prevCeiling === undefined) {
+          delete process.env.T3CODE_LINUX_GLIBC_CEILING;
+        } else {
+          process.env.T3CODE_LINUX_GLIBC_CEILING = prevCeiling;
+        }
         await NodeFSP.rm(root, { recursive: true, force: true });
       }
     },

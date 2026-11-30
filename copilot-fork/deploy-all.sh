@@ -134,6 +134,33 @@ if [[ -f "$HOME/.config/systemd/user/t3code.service" ]]; then
 fi
 
 echo "[ubuntu] Active t3 version: $($HOME/.local/bin/t3 --version)"
+
+echo "[ubuntu] Building Linux Desktop app ($VERSION)..."
+HOST_GLIBC="$(ldd --version 2>/dev/null | head -n1 | grep -oE '[0-9]+\.[0-9]+$' || true)"
+if [[ -n "$HOST_GLIBC" ]]; then
+  export T3CODE_LINUX_GLIBC_CEILING="$HOST_GLIBC"
+fi
+export T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR="true"
+LINUX_DESKTOP_OUT="$TMP_STAGE/linux-desktop"
+vp run dist:desktop:artifact \
+  --platform linux \
+  --target dir \
+  --arch x64 \
+  --build-version "$VERSION" \
+  --output-dir "$LINUX_DESKTOP_OUT" \
+  --skip-build
+
+LINUX_STAGED_DIR="$HOME/.local/state/t3code-custom/staged/linux-unpacked"
+if "$REPO_DIR/copilot-fork/swap-linux-app.sh" --stage-from "$LINUX_DESKTOP_OUT/linux-unpacked" "$LINUX_STAGED_DIR" "$VERSION"; then
+  :
+else
+  rc=$?
+  if [[ "$rc" -eq 2 ]]; then
+    echo "[ubuntu] Linux Desktop build $VERSION staged at $LINUX_STAGED_DIR (will swap automatically on next launch after T3 Code exits)."
+  else
+    exit "$rc"
+  fi
+fi
 EOF_UBUNTU
 
 echo "[deploy-all] Step 2/4: Syncing prebuilt JS bundle + darwin-arm64 pnpm cache from $UBUNTU_HOST to Mac..."
