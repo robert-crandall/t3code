@@ -587,17 +587,28 @@ function useSidebarThreads(input: {
   ] as const) {
     for (const thread of list) sectionByThreadKey.set(threadShellKey(thread), section);
   }
+  const listedSearchOrder = [
+    ...pinnedThreads,
+    ...activeThreads,
+    ...workingThreads,
+    ...snoozedThreads,
+    ...settledThreads,
+  ];
+  const listedSearchKeys = new Set(listedSearchOrder.map(threadShellKey));
+  const searchableThreads =
+    backgroundHiddenKeys.size === 0
+      ? listedSearchOrder
+      : [
+          ...listedSearchOrder,
+          ...partition.visibleThreads.filter(
+            (thread) => !listedSearchKeys.has(threadShellKey(thread)),
+          ),
+        ];
   return {
     ...partition,
     threads,
     workingShelfEnabled,
-    searchableThreads: [
-      ...pinnedThreads,
-      ...activeThreads,
-      ...workingThreads,
-      ...snoozedThreads,
-      ...settledThreads,
-    ],
+    searchableThreads,
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
