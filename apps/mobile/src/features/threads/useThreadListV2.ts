@@ -1,3 +1,4 @@
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { OlderSettledScope } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useMemo, useSyncExternalStore } from "react";
@@ -46,6 +47,7 @@ function observeInbox(
  */
 export function useThreadListV2(input: {
   readonly threads: LayoutInput["threads"];
+  readonly backgroundHiddenKeys?: ReadonlySet<string>;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
   readonly environmentId: EnvironmentId | null;
   readonly projectRefs: LayoutInput["projectRefs"];
@@ -67,7 +69,19 @@ export function useThreadListV2(input: {
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
 }) {
-  const { threads, workingShelfEnabled } = input;
+  const { threads, workingShelfEnabled, backgroundHiddenKeys } = input;
+  const isSearching = input.searchQuery.trim().length > 0;
+  // Filter background-tagged rows only for normal display so search, reorder key reservation,
+  // and older-settled unloaded accounting still observe every loaded thread.
+  const displayThreads = useMemo(() => {
+    if (isSearching || !backgroundHiddenKeys || backgroundHiddenKeys.size === 0) return threads;
+    return threads.filter(
+      (thread) =>
+        !backgroundHiddenKeys.has(
+          threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+        ),
+    );
+  }, [threads, isSearching, backgroundHiddenKeys]);
   const layoutTime = useMemo(
     () => threadListV2LayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
     [threads, input.now, input.searchQuery],
@@ -91,7 +105,7 @@ export function useThreadListV2(input: {
         reorderableEnvironmentIds:
           section === "pinned" ? input.pinReorderEnvironmentIds : input.activeReorderEnvironmentIds,
         ordered: getThreadListV2OrderedSection({
-          threads,
+          threads: displayThreads,
           section,
           pendingOrder: input.pendingOrder,
           now: layoutTime,
@@ -106,6 +120,7 @@ export function useThreadListV2(input: {
     ]);
   }, [
     threads,
+    displayThreads,
     input.pendingOrder,
     input.pinReorderEnvironmentIds,
     input.activeReorderEnvironmentIds,
@@ -129,14 +144,14 @@ export function useThreadListV2(input: {
     scopes,
     expanded: input.settledShelfExpanded,
     // A search lists only matches, so the shelf would page forever; loaded pages stay.
-    visibleCount: input.searchQuery.trim().length === 0 ? input.settledLimit : 0,
+    visibleCount: isSearching ? 0 : input.settledLimit,
   });
   const { isListed, unloadedCount } = olderSettledShelf;
   const layout = useMemo(
     () =>
       buildThreadListV2Items({
         pendingOrder: input.pendingOrder,
-        threads: threads.filter((thread) => thread.archivedAt === null),
+        threads: displayThreads.filter((thread) => thread.archivedAt === null),
         environmentId: input.environmentId,
         projectRefs: input.projectRefs,
         searchQuery: input.searchQuery,
@@ -169,6 +184,7 @@ export function useThreadListV2(input: {
     [
       input.pendingOrder,
       threads,
+      displayThreads,
       input.environmentId,
       input.projectRefs,
       input.searchQuery,

@@ -27,7 +27,10 @@ const environmentId = EnvironmentId.make("environment-v2");
 const remoteEnvironmentId = EnvironmentId.make("remote-environment-v2");
 const otherProjectId = ProjectId.make("other-project");
 
-function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environmentId]) {
+function makeHarness(
+  environmentIds: ReadonlyArray<EnvironmentId> = [environmentId],
+  backgroundHiddenThreadTagsAtom?: Atom.Atom<ReadonlyArray<string> | null>,
+) {
   const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<OrchestrationV2ShellSnapshot | null>(v2ShellSnapshot),
   );
@@ -57,6 +60,7 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
       catalogValueAtom,
       snapshotAtom,
       hiddenThreadTagsAtom: () => Atom.make(null),
+      ...(backgroundHiddenThreadTagsAtom === undefined ? {} : { backgroundHiddenThreadTagsAtom }),
     }),
   };
 }
@@ -715,38 +719,21 @@ describe("v2 thread shell lists", () => {
     }
   });
 
-  it("filters background-tagged threads from sidebar and mobile navigation without tripping strict privacy", () => {
-    const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
-      Atom.make<OrchestrationV2ShellSnapshot | null>(v2ShellSnapshot),
-    );
-    const catalogValueAtom = Atom.make({
-      isReady: true,
-      entries: new Map([
-        [
-          environmentId,
-          {
-            target: new PrimaryConnectionTarget({
-              environmentId,
-              label: "Environment",
-              httpBaseUrl: "https://example.test",
-              wsBaseUrl: "wss://example.test",
-            }),
-            profile: Option.none(),
-            enabled: true,
-          },
-        ],
-      ]),
-    });
+  it("tracks background-tagged threads and their children without tripping strict privacy or streaming rescans", () => {
     const backgroundTagsAtom = Atom.make<ReadonlyArray<string> | null>(["background"]);
-    const threads = createEnvironmentThreadShellAtoms({
-      catalogValueAtom,
-      snapshotAtom,
-      hiddenThreadTagsAtom: () => Atom.make(null),
-      backgroundHiddenThreadTagsAtom: backgroundTagsAtom,
-    });
-    const registry = AtomRegistry.make();
+    const { registry, snapshotAtom, threads } = makeHarness([environmentId], backgroundTagsAtom);
+    const runId = RunId.make("bg-stream");
     const normal = { ...v2ThreadShell, id: ThreadId.make("normal"), tags: [] };
-    const bgParent = { ...v2ThreadShell, id: ThreadId.make("bg-parent"), tags: ["background"] };
+    const bgParent: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("bg-parent"),
+      tags: ["background"],
+      latestRunId: runId,
+      activeRunId: runId,
+      status: "running",
+      itemCount: 1,
+      visibleItemCount: 1,
+    };
     const bgChild = {
       ...v2ThreadShell,
       id: ThreadId.make("bg-child"),
@@ -759,10 +746,10 @@ describe("v2 thread shell lists", () => {
     };
     registry.set(snapshotAtom(environmentId), {
       ...v2ShellSnapshot,
+      snapshotSequence: 1,
       threads: [normal, bgParent, bgChild],
     });
-    const disposeSidebar = registry.mount(threads.sidebarQuietThreadShellsAtom);
-    const disposeNav = registry.mount(threads.navigationThreadShellsAtom);
+    const dispose = registry.mount(threads.backgroundHiddenThreadKeysAtom);
     try {
       expect(registry.get(threads.hiddenThreadKeysAtom).size).toBe(0);
       expect(registry.get(threads.anyEnvironmentHidingAtom)).toBe(false);
@@ -776,32 +763,34 @@ describe("v2 thread shell lists", () => {
         bgParent.id,
         bgChild.id,
       ]);
-      expect(registry.get(threads.sidebarQuietThreadShellsAtom).map((t) => t.id)).toEqual([
-        normal.id,
-      ]);
       expect(registry.get(threads.navigationThreadShellsAtom).map((t) => t.id)).toEqual([
         normal.id,
+        bgParent.id,
       ]);
-      expect([...registry.get(threads.backgroundHiddenThreadKeysAtom)]).toEqual(
+      const firstKeys = registry.get(threads.backgroundHiddenThreadKeysAtom);
+      expect([...firstKeys]).toEqual(
         expect.arrayContaining([
           threadKey({ environmentId, threadId: bgParent.id }),
           threadKey({ environmentId, threadId: bgChild.id }),
         ]),
       );
 
+      // Streaming ticks keep the exact same key set without recomputing visibility.
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: 2,
+        threads: [
+          normal,
+          { ...bgParent, updatedAt: DateTime.add(v2Now, { seconds: 1 }), itemCount: 5 },
+          bgChild,
+        ],
+      });
+      expect(registry.get(threads.backgroundHiddenThreadKeysAtom)).toBe(firstKeys);
+
       registry.set(backgroundTagsAtom, null);
-      expect(registry.get(threads.sidebarQuietThreadShellsAtom).map((t) => t.id)).toEqual([
-        normal.id,
-        bgParent.id,
-        bgChild.id,
-      ]);
-      expect(registry.get(threads.navigationThreadShellsAtom).map((t) => t.id)).toEqual([
-        normal.id,
-        bgParent.id,
-      ]);
+      expect(registry.get(threads.backgroundHiddenThreadKeysAtom).size).toBe(0);
     } finally {
-      disposeSidebar();
-      disposeNav();
+      dispose();
       registry.dispose();
     }
   });

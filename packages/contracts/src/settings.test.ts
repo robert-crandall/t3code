@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
 import { type CommandId, ProjectId } from "./baseSchemas.ts";
+import { resolveBackgroundTagOperations } from "./threadTags.ts";
 import {
   ProviderDriverKind,
   ProviderInstanceEnvironment,
@@ -580,5 +581,32 @@ describe("background thread client settings", () => {
       showBackgroundThreads: true,
       backgroundThreadTags: ["background", "deploy"],
     });
+  });
+
+  it("resolves primary tag for marking and all matching configured tags for unmarking", () => {
+    expect(
+      resolveBackgroundTagOperations({
+        background: true,
+        existingTags: [],
+        configuredTags: ["deploy", "background"],
+      }),
+    ).toEqual([{ tag: "deploy", tagged: true }]);
+    expect(
+      resolveBackgroundTagOperations({
+        background: false,
+        existingTags: ["keep", "background", "deploy"],
+        configuredTags: ["deploy", "background"],
+      }),
+    ).toEqual([
+      { tag: "deploy", tagged: false },
+      { tag: "background", tagged: false },
+    ]);
+    expect(
+      resolveBackgroundTagOperations({
+        background: true,
+        existingTags: [],
+        configuredTags: [],
+      }),
+    ).toEqual([]);
   });
 });

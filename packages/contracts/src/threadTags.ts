@@ -52,3 +52,19 @@ export function hasAnyThreadTag(
   if (tags === undefined || tags.length === 0 || targetTags.length === 0) return false;
   return targetTags.some((tag) => tags.includes(tag));
 }
+
+export function resolveBackgroundTagOperations(input: {
+  readonly background: boolean;
+  readonly existingTags: ReadonlyArray<string> | undefined;
+  readonly configuredTags: ReadonlyArray<string>;
+}): ReadonlyArray<{ readonly tag: ThreadTag; readonly tagged: boolean }> {
+  const normalized = normalizeThreadTagList(input.configuredTags);
+  if (normalized.length === 0) return [];
+  if (input.background) {
+    return [{ tag: normalized[0]!, tagged: true }];
+  }
+  const existing = input.existingTags ?? [];
+  const matching = normalized.filter((tag) => existing.includes(tag));
+  const targets = matching.length > 0 ? matching : [normalized[0]!];
+  return targets.map((tag) => ({ tag, tagged: false }));
+}

@@ -11,10 +11,9 @@ import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  DEFAULT_BACKGROUND_THREAD_TAGS,
   EnvironmentAuthorizationError,
   EnvironmentId,
-  normalizeThreadTagList,
+  resolveBackgroundTagOperations,
   type ScopedThreadRef,
   ThreadId,
   sessionGrantsScope,
@@ -784,24 +783,18 @@ export function useThreadActions() {
   const setThreadBackground = async (target: ScopedThreadRef, background: boolean) => {
     const permissionFailure = threadOperationFailure(target);
     if (permissionFailure) return permissionFailure;
-    const configured = normalizeThreadTagList(getClientSettings().backgroundThreadTags);
-    const activeTags = configured.length > 0 ? configured : DEFAULT_BACKGROUND_THREAD_TAGS;
-    if (background) {
-      return setThreadTagMutation({
-        environmentId: target.environmentId,
-        input: { threadId: target.threadId, tag: activeTags[0]!, tagged: true },
-      });
-    }
-    const existing = readThreadShell(target)?.tags ?? [];
-    const tagsToRemove = activeTags.filter((tag) => existing.includes(tag));
-    const targets = tagsToRemove.length > 0 ? tagsToRemove : [activeTags[0]!];
+    const ops = resolveBackgroundTagOperations({
+      background,
+      existingTags: readThreadShell(target)?.tags,
+      configuredTags: getClientSettings().backgroundThreadTags,
+    });
     let lastResult: Awaited<ReturnType<typeof setThreadTagMutation>> = AsyncResult.success({
       sequence: 0,
     });
-    for (const tag of targets) {
+    for (const op of ops) {
       const result = await setThreadTagMutation({
         environmentId: target.environmentId,
-        input: { threadId: target.threadId, tag, tagged: false },
+        input: { threadId: target.threadId, tag: op.tag, tagged: op.tagged },
       });
       if (result._tag === "Failure") return result;
       lastResult = result;

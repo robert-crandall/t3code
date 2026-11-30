@@ -149,9 +149,11 @@ import {
   useEnvironmentMachines,
   usePrimaryEnvironmentId,
 } from "../state/environments";
+import { threadKey as wireThreadKey } from "@t3tools/client-runtime/state/entities";
 import {
   readThreadShell,
   useAllEnvironmentProjectSnapshotsReady,
+  useBackgroundHiddenThreadKeys,
   useDelegatedUnderParent,
   useProjects,
   useServerConfigs,
@@ -365,6 +367,7 @@ type SidebarOptimisticDrop = {
 
 interface SidebarThreadPartitionInput {
   readonly threads: readonly EnvironmentThreadShell[];
+  readonly backgroundHiddenKeys: ReadonlySet<string>;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   /** Tasks linked environments run for a listed thread; they show under it. */
   readonly delegatedUnderParent: ReadonlySet<string>;
@@ -462,6 +465,7 @@ function useSidebarThreads(input: {
   // Folders already separate the work, so boring mode has no Working shelf.
   const workingShelfEnabled =
     useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;
+  const backgroundHiddenKeys = useBackgroundHiddenThreadKeys();
   const inboxReturnsVersion = useSyncExternalStore(
     inboxReturns.subscribe,
     inboxReturns.getSnapshot,
@@ -499,6 +503,7 @@ function useSidebarThreads(input: {
 
   const partition = partitionSidebarThreads({
     threads,
+    backgroundHiddenKeys,
     scopedProjectKeys,
     delegatedUnderParent,
     serverConfigs,
@@ -638,6 +643,7 @@ function useSidebarThreads(input: {
 function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const {
     threads,
+    backgroundHiddenKeys,
     scopedProjectKeys,
     delegatedUnderParent,
     serverConfigs,
@@ -664,6 +670,13 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     connectedEnvironmentIds: input.connectedEnvironmentIds,
   });
   for (const thread of visible) {
+    if (
+      backgroundHiddenKeys.has(
+        wireThreadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+      )
+    ) {
+      continue;
+    }
     const configLoaded = serverConfigs.has(thread.environmentId);
     const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
     if (optimisticDrop?.key === threadKey) {

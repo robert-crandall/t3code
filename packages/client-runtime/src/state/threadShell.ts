@@ -723,17 +723,19 @@ export function createEnvironmentThreadShellAtoms(input: {
       previousBackgroundHiddenThreadKeys = NO_HIDDEN_THREADS;
       return NO_HIDDEN_THREADS;
     }
-    const next = hiddenThreadKeys(
-      Array.from(enabledEnvironmentIds(get(input.catalogValueAtom)), (environmentId) => ({
-        environmentId,
-        hiddenTags: backgroundTags,
-        threads: get(environmentThreadsAtom(environmentId)),
-      })),
-      NO_HIDDEN_THREADS,
-      NO_HIDDEN_THREADS,
-      true,
-      false,
+    // Read per-thread quiet shells so streaming ticks do not rescan visibility.
+    const environments = Array.from(
+      enabledEnvironmentIds(get(input.catalogValueAtom)),
+      (environmentId) => {
+        const threads: OrchestrationV2ThreadShell[] = [];
+        for (const ref of get(environmentThreadRefsAtom(environmentId))) {
+          const shell = get(quietThreadShellAtomFamily(threadKey(ref)));
+          if (shell !== null) threads.push(shell.source);
+        }
+        return { environmentId, hiddenTags: backgroundTags, threads };
+      },
     );
+    const next = hiddenThreadKeys(environments, NO_HIDDEN_THREADS, NO_HIDDEN_THREADS, true, false);
     if (
       next.size === previousBackgroundHiddenThreadKeys.size &&
       [...next].every((key) => previousBackgroundHiddenThreadKeys.has(key))
@@ -775,24 +777,6 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-quiet-thread-shell-list"));
 
-  let previousSidebarQuietThreadShells: ReadonlyArray<EnvironmentThreadShell> = [];
-  const sidebarQuietThreadShellsAtom = Atom.make((get) => {
-    const threads = get(quietThreadShellsAtom);
-    const backgroundHidden = get(backgroundHiddenThreadKeysAtom);
-    if (backgroundHidden.size === 0) return threads;
-    const next = threads.filter(
-      (thread) =>
-        !backgroundHidden.has(
-          threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
-        ),
-    );
-    if (arrayElementsEqual(previousSidebarQuietThreadShells, next)) {
-      return previousSidebarQuietThreadShells;
-    }
-    previousSidebarQuietThreadShells = next;
-    return next;
-  }).pipe(Atom.withLabel("environment-sidebar-quiet-thread-shell-list"));
-
   let previousDelegatedUnderParent: ReadonlySet<string> = new Set();
   const delegatedUnderParentAtom = Atom.make((get) => {
     const environmentIds = new Set(enabledEnvironmentIds(get(input.catalogValueAtom)));
@@ -826,16 +810,13 @@ export function createEnvironmentThreadShellAtoms(input: {
     const next: EnvironmentThreadShell[] = [];
     const underParent = get(delegatedUnderParentAtom);
     const hidden = get(hiddenThreadKeysAtom);
-    const backgroundHidden = get(backgroundHiddenThreadKeysAtom);
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       const subagentRequests = get(pendingSubagentRequestsAtom(environmentId));
       for (const thread of get(environmentThreadsAtom(environmentId))) {
-        const key = threadKey({ environmentId, threadId: thread.id });
         if (
           thread.archivedAt !== null ||
           isShownUnderParent({ environmentId, threadId: thread.id }, thread.lineage, underParent) ||
-          hidden.has(key) ||
-          backgroundHidden.has(key)
+          hidden.has(threadKey({ environmentId, threadId: thread.id }))
         ) {
           continue;
         }
@@ -859,7 +840,6 @@ export function createEnvironmentThreadShellAtoms(input: {
     backgroundHiddenThreadKeysAtom,
     anyEnvironmentHidingAtom,
     quietThreadShellsAtom,
-    sidebarQuietThreadShellsAtom,
     navigationThreadShellsAtom,
     delegatedUnderParentAtom,
     pendingSubagentRequestsAtom,

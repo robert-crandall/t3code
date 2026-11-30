@@ -29,7 +29,10 @@ import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { resolveMobileBackgroundTagSettings } from "../../persistence/mobile-preferences";
 import { useProjects } from "../../state/entities";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
-import { steadyNavigationThreadShellsAtom } from "../../state/threads";
+import {
+  steadyBackgroundHiddenThreadKeysAtom,
+  steadyNavigationThreadShellsAtom,
+} from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadSearch } from "../../state/queries";
 import { useThreadListV2ShelfPreferences } from "./use-thread-list-v2-shelf-preferences";
@@ -135,6 +138,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const { fabClearance, fabSize } = useAndroidControlSizing();
   const projects = useProjects();
   const threads = useAtomValue(steadyNavigationThreadShellsAtom);
+  const backgroundHiddenKeys = useAtomValue(steadyBackgroundHiddenThreadKeysAtom);
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const { showBackgroundThreads, backgroundThreadTags } = resolveMobileBackgroundTagSettings(
@@ -287,6 +291,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     olderSettledShelf,
   } = useThreadListV2({
     threads: launchingThreads,
+    backgroundHiddenKeys,
     pendingTasks,
     environmentId: options.selectedEnvironmentId,
     projectRefs: selectedProjectScope === null ? null : selectedProjectScope.projectRefs,
@@ -558,7 +563,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         customized:
           options.selectedEnvironmentId !== null ||
           selectedProjectKey !== null ||
-          showBackgroundThreads,
+          (showBackgroundThreads && backgroundThreadTags.length > 0),
         items: buildHomeListFilterMenuItems(
           {
             environments,

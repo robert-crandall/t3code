@@ -35,6 +35,7 @@ import {
   type EnvironmentMachineKind,
   hasAnyThreadTag,
   isListedThreadLineage,
+  resolveBackgroundTagOperations,
 } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
@@ -918,7 +919,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
-  const setThreadTag = useAtomCommand(threadEnvironment.setTag, { reportFailure: false });
+  const setThreadTag = useAtomCommand(threadEnvironment.setTag);
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const { backgroundThreadTags } = resolveMobileBackgroundTagSettings(
     AsyncResult.isSuccess(preferencesResult) ? preferencesResult.value : null,
@@ -928,21 +929,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     backgroundThreadTags.length > 0 && isListedThreadLineage(thread.lineage);
   const handleToggleBackground = useCallback(
     async (background: boolean) => {
-      if (backgroundThreadTags.length === 0) return;
-      if (background) {
-        await setThreadTag({
-          environmentId: thread.environmentId,
-          input: { threadId: thread.id, tag: backgroundThreadTags[0]!, tagged: true },
-        });
-        return;
-      }
-      const existing = thread.tags ?? [];
-      const matching = backgroundThreadTags.filter((tag) => existing.includes(tag));
-      const targets = matching.length > 0 ? matching : [backgroundThreadTags[0]!];
-      for (const tag of targets) {
+      const ops = resolveBackgroundTagOperations({
+        background,
+        existingTags: thread.tags,
+        configuredTags: backgroundThreadTags,
+      });
+      for (const op of ops) {
         const result = await setThreadTag({
           environmentId: thread.environmentId,
-          input: { threadId: thread.id, tag, tagged: false },
+          input: { threadId: thread.id, tag: op.tag, tagged: op.tagged },
         });
         if (result._tag === "Failure") return;
       }

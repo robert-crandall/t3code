@@ -127,7 +127,8 @@ export function BackgroundThreadsSettingsSection() {
       <Text className="px-2 text-sm text-foreground-muted">
         <T>
           Threads with any of these tags stay hidden from the thread list on this device until
-          toggled on. Direct links still open.
+          toggled on. Direct links and search still find them. Push notifications are still
+          controlled by the server.
         </T>
       </Text>
     </View>

@@ -15,7 +15,10 @@ import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-gro
 import { resolveMobileBackgroundTagSettings } from "../../persistence/mobile-preferences";
 import { useProjects } from "../../state/entities";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
-import { steadyNavigationThreadShellsAtom } from "../../state/threads";
+import {
+  steadyBackgroundHiddenThreadKeysAtom,
+  steadyNavigationThreadShellsAtom,
+} from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useLaunchingThreads, usePendingNewTasks } from "../../state/use-pending-new-tasks";
 import { useWorkspaceState } from "../../state/workspace";
@@ -62,6 +65,10 @@ export function HomeRouteScreen() {
   );
   // Stop rebuilding the streaming thread list while Thread covers Home.
   const visible = useHomeRouteVisible();
+  const backgroundHiddenKeys = useAtomValueWhileVisible(
+    steadyBackgroundHiddenThreadKeysAtom,
+    visible,
+  );
   const threads = useLaunchingThreads(
     useAtomValueWhileVisible(steadyNavigationThreadShellsAtom, visible),
   );
@@ -186,7 +193,7 @@ export function HomeRouteScreen() {
             customized:
               selectedEnvironmentId !== null ||
               selectedProjectKey !== null ||
-              showBackgroundThreads,
+              (showBackgroundThreads && backgroundThreadTags.length > 0),
             items: buildHomeListFilterMenuItems(
               {
                 environments,
@@ -257,6 +264,7 @@ export function HomeRouteScreen() {
           selectedEnvironmentId={selectedEnvironmentId}
           selectedProjectKey={selectedProjectKey}
           threads={threads}
+          backgroundHiddenKeys={backgroundHiddenKeys}
           visible={visible}
         />
         <ThreadUndoNotice visible={visible} />
