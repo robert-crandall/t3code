@@ -54,9 +54,7 @@ install_desktop_integration() {
     gtk-update-icon-cache -f "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
   fi
 
-  local swap_script="$SCRIPT_DIR/swap-linux-app.sh"
-  local swap_script_q
-  swap_script_q="'$(printf '%s' "$swap_script" | sed "s/'/'\\\\''/g")'"
+  local swap_script_q="'$(printf '%s' "$SCRIPT_DIR/swap-linux-app.sh" | sed "s/'/'\\\\''/g")'"
   local launcher_tmp="${LAUNCHER_BIN}.$$.tmp"
   {
     printf '#!/usr/bin/env sh\nSWAP_SCRIPT=%s\n' "$swap_script_q"
@@ -113,9 +111,11 @@ if [[ -n "$STAGE_FROM" ]]; then
     echo "[swap-linux-app] Build directory at $STAGE_FROM is missing executable t3code binary." >&2
     exit 1
   fi
-  mkdir -p "$(dirname "$STAGED_APP")"
-  rm -rf "$STAGED_APP"
-  mv "$STAGE_FROM" "$STAGED_APP"
+  STAGE_TMP="${STAGED_APP}.tmp.$$"
+  trap 'rm -rf "$STAGE_TMP"' EXIT
+  mkdir -p "$(dirname "$STAGED_APP")" && rm -rf "$STAGE_TMP"
+  mv "$STAGE_FROM" "$STAGE_TMP" && rm -rf "$STAGED_APP" && mv "$STAGE_TMP" "$STAGED_APP"
+  trap - EXIT
   if [[ -n "$VERSION" ]]; then
     printf '%s\n' "$VERSION" > "$STATE_DIR/staged-linux-desktop-version"
   fi
@@ -194,7 +194,8 @@ try {
 }
 let data = {};
 if (fs.existsSync(targetPath)) {
-  const parsed = JSON.parse(fs.readFileSync(targetPath, "utf8"));
+  const raw = fs.readFileSync(targetPath, "utf8").replace(/("(?:[^"\\]|\\.)*")|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g, (m, s) => (s ? m : " ")).replace(/("(?:[^"\\]|\\.)*")|,(\s*[}\]])/g, (m, s, b) => (s ? m : (b ?? "")));
+  const parsed = JSON.parse(raw);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) process.exit(0);
   data = parsed;
 }
