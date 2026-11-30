@@ -168,9 +168,9 @@ export function useQuietThreadShell(ref: ScopedThreadRef | null): EnvironmentThr
   );
 }
 
-/** Every thread shell, held through streaming ticks; see quietThreadShellAtom. */
+/** Sidebar thread shells held through streaming ticks, excluding hidden background threads. */
 export function useQuietThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(environmentThreadShells.quietThreadShellsAtom);
+  return useAtomValue(environmentThreadShells.sidebarQuietThreadShellsAtom);
 }
 
 export function useChildThreadInputs(ref: ScopedThreadRef | null) {

@@ -88,4 +88,22 @@ describe("buildThreadActionMenuItems", () => {
     const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
     expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);
   });
+
+  it("includes background mark/unmark actions when enabled and disables them without operate permission", () => {
+    const unmarked = buildThreadActionMenuItems({
+      ...baseState,
+      canToggleBackground: true,
+      isBackground: false,
+    });
+    expect(unmarked.find((item) => item.id === "background-mark")?.disabled).toBeFalsy();
+    expect(unmarked.find((item) => item.id === "background-unmark")).toBeUndefined();
+
+    const markedReadOnly = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      canToggleBackground: true,
+      isBackground: true,
+    });
+    expect(markedReadOnly.find((item) => item.id === "background-unmark")?.disabled).toBe(true);
+  });
 });

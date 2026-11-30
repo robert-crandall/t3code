@@ -73,6 +73,7 @@ export function hiddenThreadKeys(
   alreadyHidden: ReadonlySet<string> = NO_HIDDEN_THREADS,
   loadedElsewhere: ReadonlySet<string> = NO_HIDDEN_THREADS,
   hidingAnywhere: boolean = environments.some((environment) => environment.hiddenTags !== null),
+  hideUnloadedParents: boolean = hidingAnywhere,
 ): ReadonlySet<string> {
   if (alreadyHidden.size === 0 && !hidingAnywhere) return NO_HIDDEN_THREADS;
   const byKey = new Map<
@@ -102,7 +103,7 @@ export function hiddenThreadKeys(
       hiddenByKey.set(key, false);
       return false;
     }
-    if (parentKey !== null && !followsParent && hidingAnywhere) {
+    if (parentKey !== null && !followsParent && hideUnloadedParents) {
       hiddenByKey.set(key, true);
       return true;
     }

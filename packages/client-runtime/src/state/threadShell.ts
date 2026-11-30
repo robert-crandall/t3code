@@ -273,6 +273,8 @@ export function createEnvironmentThreadShellAtoms(input: {
   readonly hiddenThreadTagsAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<ReadonlyArray<string> | null>;
+  /** Per-device background tags hidden from sidebar/mobile thread lists; null while shown. */
+  readonly backgroundHiddenThreadTagsAtom?: Atom.Atom<ReadonlyArray<string> | null>;
 }) {
   // Point reads and aggregate lists share values without keeping an atom alive
   // for every listed thread. Replaced source objects can be collected.
@@ -711,6 +713,37 @@ export function createEnvironmentThreadShellAtoms(input: {
     ),
   ).pipe(Atom.withLabel("environment-any-hiding-thread-tags"));
 
+  let previousBackgroundHiddenThreadKeys: ReadonlySet<string> = NO_HIDDEN_THREADS;
+  const backgroundHiddenThreadKeysAtom = Atom.make((get) => {
+    const backgroundTags =
+      input.backgroundHiddenThreadTagsAtom === undefined
+        ? null
+        : get(input.backgroundHiddenThreadTagsAtom);
+    if (backgroundTags === null || backgroundTags.length === 0) {
+      previousBackgroundHiddenThreadKeys = NO_HIDDEN_THREADS;
+      return NO_HIDDEN_THREADS;
+    }
+    const next = hiddenThreadKeys(
+      Array.from(enabledEnvironmentIds(get(input.catalogValueAtom)), (environmentId) => ({
+        environmentId,
+        hiddenTags: backgroundTags,
+        threads: get(environmentThreadsAtom(environmentId)),
+      })),
+      NO_HIDDEN_THREADS,
+      NO_HIDDEN_THREADS,
+      true,
+      false,
+    );
+    if (
+      next.size === previousBackgroundHiddenThreadKeys.size &&
+      [...next].every((key) => previousBackgroundHiddenThreadKeys.has(key))
+    ) {
+      return previousBackgroundHiddenThreadKeys;
+    }
+    previousBackgroundHiddenThreadKeys = next;
+    return next;
+  }).pipe(Atom.withLabel("environment-background-hidden-thread-keys"));
+
   /** threadShellsAtom without the threads the tag filter hides, for pickers and palettes. */
   let previousVisibleThreadShells: ReadonlyArray<EnvironmentThreadShell> = [];
   const visibleThreadShellsAtom = Atom.make((get) => {
@@ -741,6 +774,24 @@ export function createEnvironmentThreadShellAtoms(input: {
     previousQuietThreadShells = next;
     return next;
   }).pipe(Atom.withLabel("environment-quiet-thread-shell-list"));
+
+  let previousSidebarQuietThreadShells: ReadonlyArray<EnvironmentThreadShell> = [];
+  const sidebarQuietThreadShellsAtom = Atom.make((get) => {
+    const threads = get(quietThreadShellsAtom);
+    const backgroundHidden = get(backgroundHiddenThreadKeysAtom);
+    if (backgroundHidden.size === 0) return threads;
+    const next = threads.filter(
+      (thread) =>
+        !backgroundHidden.has(
+          threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+        ),
+    );
+    if (arrayElementsEqual(previousSidebarQuietThreadShells, next)) {
+      return previousSidebarQuietThreadShells;
+    }
+    previousSidebarQuietThreadShells = next;
+    return next;
+  }).pipe(Atom.withLabel("environment-sidebar-quiet-thread-shell-list"));
 
   let previousDelegatedUnderParent: ReadonlySet<string> = new Set();
   const delegatedUnderParentAtom = Atom.make((get) => {
@@ -775,13 +826,16 @@ export function createEnvironmentThreadShellAtoms(input: {
     const next: EnvironmentThreadShell[] = [];
     const underParent = get(delegatedUnderParentAtom);
     const hidden = get(hiddenThreadKeysAtom);
+    const backgroundHidden = get(backgroundHiddenThreadKeysAtom);
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       const subagentRequests = get(pendingSubagentRequestsAtom(environmentId));
       for (const thread of get(environmentThreadsAtom(environmentId))) {
+        const key = threadKey({ environmentId, threadId: thread.id });
         if (
           thread.archivedAt !== null ||
           isShownUnderParent({ environmentId, threadId: thread.id }, thread.lineage, underParent) ||
-          hidden.has(threadKey({ environmentId, threadId: thread.id }))
+          hidden.has(key) ||
+          backgroundHidden.has(key)
         ) {
           continue;
         }
@@ -802,8 +856,10 @@ export function createEnvironmentThreadShellAtoms(input: {
     threadShellsAtom,
     visibleThreadShellsAtom,
     hiddenThreadKeysAtom,
+    backgroundHiddenThreadKeysAtom,
     anyEnvironmentHidingAtom,
     quietThreadShellsAtom,
+    sidebarQuietThreadShellsAtom,
     navigationThreadShellsAtom,
     delegatedUnderParentAtom,
     pendingSubagentRequestsAtom,

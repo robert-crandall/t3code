@@ -11,6 +11,8 @@ import {
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   AuthOrchestrationOperateScope,
+  hasAnyThreadTag,
+  isListedThreadLineage,
   type ScopedThreadRef,
   type ThreadId,
   type ContextMenuSource,
@@ -88,6 +90,7 @@ export function useThreadActionMenu(input: {
     pinThread,
     confirmAndUnpinThread,
     setThreadAutoSettle,
+    setThreadBackground,
     archiveThread,
     deleteThread,
     markThreadUnread,
@@ -100,6 +103,7 @@ export function useThreadActionMenu(input: {
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
+  const backgroundThreadTags = useClientSettings((s) => s.backgroundThreadTags) ?? [];
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
     onError: (error) => failureToast(m(msg("Failed to copy path")), error),
   });
@@ -145,6 +149,12 @@ export function useThreadActionMenu(input: {
         branch: thread.branch ?? null,
         projectFilter: null,
         isPinned: thread.pinnedAt != null,
+        isBackground: hasAnyThreadTag(thread.tags, backgroundThreadTags),
+        canToggleBackground:
+          configLoaded &&
+          backgroundThreadTags.length > 0 &&
+          thread.lineage != null &&
+          isListedThreadLineage(thread.lineage),
         isSettled: supports.settlement && thread.settledOverride === "settled",
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
         isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
@@ -249,6 +259,16 @@ export function useThreadActionMenu(input: {
           );
           return;
         }
+        case "background-mark":
+          await reportFailure(m(msg("Failed to move thread to background")), () =>
+            setThreadBackground(threadRef, true),
+          );
+          return;
+        case "background-unmark":
+          await reportFailure(m(msg("Failed to remove background tag")), () =>
+            setThreadBackground(threadRef, false),
+          );
+          return;
         case "auto-settle:enabled":
         case "auto-settle:disabled":
           await reportFailure(m(msg("Failed to update auto-settle")), () =>

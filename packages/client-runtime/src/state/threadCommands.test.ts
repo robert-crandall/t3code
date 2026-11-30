@@ -9,6 +9,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
+  ThreadTag,
   type OrchestrationV2Command,
   type OrchestrationV2ShellSnapshot,
 } from "@t3tools/contracts";
@@ -754,5 +755,62 @@ describe("remote thread lifecycle commands", () => {
       yield* Deferred.succeed(request.reply, { sequence: 2 });
       expect((yield* Fiber.join(result))._tag).toBe("Success");
     }),
+  );
+
+  it.effect(
+    "composes sequential tag removals optimistically and rolls back a failed tag write",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const source = h.snapshotAtom(ENVIRONMENT_ID);
+        const initial = {
+          ...SNAPSHOT,
+          threads: [{ ...SNAPSHOT.threads[0]!, tags: ["background", "deploy", "keep"] }],
+        };
+        h.registry.set(source, initial);
+
+        const first = yield* Effect.forkChild(
+          Effect.exit(
+            h.commands.setTag.run(h.registry, {
+              environmentId: ENVIRONMENT_ID,
+              input: { threadId: THREAD_ID, tag: ThreadTag.make("background"), tagged: false },
+            }),
+          ),
+          { startImmediately: true },
+        );
+        const second = yield* Effect.forkChild(
+          Effect.exit(
+            h.commands.setTag.run(h.registry, {
+              environmentId: ENVIRONMENT_ID,
+              input: { threadId: THREAD_ID, tag: ThreadTag.make("deploy"), tagged: false },
+            }),
+          ),
+          { startImmediately: true },
+        );
+
+        expect(h.registry.get(h.visibleAtom)?.threads[0]?.tags).toEqual(["keep"]);
+        expect(h.registry.get(h.commands.rowActionsAtom(ENVIRONMENT_ID))).toBe(2);
+
+        const req1 = yield* Queue.take(h.requests);
+        expect(req1.command).toMatchObject({
+          type: "thread.tag.set",
+          tag: "background",
+          tagged: false,
+        });
+        yield* Deferred.succeed(req1.reply, { sequence: 2 });
+        expect((yield* Fiber.join(first))._tag).toBe("Success");
+        expect(h.registry.get(h.visibleAtom)?.threads[0]?.tags).toEqual(["keep"]);
+
+        const req2 = yield* Queue.take(h.requests);
+        expect(req2.command).toMatchObject({
+          type: "thread.tag.set",
+          tag: "deploy",
+          tagged: false,
+        });
+        yield* Deferred.fail(req2.reply, new Error("Rejected"));
+        expect((yield* Fiber.join(second))._tag).toBe("Failure");
+        // First removal stayed pending until snapshot catches up; failed second removal rolled back.
+        expect(h.registry.get(h.visibleAtom)?.threads[0]?.tags).toEqual(["deploy", "keep"]);
+      }),
   );
 });

@@ -15,6 +15,7 @@ import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-searc
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { THREAD_LIST_ROW_LAYOUT } from "./threadListAnimations";
 import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
 import { useMemo, useRef, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
@@ -25,8 +26,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
+import { resolveMobileBackgroundTagSettings } from "../../persistence/mobile-preferences";
 import { useProjects } from "../../state/entities";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadSearch } from "../../state/queries";
 import { useThreadListV2ShelfPreferences } from "./use-thread-list-v2-shelf-preferences";
 import { useThreadListNow } from "./use-thread-list-now";
@@ -131,6 +135,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const { fabClearance, fabSize } = useAndroidControlSizing();
   const projects = useProjects();
   const threads = useAtomValue(steadyNavigationThreadShellsAtom);
+  const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const { showBackgroundThreads, backgroundThreadTags } = resolveMobileBackgroundTagSettings(
+    AsyncResult.isSuccess(preferencesResult) ? preferencesResult.value : null,
+  );
   const selectedThreadKey = useSidebarRowThreadKey(props.selectedThreadKey);
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const { savedConnectionsById } = useSavedRemoteConnections();
@@ -546,7 +555,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         accessibilityLabel: gt("Search threads"),
       }}
       filter={{
-        customized: options.selectedEnvironmentId !== null || selectedProjectKey !== null,
+        customized:
+          options.selectedEnvironmentId !== null ||
+          selectedProjectKey !== null ||
+          showBackgroundThreads,
         items: buildHomeListFilterMenuItems(
           {
             environments,
@@ -555,6 +567,18 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             selectedProjectKey,
             onEnvironmentChange: setSelectedEnvironmentId,
             onProjectChange: setSelectedProjectKey,
+            ...(backgroundThreadTags.length > 0
+              ? {
+                  backgroundFilter: {
+                    showBackgroundThreads,
+                    onToggleShowBackgroundThreads: () => {
+                      void savePreferences({
+                        showBackgroundThreads: !showBackgroundThreads,
+                      });
+                    },
+                  },
+                }
+              : {}),
           },
           messages,
         ),

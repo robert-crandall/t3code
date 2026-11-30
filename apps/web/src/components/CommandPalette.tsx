@@ -51,6 +51,10 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
+  DEFAULT_BACKGROUND_THREAD_TAGS,
+  hasAnyThreadTag,
+  isListedThreadLineage,
+  normalizeThreadTagList,
   type DesktopWslState,
   type EnvironmentId,
   type FilesystemBrowseResult,
@@ -66,6 +70,8 @@ import {
   CheckIcon,
   ChevronRightIcon,
   CornerLeftUpIcon,
+  EyeIcon,
+  EyeOffIcon,
   FileSearchIcon,
   FolderGit2Icon,
   FolderIcon,
@@ -116,6 +122,7 @@ import {
   promptLinkRepositoryOf,
 } from "./promptLinks/copyPromptLink";
 import { useClientSettings } from "../hooks/useSettings";
+import { toggleShowBackgroundThreads } from "../state/backgroundTagFilter";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
@@ -718,6 +725,9 @@ function OpenCommandPaletteDialog(props: {
   };
 
   const { projectByKey } = useProjectLookups();
+  const setThreadTag = useOrchestrationCommand(threadEnvironment.setTag, { reportFailure: false });
+  const showBackgroundThreads = useClientSettings((s) => s.showBackgroundThreads);
+  const backgroundThreadTags = useClientSettings((s) => s.backgroundThreadTags);
 
   const activeThreadKey = activeThread
     ? scopedThreadKey(scopeThreadRef(activeThread.environmentId, activeThread.id))
@@ -1789,6 +1799,69 @@ function OpenCommandPaletteDialog(props: {
       shortcutCommand: direction === 1 ? "workspace.focusNext" : "workspace.focusPrevious",
       run: async () => {
         queueWorkspaceFocusFromPalette(direction);
+      },
+    });
+  }
+
+  if (
+    activeThread != null &&
+    backgroundThreadTags.length > 0 &&
+    isListedThreadLineage(activeThread.lineage)
+  ) {
+    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    const isBackground = hasAnyThreadTag(activeThread.tags, backgroundThreadTags);
+    actionItems.push({
+      kind: "action",
+      value: "action:toggle-thread-background",
+      searchTerms: ["background", "hide", "show", "tag", "thread"],
+      title: isBackground ? gt("Show in main list") : gt("Move to background"),
+      icon: isBackground ? (
+        <EyeIcon className={ITEM_ICON_CLASS} />
+      ) : (
+        <EyeOffIcon className={ITEM_ICON_CLASS} />
+      ),
+      run: async () => {
+        const configured = normalizeThreadTagList(backgroundThreadTags);
+        const activeTags = configured.length > 0 ? configured : DEFAULT_BACKGROUND_THREAD_TAGS;
+        if (!isBackground) {
+          const result = await setThreadTag({
+            environmentId: threadRef.environmentId,
+            input: { threadId: threadRef.threadId, tag: activeTags[0]!, tagged: true },
+          });
+          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+            throw squashAtomCommandFailure(result);
+          }
+          return;
+        }
+        const existing = activeThread.tags ?? [];
+        const matching = activeTags.filter((tag) => existing.includes(tag));
+        const targets = matching.length > 0 ? matching : [activeTags[0]!];
+        for (const tag of targets) {
+          const result = await setThreadTag({
+            environmentId: threadRef.environmentId,
+            input: { threadId: threadRef.threadId, tag, tagged: false },
+          });
+          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+            throw squashAtomCommandFailure(result);
+          }
+        }
+      },
+    });
+  }
+
+  if (backgroundThreadTags.length > 0) {
+    actionItems.push({
+      kind: "action",
+      value: "action:toggle-background-threads",
+      searchTerms: ["background", "filter", "hide", "show", "tags", "sidebar"],
+      title: showBackgroundThreads ? gt("Hide background threads") : gt("Show background threads"),
+      icon: showBackgroundThreads ? (
+        <EyeOffIcon className={ITEM_ICON_CLASS} />
+      ) : (
+        <EyeIcon className={ITEM_ICON_CLASS} />
+      ),
+      run: async () => {
+        await toggleShowBackgroundThreads();
       },
     });
   }

@@ -124,4 +124,25 @@ describe("hiddenThreadKeys", () => {
     );
     expect([...archived]).toEqual([key(linked, "delegated-from-private")]);
   });
+
+  it("keeps orphaned children visible when hideUnloadedParents is false while still following loaded parents", () => {
+    const orphan = thread("orphan-task", [], undefined, { environmentId: local, id: "archived" });
+    const hidden = hiddenThreadKeys(
+      [
+        { environmentId: local, threads: localThreads, hiddenTags: ["private"] },
+        { environmentId: linked, threads: [...linkedThreads, orphan], hiddenTags: ["private"] },
+      ],
+      NO_HIDDEN_THREADS,
+      NO_HIDDEN_THREADS,
+      true,
+      false,
+    );
+    expect([...hidden].toSorted()).toEqual(
+      [
+        key(local, "private"),
+        key(local, "private-subagent"),
+        key(linked, "delegated-from-private"),
+      ].toSorted(),
+    );
+  });
 });

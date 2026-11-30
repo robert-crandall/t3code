@@ -39,6 +39,10 @@ export function buildHomeListFilterMenuItems(
     readonly selectedProjectKey: string | null;
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
+    readonly backgroundFilter?: {
+      readonly showBackgroundThreads: boolean;
+      readonly onToggleShowBackgroundThreads: () => void;
+    };
   },
   resolve: MessageResolver = m,
 ): AppBarMenuItem[] {
@@ -83,6 +87,16 @@ export function buildHomeListFilterMenuItems(
           onPress: () => props.onProjectChange(project.key),
         })),
       ],
+    });
+  }
+
+  if (props.backgroundFilter !== undefined) {
+    const { showBackgroundThreads, onToggleShowBackgroundThreads } = props.backgroundFilter;
+    items.push({
+      id: "background:toggle",
+      title: resolve(msg("Show background threads")),
+      selected: showBackgroundThreads,
+      onPress: onToggleShowBackgroundThreads,
     });
   }
 

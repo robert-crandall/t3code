@@ -11,8 +11,10 @@ import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
+  DEFAULT_BACKGROUND_THREAD_TAGS,
   EnvironmentAuthorizationError,
   EnvironmentId,
+  normalizeThreadTagList,
   type ScopedThreadRef,
   ThreadId,
   sessionGrantsScope,
@@ -58,7 +60,7 @@ import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { buildThreadRouteParams, resolveThreadRouteRef } from "../threadRoutes";
 import { formatWorktreePathForDisplay, getOrphanedWorktreePathForThread } from "../worktreeCleanup";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
-import { useClientSettings } from "./useSettings";
+import { getClientSettings, useClientSettings } from "./useSettings";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./showThreadUndoNotice";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -323,6 +325,9 @@ export function useThreadActions() {
     reportFailure: false,
   });
   const setThreadAutoSettleMutation = useOrchestrationCommand(threadEnvironment.setAutoSettle, {
+    reportFailure: false,
+  });
+  const setThreadTagMutation = useOrchestrationCommand(threadEnvironment.setTag, {
     reportFailure: false,
   });
   const reorderPinnedThreadMutation = useOrchestrationCommand(threadEnvironment.reorderPin, {
@@ -776,6 +781,34 @@ export function useThreadActions() {
     });
   };
 
+  const setThreadBackground = async (target: ScopedThreadRef, background: boolean) => {
+    const permissionFailure = threadOperationFailure(target);
+    if (permissionFailure) return permissionFailure;
+    const configured = normalizeThreadTagList(getClientSettings().backgroundThreadTags);
+    const activeTags = configured.length > 0 ? configured : DEFAULT_BACKGROUND_THREAD_TAGS;
+    if (background) {
+      return setThreadTagMutation({
+        environmentId: target.environmentId,
+        input: { threadId: target.threadId, tag: activeTags[0]!, tagged: true },
+      });
+    }
+    const existing = readThreadShell(target)?.tags ?? [];
+    const tagsToRemove = activeTags.filter((tag) => existing.includes(tag));
+    const targets = tagsToRemove.length > 0 ? tagsToRemove : [activeTags[0]!];
+    let lastResult: Awaited<ReturnType<typeof setThreadTagMutation>> = AsyncResult.success({
+      sequence: 0,
+    });
+    for (const tag of targets) {
+      const result = await setThreadTagMutation({
+        environmentId: target.environmentId,
+        input: { threadId: target.threadId, tag, tagged: false },
+      });
+      if (result._tag === "Failure") return result;
+      lastResult = result;
+    }
+    return lastResult;
+  };
+
   const sendPin = async (target: ScopedThreadRef, opts: { orderKey?: string } = {}) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
@@ -1061,6 +1094,7 @@ export function useThreadActions() {
     reorderActiveThread,
     markThreadUnread,
     setThreadAutoSettle,
+    setThreadBackground,
     turnThreadIntoProject: (target: ScopedThreadRef) =>
       createProjectFromThread({
         environmentId: target.environmentId,

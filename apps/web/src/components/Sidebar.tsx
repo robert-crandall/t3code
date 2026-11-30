@@ -59,6 +59,8 @@ import {
 import {
   AuthOrchestrationOperateScope,
   type ContextMenuSource,
+  hasAnyThreadTag,
+  isListedThreadLineage,
   ProjectId,
   type ScopedThreadRef,
   type ThreadId,
@@ -137,7 +139,7 @@ import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
-import { useClientSettings } from "../hooks/useSettings";
+import { getClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -952,6 +954,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     unpinThread,
     confirmAndUnpinThread,
     setThreadAutoSettle,
+    setThreadBackground,
     turnThreadIntoProject,
     reorderPinnedThread,
     reorderActiveThread,
@@ -2724,6 +2727,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     }
                   : null,
               isPinned,
+              isBackground: hasAnyThreadTag(thread.tags, getClientSettings().backgroundThreadTags),
+              canToggleBackground:
+                configLoaded &&
+                getClientSettings().backgroundThreadTags.length > 0 &&
+                isListedThreadLineage(thread.lineage),
               isSettled,
               autoSettleEnabled: thread.autoSettleDisabledAt == null,
               isSnoozed,
@@ -2817,6 +2825,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "unpin":
             attemptUnpin(threadRef);
             return;
+          case "background-mark":
+          case "background-unmark": {
+            const mark = clicked.value === "background-mark";
+            const result = await setThreadBackground(threadRef, mark);
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+              const error = squashAtomCommandFailure(result);
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: mark
+                    ? gt("Failed to move thread to background")
+                    : gt("Failed to remove background tag"),
+                  description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+                }),
+              );
+            }
+            return;
+          }
           case "turn-into-project": {
             const result = await turnThreadIntoProject(threadRef);
             if (result._tag === "Success") {

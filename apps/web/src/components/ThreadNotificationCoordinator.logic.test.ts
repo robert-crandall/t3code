@@ -4,6 +4,7 @@ import {
   createThreadNotificationGate,
   isSnoozedForNotification,
   RELEASED_COMPLETION_GRACE_MS,
+  shouldSuppressThreadNotification,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
 
@@ -242,5 +243,21 @@ describe("isSnoozedForNotification", () => {
     ],
   ])("a completion %s is suppressed: %s", (_name, shell, completedAt, now, expected) => {
     expect(isSnoozedForNotification(shell, completedAt, now)).toBe(expected);
+  });
+});
+
+describe("shouldSuppressThreadNotification", () => {
+  it.each([
+    ["strict privacy hides completion", true, false, "completion" as const, true],
+    ["strict privacy hides attention", true, false, "input" as const, true],
+    ["strict privacy wins over background", true, true, "input" as const, true],
+    ["background filter hides completion", false, true, "completion" as const, true],
+    ["background filter still alerts on needs-attention", false, true, "input" as const, false],
+    ["visible thread notifies completion", false, false, "completion" as const, false],
+    ["visible thread notifies attention", false, false, "input" as const, false],
+  ])("%s -> %s", (_label, strictHidden, backgroundHidden, kind, expected) => {
+    expect(shouldSuppressThreadNotification({ strictHidden, backgroundHidden, kind })).toBe(
+      expected,
+    );
   });
 });

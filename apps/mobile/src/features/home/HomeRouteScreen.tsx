@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
 import { uuidv4 } from "../../lib/uuid";
 import { ThreadUndoNotice } from "./ThreadUndoNotice";
 import { use } from "react";
@@ -10,8 +12,11 @@ import { useGT, useMessages } from "gt-react-native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 
+import { resolveMobileBackgroundTagSettings } from "../../persistence/mobile-preferences";
 import { useProjects } from "../../state/entities";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useLaunchingThreads, usePendingNewTasks } from "../../state/use-pending-new-tasks";
 import { useWorkspaceState } from "../../state/workspace";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
@@ -50,6 +55,11 @@ export function HomeRouteScreen() {
   const { primarySidebarSearchQuery } = useWorkspacePaneState();
   const selectDetail = useSelectWorkspaceDetail();
   const projects = useProjects();
+  const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const { showBackgroundThreads, backgroundThreadTags } = resolveMobileBackgroundTagSettings(
+    AsyncResult.isSuccess(preferencesResult) ? preferencesResult.value : null,
+  );
   // Stop rebuilding the streaming thread list while Thread covers Home.
   const visible = useHomeRouteVisible();
   const threads = useLaunchingThreads(
@@ -173,7 +183,10 @@ export function HomeRouteScreen() {
             accessibilityLabel: gt("Search threads"),
           }}
           filter={{
-            customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
+            customized:
+              selectedEnvironmentId !== null ||
+              selectedProjectKey !== null ||
+              showBackgroundThreads,
             items: buildHomeListFilterMenuItems(
               {
                 environments,
@@ -182,6 +195,18 @@ export function HomeRouteScreen() {
                 selectedProjectKey,
                 onEnvironmentChange: setSelectedEnvironmentId,
                 onProjectChange: setSelectedProjectKey,
+                ...(backgroundThreadTags.length > 0
+                  ? {
+                      backgroundFilter: {
+                        showBackgroundThreads,
+                        onToggleShowBackgroundThreads: () => {
+                          void savePreferences({
+                            showBackgroundThreads: !showBackgroundThreads,
+                          });
+                        },
+                      },
+                    }
+                  : {}),
               },
               m,
             ),

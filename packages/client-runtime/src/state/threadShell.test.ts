@@ -13,6 +13,7 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
+import { threadKey } from "./entities.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import { isThreadWorking } from "./threadInbox.ts";
@@ -711,6 +712,97 @@ describe("v2 thread shell lists", () => {
     } finally {
       dispose();
       harness.registry.dispose();
+    }
+  });
+
+  it("filters background-tagged threads from sidebar and mobile navigation without tripping strict privacy", () => {
+    const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
+      Atom.make<OrchestrationV2ShellSnapshot | null>(v2ShellSnapshot),
+    );
+    const catalogValueAtom = Atom.make({
+      isReady: true,
+      entries: new Map([
+        [
+          environmentId,
+          {
+            target: new PrimaryConnectionTarget({
+              environmentId,
+              label: "Environment",
+              httpBaseUrl: "https://example.test",
+              wsBaseUrl: "wss://example.test",
+            }),
+            profile: Option.none(),
+            enabled: true,
+          },
+        ],
+      ]),
+    });
+    const backgroundTagsAtom = Atom.make<ReadonlyArray<string> | null>(["background"]);
+    const threads = createEnvironmentThreadShellAtoms({
+      catalogValueAtom,
+      snapshotAtom,
+      hiddenThreadTagsAtom: () => Atom.make(null),
+      backgroundHiddenThreadTagsAtom: backgroundTagsAtom,
+    });
+    const registry = AtomRegistry.make();
+    const normal = { ...v2ThreadShell, id: ThreadId.make("normal"), tags: [] };
+    const bgParent = { ...v2ThreadShell, id: ThreadId.make("bg-parent"), tags: ["background"] };
+    const bgChild = {
+      ...v2ThreadShell,
+      id: ThreadId.make("bg-child"),
+      tags: [],
+      lineage: {
+        rootThreadId: bgParent.id,
+        parentThreadId: bgParent.id,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [normal, bgParent, bgChild],
+    });
+    const disposeSidebar = registry.mount(threads.sidebarQuietThreadShellsAtom);
+    const disposeNav = registry.mount(threads.navigationThreadShellsAtom);
+    try {
+      expect(registry.get(threads.hiddenThreadKeysAtom).size).toBe(0);
+      expect(registry.get(threads.anyEnvironmentHidingAtom)).toBe(false);
+      expect(registry.get(threads.visibleThreadShellsAtom).map((t) => t.id)).toEqual([
+        normal.id,
+        bgParent.id,
+        bgChild.id,
+      ]);
+      expect(registry.get(threads.quietThreadShellsAtom).map((t) => t.id)).toEqual([
+        normal.id,
+        bgParent.id,
+        bgChild.id,
+      ]);
+      expect(registry.get(threads.sidebarQuietThreadShellsAtom).map((t) => t.id)).toEqual([
+        normal.id,
+      ]);
+      expect(registry.get(threads.navigationThreadShellsAtom).map((t) => t.id)).toEqual([
+        normal.id,
+      ]);
+      expect([...registry.get(threads.backgroundHiddenThreadKeysAtom)]).toEqual(
+        expect.arrayContaining([
+          threadKey({ environmentId, threadId: bgParent.id }),
+          threadKey({ environmentId, threadId: bgChild.id }),
+        ]),
+      );
+
+      registry.set(backgroundTagsAtom, null);
+      expect(registry.get(threads.sidebarQuietThreadShellsAtom).map((t) => t.id)).toEqual([
+        normal.id,
+        bgParent.id,
+        bgChild.id,
+      ]);
+      expect(registry.get(threads.navigationThreadShellsAtom).map((t) => t.id)).toEqual([
+        normal.id,
+        bgParent.id,
+      ]);
+    } finally {
+      disposeSidebar();
+      disposeNav();
+      registry.dispose();
     }
   });
 });

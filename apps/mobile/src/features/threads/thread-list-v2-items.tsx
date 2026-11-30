@@ -10,6 +10,10 @@ import {
 } from "./thread-list-v2-row-appearance";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
+import { resolveMobileBackgroundTagSettings } from "../../persistence/mobile-preferences";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { threadEnvironment } from "../../state/threads";
@@ -29,6 +33,8 @@ import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type EnvironmentMachineKind,
+  hasAnyThreadTag,
+  isListedThreadLineage,
 } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
@@ -912,6 +918,37 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
+  const setThreadTag = useAtomCommand(threadEnvironment.setTag, { reportFailure: false });
+  const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const { backgroundThreadTags } = resolveMobileBackgroundTagSettings(
+    AsyncResult.isSuccess(preferencesResult) ? preferencesResult.value : null,
+  );
+  const isBackground = hasAnyThreadTag(thread.tags, backgroundThreadTags);
+  const canToggleBackground =
+    backgroundThreadTags.length > 0 && isListedThreadLineage(thread.lineage);
+  const handleToggleBackground = useCallback(
+    async (background: boolean) => {
+      if (backgroundThreadTags.length === 0) return;
+      if (background) {
+        await setThreadTag({
+          environmentId: thread.environmentId,
+          input: { threadId: thread.id, tag: backgroundThreadTags[0]!, tagged: true },
+        });
+        return;
+      }
+      const existing = thread.tags ?? [];
+      const matching = backgroundThreadTags.filter((tag) => existing.includes(tag));
+      const targets = matching.length > 0 ? matching : [backgroundThreadTags[0]!];
+      for (const tag of targets) {
+        const result = await setThreadTag({
+          environmentId: thread.environmentId,
+          input: { threadId: thread.id, tag, tagged: false },
+        });
+        if (result._tag === "Failure") return;
+      }
+    },
+    [backgroundThreadTags, setThreadTag, thread.environmentId, thread.id, thread.tags],
+  );
   const handleAcknowledgeWoke = useCallback(() => {
     if (props.wokeAt === null) return;
     void visitThread({
@@ -1077,6 +1114,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ...(thread.latestRun?.completedAt != null && threadCanArchive(thread.runtime)
         ? [{ id: "mark-unread", title: gt("Mark unread"), image: "envelope.badge" }]
         : []),
+      ...(canToggleBackground
+        ? [
+            {
+              id: isBackground ? "background-unmark" : "background-mark",
+              title: isBackground ? gt("Show in main list") : gt("Move to background"),
+              image: isBackground ? "eye" : "eye.slash",
+            } satisfies MenuAction,
+          ]
+        : []),
       ...(canTurnIntoProject
         ? [
             {
@@ -1089,8 +1135,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         : []),
     ],
     [
+      canToggleBackground,
       canTurnIntoProject,
       gt,
+      isBackground,
       m,
       props.titleRegenerationSupported,
       thread.latestRun,
@@ -1231,6 +1279,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           input: { threadId: thread.id },
         });
       }
+      if (nativeEvent.event === "background-mark") void handleToggleBackground(true);
+      if (nativeEvent.event === "background-unmark") void handleToggleBackground(false);
       if (nativeEvent.event === "copy-thread") {
         const target = threadChipCopyTarget(
           { environmentId: thread.environmentId, threadId: thread.id },
@@ -1290,6 +1340,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       handleUnpin,
       handleUnsettle,
       handleUnsnooze,
+      handleToggleBackground,
       markThreadUnread,
       setCustomSnoozeOpen,
       snoozePresets,

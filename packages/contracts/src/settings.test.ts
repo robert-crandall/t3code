@@ -555,3 +555,30 @@ describe("server model preferences", () => {
     expect(decodeServerSettingsPatch(input)).toEqual(input);
   });
 });
+
+describe("background thread client settings", () => {
+  it("defaults to hiding the background tag and drops malformed tag entries leniently", () => {
+    expect(decodeClientSettings({})).toMatchObject({
+      showBackgroundThreads: false,
+      backgroundThreadTags: ["background"],
+    });
+    expect(
+      decodeClientSettings({
+        showBackgroundThreads: true,
+        backgroundThreadTags: [" background ", "deploy", 42, "", "bad\nline", "deploy"],
+      }),
+    ).toMatchObject({
+      showBackgroundThreads: true,
+      backgroundThreadTags: ["background", "deploy"],
+    });
+    expect(
+      decodeClientSettingsPatch({
+        showBackgroundThreads: true,
+        backgroundThreadTags: ["background", "deploy"],
+      }),
+    ).toEqual({
+      showBackgroundThreads: true,
+      backgroundThreadTags: ["background", "deploy"],
+    });
+  });
+});

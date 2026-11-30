@@ -38,6 +38,7 @@ import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
+import { BackgroundThreadSettingsRows } from "./BackgroundThreadSettingsRows";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
 import {
@@ -547,6 +548,12 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt("Working section")]
       : []),
+    ...(settings.showBackgroundThreads !== DEFAULT_UNIFIED_SETTINGS.showBackgroundThreads
+      ? [gt("Show background threads")]
+      : []),
+    ...(!Equal.equals(settings.backgroundThreadTags, DEFAULT_UNIFIED_SETTINGS.backgroundThreadTags)
+      ? [gt("Background thread tags")]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt("Auto-settle inactive threads")]
       : []),
@@ -739,6 +746,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+      showBackgroundThreads: DEFAULT_UNIFIED_SETTINGS.showBackgroundThreads,
+      backgroundThreadTags: [...DEFAULT_UNIFIED_SETTINGS.backgroundThreadTags],
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
@@ -985,6 +994,7 @@ export function GeneralSettingsPanel() {
             />
           }
         />
+        <BackgroundThreadSettingsRows />
       </SettingsSection>
 
       <SettingsSection id="confirmations" title={gt("Confirmations")}>
