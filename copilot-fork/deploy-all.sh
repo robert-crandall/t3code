@@ -52,7 +52,7 @@ echo "[deploy-all] Building & deploying version $VERSION from commit $HEAD_SHA"
 echo "[deploy-all] Step 1/4: Syncing commit $HEAD_SHA to $UBUNTU_HOST:$UBUNTU_REPO and building JS bundle + Linux CLI + Mac darwin-arm64 pnpm cache..."
 ssh "$UBUNTU_HOST" bash -s -- "$UBUNTU_REPO" "$HEAD_SHA" "$VERSION" "$UBUNTU_MAC_PNPM_CACHE" <<'EOF_UBUNTU'
 set -euo pipefail
-export PATH="$HOME/.vite-plus/bin:$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
+export PATH="$HOME/.vite-plus/bin:$HOME/.local/share/vite-plus/fallback-bin:$HOME/.local/share/mise/shims:$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 
 REPO_DIR="$1"
 TARGET_SHA="$2"
