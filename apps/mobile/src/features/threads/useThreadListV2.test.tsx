@@ -370,7 +370,7 @@ it("hides background threads from normal lists while keeping search and unloaded
   ]);
   expect(latest.layout.settledCount).toBe(1);
 
-  // Searching recovers hidden background threads by title.
+  // Searching recovers hidden background threads by title without enabling move actions on them.
   await act(async () =>
     root.render(
       <RegistryContext value={registry}>
@@ -379,4 +379,9 @@ it("hides background threads from normal lists while keeping search and unloaded
     ),
   );
   expect(latest.layout.items.map((item) => item.thread.id)).toEqual(["active-bg"]);
+  const bgRow = latest.items.find(
+    (entry) => entry.type === "v2-thread" && entry.item.thread.id === "active-bg",
+  );
+  expect(bgRow?.type === "v2-thread" ? bgRow.canMoveUp : null).toBe(false);
+  expect(bgRow?.type === "v2-thread" ? bgRow.canMoveDown : null).toBe(false);
 });

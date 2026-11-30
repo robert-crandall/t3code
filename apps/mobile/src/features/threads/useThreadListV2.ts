@@ -71,17 +71,18 @@ export function useThreadListV2(input: {
 }) {
   const { threads, workingShelfEnabled, backgroundHiddenKeys } = input;
   const isSearching = input.searchQuery.trim().length > 0;
-  // Filter background-tagged rows only for normal display so search, reorder key reservation,
-  // and older-settled unloaded accounting still observe every loaded thread.
-  const displayThreads = useMemo(() => {
-    if (isSearching || !backgroundHiddenKeys || backgroundHiddenKeys.size === 0) return threads;
+  // Filter background-tagged rows only for normal display and move planning so search,
+  // reorder key reservation, and older-settled unloaded accounting still observe every loaded thread.
+  const visibleListThreads = useMemo(() => {
+    if (!backgroundHiddenKeys || backgroundHiddenKeys.size === 0) return threads;
     return threads.filter(
       (thread) =>
         !backgroundHiddenKeys.has(
           threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
         ),
     );
-  }, [threads, isSearching, backgroundHiddenKeys]);
+  }, [threads, backgroundHiddenKeys]);
+  const displayThreads = isSearching ? threads : visibleListThreads;
   const layoutTime = useMemo(
     () => threadListV2LayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
     [threads, input.now, input.searchQuery],
@@ -105,7 +106,7 @@ export function useThreadListV2(input: {
         reorderableEnvironmentIds:
           section === "pinned" ? input.pinReorderEnvironmentIds : input.activeReorderEnvironmentIds,
         ordered: getThreadListV2OrderedSection({
-          threads: displayThreads,
+          threads: visibleListThreads,
           section,
           pendingOrder: input.pendingOrder,
           now: layoutTime,
@@ -120,7 +121,7 @@ export function useThreadListV2(input: {
     ]);
   }, [
     threads,
-    displayThreads,
+    visibleListThreads,
     input.pendingOrder,
     input.pinReorderEnvironmentIds,
     input.activeReorderEnvironmentIds,
