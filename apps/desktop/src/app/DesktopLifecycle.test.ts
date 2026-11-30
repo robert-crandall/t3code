@@ -273,6 +273,56 @@ describe("DesktopLifecycle", () => {
     }),
   );
 
+  it.effect("relaunches packaged Linux builds through desktopLauncherPath when set", () =>
+    Effect.gen(function* () {
+      const relaunched = yield* Deferred.make<Electron.RelaunchOptions>();
+      const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+        platform: "linux",
+        isDevelopment: false,
+        isPackaged: true,
+        appPath: "/usr/lib/t3code/app.asar",
+        desktopLauncherPath: Option.some("/home/user/.local/bin/t3code-desktop"),
+      } as DesktopEnvironment.DesktopEnvironment["Service"]);
+      const layer = DesktopLifecycle.layer.pipe(
+        Layer.provideMerge(
+          layerElectronApp(
+            new Map(),
+            Effect.void,
+            () => Effect.void,
+            (options) => Deferred.succeed(relaunched, options).pipe(Effect.asVoid),
+          ),
+        ),
+        Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerElectronWindow()),
+        Layer.provideMerge(layerDesktopWindow()),
+        Layer.provideMerge(layerEnvironment),
+        Layer.provideMerge(DesktopShutdown.layer),
+        Layer.provideMerge(DesktopState.layer),
+      );
+
+      const options = yield* Effect.gen(function* () {
+        const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+        yield* (yield* DesktopShutdown.DesktopShutdown).markComplete;
+        yield* lifecycle.relaunch("network access changed");
+        return yield* Deferred.await(relaunched);
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(HostProcess.ExecutablePath, "/home/user/.local/opt/t3code/t3code"),
+        Effect.provideService(HostProcess.Arguments, [
+          "/home/user/.local/opt/t3code/t3code",
+          "/usr/lib/t3code/app.asar",
+          "--no-sandbox",
+          "t3code://new?prompt=hello",
+        ]),
+      );
+
+      assert.deepEqual(options, {
+        execPath: "/home/user/.local/bin/t3code-desktop",
+        args: ["--no-sandbox"],
+      });
+    }),
+  );
+
   it.effect("exits on a repeated quit only once shutdown has stalled", () =>
     Effect.gen(function* () {
       const appListeners = new Map<string, (...args: readonly unknown[]) => void>();

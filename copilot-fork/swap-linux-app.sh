@@ -77,6 +77,7 @@ if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null |
     SANDBOX_FLAG="--no-sandbox"
   fi
 fi
+for arg in "$@"; do [ "$arg" = "--no-sandbox" ] && SANDBOX_FLAG=""; done
 exec "$HOME/.local/opt/t3code/t3code" ${SANDBOX_FLAG:+"$SANDBOX_FLAG"} "$@"
 ' sh "$@"
 EOF_LAUNCHER
