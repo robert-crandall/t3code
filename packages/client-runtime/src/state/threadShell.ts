@@ -9,6 +9,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import {
+  hasAnyThreadTag,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
   OrchestrationV2ThreadShell,
@@ -724,18 +725,24 @@ export function createEnvironmentThreadShellAtoms(input: {
       return NO_HIDDEN_THREADS;
     }
     // Read per-thread quiet shells so streaming ticks do not rescan visibility.
+    const directlyTagged = new Set<string>();
     const environments = Array.from(
       enabledEnvironmentIds(get(input.catalogValueAtom)),
       (environmentId) => {
         const threads: OrchestrationV2ThreadShell[] = [];
         for (const ref of get(environmentThreadRefsAtom(environmentId))) {
           const shell = get(quietThreadShellAtomFamily(threadKey(ref)));
-          if (shell !== null) threads.push(shell.source);
+          if (shell !== null) {
+            threads.push(shell.source);
+            if (hasAnyThreadTag(shell.source.tags, backgroundTags)) {
+              directlyTagged.add(threadKey({ environmentId, threadId: shell.id }));
+            }
+          }
         }
         return { environmentId, hiddenTags: backgroundTags, threads };
       },
     );
-    const next = hiddenThreadKeys(environments, NO_HIDDEN_THREADS, NO_HIDDEN_THREADS, true, false);
+    const next = hiddenThreadKeys(environments, directlyTagged, NO_HIDDEN_THREADS, true, false);
     if (
       next.size === previousBackgroundHiddenThreadKeys.size &&
       [...next].every((key) => previousBackgroundHiddenThreadKeys.has(key))

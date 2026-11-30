@@ -794,6 +794,47 @@ describe("v2 thread shell lists", () => {
       registry.dispose();
     }
   });
+
+  it("hides a directly background-tagged delegated task even when its untagged parent is loaded", () => {
+    const backgroundTagsAtom = Atom.make<ReadonlyArray<string> | null>(["background"]);
+    const { registry, snapshotAtom, threads } = makeHarness(
+      [environmentId, remoteEnvironmentId],
+      backgroundTagsAtom,
+    );
+    const archivedParent = {
+      ...v2ThreadShell,
+      id: ThreadId.make("archived-parent"),
+      archivedAt: v2Now,
+      tags: [],
+    };
+    const delegatedTask = {
+      ...v2ThreadShell,
+      id: ThreadId.make("delegated-bg"),
+      tags: ["background"],
+      delegatedFrom: {
+        environmentId,
+        threadId: archivedParent.id,
+        title: archivedParent.title,
+      },
+    };
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [archivedParent],
+    });
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [delegatedTask],
+    });
+    const dispose = registry.mount(threads.backgroundHiddenThreadKeysAtom);
+    try {
+      expect([...registry.get(threads.backgroundHiddenThreadKeysAtom)]).toEqual([
+        threadKey({ environmentId: remoteEnvironmentId, threadId: delegatedTask.id }),
+      ]);
+    } finally {
+      dispose();
+      registry.dispose();
+    }
+  });
 });
 
 describe("resolveListedAncestorThreadRef", () => {
