@@ -11,7 +11,12 @@ import {
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
 import { createSteadyShellAtoms } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  activeBackgroundThreadTags,
+  DEFAULT_BACKGROUND_THREAD_TAGS,
+  type EnvironmentId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
@@ -22,9 +27,26 @@ import {
   pendingThreadCreationOutcomesAtom,
   selectThreadCreationDetail,
 } from "./pending-thread-creation";
+import { mobilePreferencesAtom } from "./preferences";
 import { serverEnvironment } from "./server";
 import { environmentShell } from "./shell";
 import { threadOutboxManager } from "./thread-outbox";
+
+const mobileBackgroundHiddenThreadTagsAtom = Atom.make((get) => {
+  const result = get(mobilePreferencesAtom);
+  const preferences = AsyncResult.isSuccess(result) ? result.value : null;
+  return activeBackgroundThreadTags({
+    showBackgroundThreads: preferences?.showBackgroundThreads === true,
+    backgroundThreadTags: preferences?.backgroundThreadTags ?? DEFAULT_BACKGROUND_THREAD_TAGS,
+  });
+}).pipe(
+  Atom.withEquality(
+    (a: ReadonlyArray<string> | null, b: ReadonlyArray<string> | null) =>
+      a === b ||
+      (a !== null && b !== null && a.length === b.length && a.every((tag, i) => tag === b[i])),
+  ),
+  Atom.withLabel("mobile-background-hidden-thread-tags"),
+);
 
 export const threadFamilies = createThreadFamilyAtoms(
   connectionAtomRuntime,
@@ -59,11 +81,15 @@ const steadyShells = createSteadyShellAtoms({
  * changes once when environments connect, not once per environment.
  */
 export const steadyShellsHoldingAtom = steadyShells.holdingAtom;
-export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtoms({
+const steadyThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   snapshotAtom: steadyShells.snapshotAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
-}).navigationThreadShellsAtom;
+  backgroundHiddenThreadTagsAtom: mobileBackgroundHiddenThreadTagsAtom,
+});
+export const steadyNavigationThreadShellsAtom = steadyThreadShells.navigationThreadShellsAtom;
+export const steadyBackgroundHiddenThreadKeysAtom =
+  steadyThreadShells.backgroundHiddenThreadKeysAtom;
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,

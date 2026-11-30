@@ -1,4 +1,5 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { isListedThreadLineage } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
@@ -40,6 +41,7 @@ export function startBackgroundThreadAnnouncements(
 
   const update = () => {
     const threads = registry.get(environmentThreadShells.quietThreadShellsAtom);
+    const backgroundHidden = registry.get(environmentThreadShells.backgroundHiddenThreadKeysAtom);
     const liveEnvironmentIds = registry.get(liveShellEnvironmentIdsAtom);
     const now = new Date().toISOString();
     const snapshots: BackgroundThreadSnapshot[] = [];
@@ -47,6 +49,9 @@ export function startBackgroundThreadAnnouncements(
       // Subagents and side chats have no row of their own; their requests surface on the parent.
       if (thread.archivedAt !== null || !isListedThreadLineage(thread.lineage)) continue;
       if (!liveEnvironmentIds.has(thread.environmentId)) continue;
+      const isBackgroundHidden = backgroundHidden.has(
+        threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+      );
       snapshots.push({
         key: scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
         title: thread.title,
@@ -55,6 +60,7 @@ export function startBackgroundThreadAnnouncements(
         runStatus: resolveBackgroundThreadRunStatus(thread),
         activeRunId: thread.runtime?.activeRunId ?? null,
         snoozed: effectiveSnoozed(thread, { now }),
+        quietCompletion: isBackgroundHidden,
       });
     }
     const next = nextBackgroundThreadAnnouncement(memory, snapshots, openThreadKey);
@@ -72,6 +78,7 @@ export function startBackgroundThreadAnnouncements(
 
   const unsubscribes = [
     registry.subscribe(environmentThreadShells.quietThreadShellsAtom, update),
+    registry.subscribe(environmentThreadShells.backgroundHiddenThreadKeysAtom, update),
     registry.subscribe(liveShellEnvironmentIdsAtom, update),
     router.subscribe("onResolved", updateOpenThread),
     useComposerDraftStore.subscribe(updateOpenThread),

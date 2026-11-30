@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
+import { EyeIcon, EyeOffIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
 import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -8,7 +8,9 @@ import {
   type RefObject,
 } from "react";
 
+import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
+import { toggleShowBackgroundThreads } from "~/state/backgroundTagFilter";
 import { Button } from "../ui/button";
 import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -49,6 +51,8 @@ export function SidebarThreadHeader({
   onClearSearch,
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
+  const showBackgroundThreads = useClientSettings((s) => s.showBackgroundThreads);
+  const hasBackgroundTags = useClientSettings((s) => s.backgroundThreadTags.length > 0);
   const resultsVisible = isSearching && searchResultCount > 0;
   // Shrinking results can remove the active option; never leave aria-activedescendant pointing at it.
   const activeResultExists = resultsVisible && activeSearchResultIndex < searchResultCount;
@@ -98,6 +102,20 @@ export function SidebarThreadHeader({
       </div>
       <div className="flex shrink-0 items-center">
         {hasProjects ? projectScope : null}
+        {hasBackgroundTags ? (
+          <SidebarHeaderIconButton
+            label={
+              showBackgroundThreads ? gt("Hide background threads") : gt("Show background threads")
+            }
+            isActive={showBackgroundThreads}
+            aria-pressed={showBackgroundThreads}
+            onClick={() => {
+              void toggleShowBackgroundThreads();
+            }}
+          >
+            {showBackgroundThreads ? <EyeIcon /> : <EyeOffIcon />}
+          </SidebarHeaderIconButton>
+        ) : null}
         <SidebarHeaderIconButton
           label={gt("New thread")}
           tooltip={
@@ -139,7 +157,7 @@ export function SidebarHeaderIconButton({
   children?: ReactNode;
 } & Omit<
   ComponentProps<typeof SidebarMenuButton>,
-  "children" | "className" | "tooltip" | "isActive" | "aria-label"
+  "children" | "className" | "tooltip" | "aria-label"
 >) {
   return (
     <Tooltip>

@@ -12,6 +12,8 @@ export type ThreadActionMenuId =
   | "project-settings"
   | "pin"
   | "unpin"
+  | "background-mark"
+  | "background-unmark"
   | "settle"
   | "unsettle"
   | "auto-settle"
@@ -104,6 +106,8 @@ export interface ThreadActionMenuState {
     readonly isActive: boolean;
   } | null;
   readonly isPinned: boolean;
+  readonly isBackground?: boolean;
+  readonly canToggleBackground?: boolean;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
   readonly isSnoozed: boolean;
@@ -165,6 +169,21 @@ export function buildThreadActionMenuItems(
           state.isPinned
             ? { id: "unpin" as const, label: resolve(msg("Unpin thread")), icon: "pin-off" }
             : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
+        ]
+      : []),
+    ...(state.canToggleBackground
+      ? [
+          state.isBackground
+            ? {
+                id: "background-unmark" as const,
+                label: resolve(msg("Show in main list")),
+                icon: "eye",
+              }
+            : {
+                id: "background-mark" as const,
+                label: resolve(msg("Move to background")),
+                icon: "eye-off",
+              },
         ]
       : []),
     ...(state.supports.settlement

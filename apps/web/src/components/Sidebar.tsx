@@ -59,6 +59,8 @@ import {
 import {
   AuthOrchestrationOperateScope,
   type ContextMenuSource,
+  hasAnyThreadTag,
+  isListedThreadLineage,
   ProjectId,
   type ScopedThreadRef,
   type ThreadId,
@@ -137,7 +139,7 @@ import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
-import { useClientSettings } from "../hooks/useSettings";
+import { getClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -147,9 +149,11 @@ import {
   useEnvironmentMachines,
   usePrimaryEnvironmentId,
 } from "../state/environments";
+import { threadKey as wireThreadKey } from "@t3tools/client-runtime/state/entities";
 import {
   readThreadShell,
   useAllEnvironmentProjectSnapshotsReady,
+  useBackgroundHiddenThreadKeys,
   useDelegatedUnderParent,
   useProjects,
   useServerConfigs,
@@ -363,6 +367,7 @@ type SidebarOptimisticDrop = {
 
 interface SidebarThreadPartitionInput {
   readonly threads: readonly EnvironmentThreadShell[];
+  readonly backgroundHiddenKeys: ReadonlySet<string>;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   /** Tasks linked environments run for a listed thread; they show under it. */
   readonly delegatedUnderParent: ReadonlySet<string>;
@@ -460,6 +465,7 @@ function useSidebarThreads(input: {
   // Folders already separate the work, so boring mode has no Working shelf.
   const workingShelfEnabled =
     useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;
+  const backgroundHiddenKeys = useBackgroundHiddenThreadKeys();
   const inboxReturnsVersion = useSyncExternalStore(
     inboxReturns.subscribe,
     inboxReturns.getSnapshot,
@@ -497,6 +503,7 @@ function useSidebarThreads(input: {
 
   const partition = partitionSidebarThreads({
     threads,
+    backgroundHiddenKeys,
     scopedProjectKeys,
     delegatedUnderParent,
     serverConfigs,
@@ -580,17 +587,28 @@ function useSidebarThreads(input: {
   ] as const) {
     for (const thread of list) sectionByThreadKey.set(threadShellKey(thread), section);
   }
+  const listedSearchOrder = [
+    ...pinnedThreads,
+    ...activeThreads,
+    ...workingThreads,
+    ...snoozedThreads,
+    ...settledThreads,
+  ];
+  const listedSearchKeys = new Set(listedSearchOrder.map(threadShellKey));
+  const searchableThreads =
+    backgroundHiddenKeys.size === 0
+      ? listedSearchOrder
+      : [
+          ...listedSearchOrder,
+          ...partition.visibleThreads.filter(
+            (thread) => !listedSearchKeys.has(threadShellKey(thread)),
+          ),
+        ];
   return {
     ...partition,
     threads,
     workingShelfEnabled,
-    searchableThreads: [
-      ...pinnedThreads,
-      ...activeThreads,
-      ...workingThreads,
-      ...snoozedThreads,
-      ...settledThreads,
-    ],
+    searchableThreads,
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
@@ -636,6 +654,7 @@ function useSidebarThreads(input: {
 function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const {
     threads,
+    backgroundHiddenKeys,
     scopedProjectKeys,
     delegatedUnderParent,
     serverConfigs,
@@ -662,6 +681,13 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     connectedEnvironmentIds: input.connectedEnvironmentIds,
   });
   for (const thread of visible) {
+    if (
+      backgroundHiddenKeys.has(
+        wireThreadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+      )
+    ) {
+      continue;
+    }
     const configLoaded = serverConfigs.has(thread.environmentId);
     const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
     if (optimisticDrop?.key === threadKey) {
@@ -952,6 +978,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     unpinThread,
     confirmAndUnpinThread,
     setThreadAutoSettle,
+    setThreadBackground,
     turnThreadIntoProject,
     reorderPinnedThread,
     reorderActiveThread,
@@ -2691,8 +2718,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           serverConfigs.get(thread.environmentId)?.environment.capabilities
             .threadAutoSettleOptOut === true;
         const isRegeneratingTitle = thread.titleRegeneration != null;
-        const isSettled = settledThreadKeysRef.current.has(threadKey);
-        const isSnoozed = snoozedThreadKeysRef.current.has(threadKey);
+        const isSnoozed = fromSearch
+          ? configLoaded && effectiveSnoozed(thread, { now: new Date().toISOString() })
+          : snoozedThreadKeysRef.current.has(threadKey);
+        const isSettled = fromSearch
+          ? configLoaded && !isSnoozed && thread.settledOverride === "settled"
+          : settledThreadKeysRef.current.has(threadKey);
         const isPinned = thread.pinnedAt != null;
         const snoozePresets = resolveSnoozePresets(
           new Date(),
@@ -2724,6 +2755,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     }
                   : null,
               isPinned,
+              isBackground: hasAnyThreadTag(thread.tags, getClientSettings().backgroundThreadTags),
+              canToggleBackground:
+                configLoaded &&
+                getClientSettings().backgroundThreadTags.length > 0 &&
+                isListedThreadLineage(thread.lineage),
               isSettled,
               autoSettleEnabled: thread.autoSettleDisabledAt == null,
               isSnoozed,
@@ -2817,6 +2853,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "unpin":
             attemptUnpin(threadRef);
             return;
+          case "background-mark":
+          case "background-unmark": {
+            const mark = clicked.value === "background-mark";
+            const result = await setThreadBackground(threadRef, mark);
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+              const error = squashAtomCommandFailure(result);
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: mark
+                    ? gt("Failed to move thread to background")
+                    : gt("Failed to remove background tag"),
+                  description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+                }),
+              );
+            }
+            return;
+          }
           case "turn-into-project": {
             const result = await turnThreadIntoProject(threadRef);
             if (result._tag === "Success") {

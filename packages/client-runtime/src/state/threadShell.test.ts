@@ -13,6 +13,7 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
+import { threadKey } from "./entities.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import { isThreadWorking } from "./threadInbox.ts";
@@ -26,7 +27,10 @@ const environmentId = EnvironmentId.make("environment-v2");
 const remoteEnvironmentId = EnvironmentId.make("remote-environment-v2");
 const otherProjectId = ProjectId.make("other-project");
 
-function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environmentId]) {
+function makeHarness(
+  environmentIds: ReadonlyArray<EnvironmentId> = [environmentId],
+  backgroundHiddenThreadTagsAtom?: Atom.Atom<ReadonlyArray<string> | null>,
+) {
   const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<OrchestrationV2ShellSnapshot | null>(v2ShellSnapshot),
   );
@@ -56,6 +60,7 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
       catalogValueAtom,
       snapshotAtom,
       hiddenThreadTagsAtom: () => Atom.make(null),
+      ...(backgroundHiddenThreadTagsAtom === undefined ? {} : { backgroundHiddenThreadTagsAtom }),
     }),
   };
 }
@@ -711,6 +716,123 @@ describe("v2 thread shell lists", () => {
     } finally {
       dispose();
       harness.registry.dispose();
+    }
+  });
+
+  it("tracks background-tagged threads and their children without tripping strict privacy or streaming rescans", () => {
+    const backgroundTagsAtom = Atom.make<ReadonlyArray<string> | null>(["background"]);
+    const { registry, snapshotAtom, threads } = makeHarness([environmentId], backgroundTagsAtom);
+    const runId = RunId.make("bg-stream");
+    const normal = { ...v2ThreadShell, id: ThreadId.make("normal"), tags: [] };
+    const bgParent: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("bg-parent"),
+      tags: ["background"],
+      latestRunId: runId,
+      activeRunId: runId,
+      status: "running",
+      itemCount: 1,
+      visibleItemCount: 1,
+    };
+    const bgChild = {
+      ...v2ThreadShell,
+      id: ThreadId.make("bg-child"),
+      tags: [],
+      lineage: {
+        rootThreadId: bgParent.id,
+        parentThreadId: bgParent.id,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      snapshotSequence: 1,
+      threads: [normal, bgParent, bgChild],
+    });
+    const dispose = registry.mount(threads.backgroundHiddenThreadKeysAtom);
+    try {
+      expect(registry.get(threads.hiddenThreadKeysAtom).size).toBe(0);
+      expect(registry.get(threads.anyEnvironmentHidingAtom)).toBe(false);
+      expect(registry.get(threads.visibleThreadShellsAtom).map((t) => t.id)).toEqual([
+        normal.id,
+        bgParent.id,
+        bgChild.id,
+      ]);
+      expect(registry.get(threads.quietThreadShellsAtom).map((t) => t.id)).toEqual([
+        normal.id,
+        bgParent.id,
+        bgChild.id,
+      ]);
+      expect(registry.get(threads.navigationThreadShellsAtom).map((t) => t.id)).toEqual([
+        normal.id,
+        bgParent.id,
+      ]);
+      const firstKeys = registry.get(threads.backgroundHiddenThreadKeysAtom);
+      expect([...firstKeys]).toEqual(
+        expect.arrayContaining([
+          threadKey({ environmentId, threadId: bgParent.id }),
+          threadKey({ environmentId, threadId: bgChild.id }),
+        ]),
+      );
+
+      // Streaming ticks keep the exact same key set without recomputing visibility.
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: 2,
+        threads: [
+          normal,
+          { ...bgParent, updatedAt: DateTime.add(v2Now, { seconds: 1 }), itemCount: 5 },
+          bgChild,
+        ],
+      });
+      expect(registry.get(threads.backgroundHiddenThreadKeysAtom)).toBe(firstKeys);
+
+      registry.set(backgroundTagsAtom, null);
+      expect(registry.get(threads.backgroundHiddenThreadKeysAtom).size).toBe(0);
+    } finally {
+      dispose();
+      registry.dispose();
+    }
+  });
+
+  it("hides a directly background-tagged delegated task even when its untagged parent is loaded", () => {
+    const backgroundTagsAtom = Atom.make<ReadonlyArray<string> | null>(["background"]);
+    const { registry, snapshotAtom, threads } = makeHarness(
+      [environmentId, remoteEnvironmentId],
+      backgroundTagsAtom,
+    );
+    const archivedParent = {
+      ...v2ThreadShell,
+      id: ThreadId.make("archived-parent"),
+      archivedAt: v2Now,
+      tags: [],
+    };
+    const delegatedTask = {
+      ...v2ThreadShell,
+      id: ThreadId.make("delegated-bg"),
+      tags: ["background"],
+      delegatedFrom: {
+        environmentId,
+        threadId: archivedParent.id,
+        title: archivedParent.title,
+      },
+    };
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [archivedParent],
+    });
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [delegatedTask],
+    });
+    const dispose = registry.mount(threads.backgroundHiddenThreadKeysAtom);
+    try {
+      expect([...registry.get(threads.backgroundHiddenThreadKeysAtom)]).toEqual([
+        threadKey({ environmentId: remoteEnvironmentId, threadId: delegatedTask.id }),
+      ]);
+    } finally {
+      dispose();
+      registry.dispose();
     }
   });
 });

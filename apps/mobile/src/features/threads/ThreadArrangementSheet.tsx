@@ -19,7 +19,12 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { deriveThreadArrangementSizing } from "../../lib/layout";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
-import { steadyNavigationThreadShellsAtom, steadyShellsHoldingAtom } from "../../state/threads";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import {
+  steadyBackgroundHiddenThreadKeysAtom,
+  steadyNavigationThreadShellsAtom,
+  steadyShellsHoldingAtom,
+} from "../../state/threads";
 import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import {
@@ -184,6 +189,19 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     fontScale,
   });
   const threads = useAtomValue(steadyNavigationThreadShellsAtom);
+  const backgroundHiddenKeys = useAtomValue(steadyBackgroundHiddenThreadKeysAtom);
+  const displayThreads = useMemo(
+    () =>
+      backgroundHiddenKeys.size === 0
+        ? threads
+        : threads.filter(
+            (thread) =>
+              !backgroundHiddenKeys.has(
+                threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+              ),
+          ),
+    [threads, backgroundHiddenKeys],
+  );
   const configs = useAtomValue(environmentServerConfigsAtom);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const queuedThreadKeys = useAtomValue(queuedThreadKeysAtom);
@@ -205,7 +223,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   });
   const sections = useMemo(() => {
     const shared = {
-      threads,
+      threads: displayThreads,
       now,
       queuedThreadKeys,
       pendingOrder,
@@ -215,7 +233,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     const pinned = getThreadListV2OrderedSection({ ...shared, section: "pinned" });
     const active = getThreadListV2OrderedSection({ ...shared, section: "active" });
     const visible = new Set([...pinned, ...active].map(keyOf));
-    const parked = threads.filter(
+    const parked = displayThreads.filter(
       (thread) => thread.archivedAt === null && !visible.has(keyOf(thread)),
     );
     return {
@@ -226,7 +244,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       snoozed: parked.filter((thread) => effectiveSnoozed(thread, { now })),
       settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),
     };
-  }, [threads, configs, now, queuedThreadKeys, pendingOrder, workingShelfEnabled]);
+  }, [displayThreads, configs, now, queuedThreadKeys, pendingOrder, workingShelfEnabled]);
   const listedSettled = sections.settled.filter(olderSettledShelf.isListed);
   useOlderSettledShelfGrowth(olderSettledShelf, listedSettled);
   const visibleSettled = listedSettled.slice(0, settledVisibleCount);

@@ -507,6 +507,18 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
   },
   {
+    id: "show-background-threads",
+    title: msg("Show background threads"),
+    to: "/settings/general",
+    searchTerms: [msg("hide filter background tags deploy sidebar silent notifications")],
+  },
+  {
+    id: "background-thread-tags",
+    title: msg("Background thread tags"),
+    to: "/settings/general",
+    searchTerms: [msg("background tags filter hide deploy sidebar")],
+  },
+  {
     id: "boring-sidebar",
     title: msg("Boring sidebar (group by project)"),
     to: "/settings/labs",

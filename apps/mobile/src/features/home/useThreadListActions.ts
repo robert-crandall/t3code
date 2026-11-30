@@ -1,3 +1,4 @@
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -23,6 +24,7 @@ import { readEnvironmentScope } from "../../state/session";
 import { clearComposerDraft } from "../../state/use-composer-drafts";
 import {
   environmentThreadShells,
+  steadyBackgroundHiddenThreadKeysAtom,
   steadyNavigationThreadShellsAtom,
   steadyShellsHoldingAtom,
   threadEnvironment,
@@ -700,8 +702,18 @@ export function useThreadListActions(): {
       );
       return false;
     }
+    const backgroundHiddenKeys = appAtomRegistry.get(steadyBackgroundHiddenThreadKeysAtom);
+    const displayShells =
+      backgroundHiddenKeys.size === 0
+        ? shells
+        : shells.filter(
+            (row) =>
+              !backgroundHiddenKeys.has(
+                threadKey({ environmentId: row.environmentId, threadId: row.id }),
+              ),
+          );
     const ordered = getThreadListV2OrderedSection({
-      threads: shells,
+      threads: displayShells,
       section,
       now: new Date().toISOString(),
       queuedThreadKeys: appAtomRegistry.get(queuedThreadKeysAtom),

@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
 import { uuidv4 } from "../../lib/uuid";
 import { ThreadUndoNotice } from "./ThreadUndoNotice";
 import { use } from "react";
@@ -10,8 +12,14 @@ import { useGT, useMessages } from "gt-react-native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 
+import { resolveMobileBackgroundTagSettings } from "../../persistence/mobile-preferences";
 import { useProjects } from "../../state/entities";
-import { steadyNavigationThreadShellsAtom } from "../../state/threads";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import {
+  steadyBackgroundHiddenThreadKeysAtom,
+  steadyNavigationThreadShellsAtom,
+} from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useLaunchingThreads, usePendingNewTasks } from "../../state/use-pending-new-tasks";
 import { useWorkspaceState } from "../../state/workspace";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
@@ -50,8 +58,17 @@ export function HomeRouteScreen() {
   const { primarySidebarSearchQuery } = useWorkspacePaneState();
   const selectDetail = useSelectWorkspaceDetail();
   const projects = useProjects();
+  const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const { showBackgroundThreads, backgroundThreadTags } = resolveMobileBackgroundTagSettings(
+    AsyncResult.isSuccess(preferencesResult) ? preferencesResult.value : null,
+  );
   // Stop rebuilding the streaming thread list while Thread covers Home.
   const visible = useHomeRouteVisible();
+  const backgroundHiddenKeys = useAtomValueWhileVisible(
+    steadyBackgroundHiddenThreadKeysAtom,
+    visible,
+  );
   const threads = useLaunchingThreads(
     useAtomValueWhileVisible(steadyNavigationThreadShellsAtom, visible),
   );
@@ -173,7 +190,10 @@ export function HomeRouteScreen() {
             accessibilityLabel: gt("Search threads"),
           }}
           filter={{
-            customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
+            customized:
+              selectedEnvironmentId !== null ||
+              selectedProjectKey !== null ||
+              (showBackgroundThreads && backgroundThreadTags.length > 0),
             items: buildHomeListFilterMenuItems(
               {
                 environments,
@@ -182,6 +202,18 @@ export function HomeRouteScreen() {
                 selectedProjectKey,
                 onEnvironmentChange: setSelectedEnvironmentId,
                 onProjectChange: setSelectedProjectKey,
+                ...(backgroundThreadTags.length > 0
+                  ? {
+                      backgroundFilter: {
+                        showBackgroundThreads,
+                        onToggleShowBackgroundThreads: () => {
+                          void savePreferences({
+                            showBackgroundThreads: !showBackgroundThreads,
+                          });
+                        },
+                      },
+                    }
+                  : {}),
               },
               m,
             ),
@@ -232,6 +264,7 @@ export function HomeRouteScreen() {
           selectedEnvironmentId={selectedEnvironmentId}
           selectedProjectKey={selectedProjectKey}
           threads={threads}
+          backgroundHiddenKeys={backgroundHiddenKeys}
           visible={visible}
         />
         <ThreadUndoNotice visible={visible} />

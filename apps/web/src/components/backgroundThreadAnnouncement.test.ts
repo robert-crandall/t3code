@@ -158,6 +158,36 @@ describe("nextBackgroundThreadAnnouncement", () => {
       ]),
     ).toEqual(["Done: Fix login redirect. Needs approval: Update docs"]);
   });
+
+  it("silences completed runs for quietCompletion threads without suppressing failures or requests, and does not replay on reveal", () => {
+    expect(
+      speak([
+        { threads: [login({ quietCompletion: true })] },
+        { threads: [login({ quietCompletion: true, runStatus: "completed" })] },
+        // Revealing the thread later must not replay the already-completed run.
+        { threads: [login({ quietCompletion: false, runStatus: "completed" })] },
+        {
+          threads: [
+            login({
+              quietCompletion: true,
+              runId: RunId.make("run-2"),
+              runStatus: "failed",
+            }),
+          ],
+        },
+        {
+          threads: [
+            login({
+              quietCompletion: true,
+              runId: RunId.make("run-3"),
+              request: "approval",
+              requestId: "req-1",
+            }),
+          ],
+        },
+      ]),
+    ).toEqual(["Failed: Fix login redirect", "Needs approval: Fix login redirect"]);
+  });
 });
 
 describe("resolveBackgroundThreadRequest", () => {

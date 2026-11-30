@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
 import { type CommandId, ProjectId } from "./baseSchemas.ts";
+import { resolveBackgroundTagOperations } from "./threadTags.ts";
 import {
   ProviderDriverKind,
   ProviderInstanceEnvironment,
@@ -553,5 +554,59 @@ describe("server model preferences", () => {
     const input = { favorites: [], providerModelPreferences: {} };
     expect(encodeServerSettings(decodeServerSettings(input))).toMatchObject(input);
     expect(decodeServerSettingsPatch(input)).toEqual(input);
+  });
+});
+
+describe("background thread client settings", () => {
+  it("defaults to hiding the background tag and drops malformed tag entries leniently", () => {
+    expect(decodeClientSettings({})).toMatchObject({
+      showBackgroundThreads: false,
+      backgroundThreadTags: ["background"],
+    });
+    expect(
+      decodeClientSettings({
+        showBackgroundThreads: true,
+        backgroundThreadTags: [" background ", "deploy", 42, "", "bad\nline", "deploy"],
+      }),
+    ).toMatchObject({
+      showBackgroundThreads: true,
+      backgroundThreadTags: ["background", "deploy"],
+    });
+    expect(
+      decodeClientSettingsPatch({
+        showBackgroundThreads: true,
+        backgroundThreadTags: ["background", "deploy"],
+      }),
+    ).toEqual({
+      showBackgroundThreads: true,
+      backgroundThreadTags: ["background", "deploy"],
+    });
+  });
+
+  it("resolves primary tag for marking and all matching configured tags for unmarking", () => {
+    expect(
+      resolveBackgroundTagOperations({
+        background: true,
+        existingTags: [],
+        configuredTags: ["deploy", "background"],
+      }),
+    ).toEqual([{ tag: "deploy", tagged: true }]);
+    expect(
+      resolveBackgroundTagOperations({
+        background: false,
+        existingTags: ["keep", "background", "deploy"],
+        configuredTags: ["deploy", "background"],
+      }),
+    ).toEqual([
+      { tag: "deploy", tagged: false },
+      { tag: "background", tagged: false },
+    ]);
+    expect(
+      resolveBackgroundTagOperations({
+        background: true,
+        existingTags: [],
+        configuredTags: [],
+      }),
+    ).toEqual([]);
   });
 });

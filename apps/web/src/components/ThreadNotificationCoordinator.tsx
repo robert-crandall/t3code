@@ -38,6 +38,7 @@ import { resolveSidebarThreadStatus, type SidebarThreadStatus } from "./Sidebar.
 import {
   createThreadNotificationGate,
   isSnoozedForNotification,
+  shouldSuppressThreadNotification,
   type ThreadNotificationKind,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
@@ -136,12 +137,16 @@ export function startThreadNotifications(
     kind: ThreadNotificationKind,
   ) => {
     const { thread, status } = state;
-    if (
-      registry
-        .get(environmentThreadShells.hiddenThreadKeysAtom)
-        .has(threadKey({ environmentId, threadId: thread.id }))
-    )
-      return;
+    const key = threadKey({ environmentId, threadId: thread.id });
+    const isSuppressed = () =>
+      shouldSuppressThreadNotification({
+        strictHidden: registry.get(environmentThreadShells.hiddenThreadKeysAtom).has(key),
+        backgroundHidden: registry
+          .get(environmentThreadShells.backgroundHiddenThreadKeysAtom)
+          .has(key),
+        kind,
+      });
+    if (isSuppressed()) return;
     const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
     const active = activeThread();
     const title =
@@ -157,8 +162,9 @@ export function startThreadNotifications(
                 ? m(msg("Guest request"))
                 : m(msg("Input needed"));
     if (hasNotificationSound(mode)) {
-      void playNotificationSound(kind, () =>
-        hasNotificationSound(getClientSettings().notificationMode),
+      void playNotificationSound(
+        kind,
+        () => hasNotificationSound(getClientSettings().notificationMode) && !isSuppressed(),
       );
     }
     if (

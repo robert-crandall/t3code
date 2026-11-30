@@ -5,6 +5,18 @@ import {
 
 export type ThreadNotificationKind = "input" | "completion";
 
+/**
+ * Strict recording-privacy hiding mutes all notifications; per-device background
+ * hiding mutes completion while still alerting when the thread needs attention.
+ */
+export function shouldSuppressThreadNotification(input: {
+  readonly strictHidden: boolean;
+  readonly backgroundHidden: boolean;
+  readonly kind: ThreadNotificationKind;
+}): boolean {
+  return input.strictHidden || (input.backgroundHidden && input.kind === "completion");
+}
+
 export interface ThreadNotificationObservation {
   /** Status and request key, or status and run without a request, while the thread needs attention. */
   readonly attention: string | null;

@@ -1,6 +1,7 @@
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { RegistryContext } from "@effect/atom-react";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { OlderSettledShelfEnvironment } from "@t3tools/client-runtime/state/threads";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as DateTime from "effect/DateTime";
@@ -241,4 +242,146 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
   expect(loaded.layout.items).toHaveLength(160);
   expect(loaded.olderSettledShelf.isListed(threads[150]!)).toBe(true);
   expect(loaded.items).not.toBe(loading.items);
+});
+
+it("hides background threads from normal lists while keeping search and unloaded-settled accounting complete", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  const environmentId = EnvironmentId.make("environment-bg");
+  const projectId = ProjectId.make("project-test");
+  const before = "2026-01-01T12:00:00.000Z";
+  const shelfAtom = Atom.make<ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>>(new Map());
+  vi.mocked(olderSettledThreads.shelfAtom).mockReturnValue(shelfAtom);
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  registry.set(
+    shelfAtom,
+    new Map([
+      [
+        environmentId,
+        {
+          older: {
+            before,
+            beforeMs: Date.parse(before),
+            // Total older settled rows on server is 2 (both already loaded below).
+            counts: new Map([[projectId, 2]]),
+          },
+          pages: { reads: [], frontier: null, status: "ready" },
+        },
+      ],
+    ]),
+  );
+
+  const activeVisible = presentThreadShell(
+    environmentId,
+    makeRawThreadShell({
+      id: ThreadId.make("active-visible"),
+      projectId,
+      title: "Main feature",
+      settledOverride: "active",
+      settledAt: null,
+    }),
+  );
+  const activeBg = presentThreadShell(
+    environmentId,
+    makeRawThreadShell({
+      id: ThreadId.make("active-bg"),
+      projectId,
+      title: "Deploy pipeline",
+      tags: ["background"],
+      settledOverride: "active",
+      settledAt: null,
+    }),
+  );
+  const settledVisible = presentThreadShell(
+    environmentId,
+    makeRawThreadShell({
+      id: ThreadId.make("settled-visible"),
+      projectId,
+      title: "Old visible",
+      settledOverride: "settled",
+      settledAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+    }),
+  );
+  const settledBg = presentThreadShell(
+    environmentId,
+    makeRawThreadShell({
+      id: ThreadId.make("settled-bg"),
+      projectId,
+      title: "Old deploy",
+      tags: ["background"],
+      settledOverride: "settled",
+      settledAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+    }),
+  );
+
+  const backgroundHiddenKeys = new Set([
+    threadKey({ environmentId, threadId: activeBg.id }),
+    threadKey({ environmentId, threadId: settledBg.id }),
+  ]);
+  const environmentIds = new Set([environmentId]);
+  const baseInput: Parameters<typeof useThreadListV2>[0] = {
+    threads: [activeVisible, activeBg, settledVisible, settledBg],
+    backgroundHiddenKeys,
+    pendingTasks: [],
+    environmentId: null,
+    projectRefs: null,
+    searchQuery: "",
+    searchMatches: new Map(),
+    settlementEnvironmentIds: environmentIds,
+    snoozeEnvironmentIds: environmentIds,
+    pinReorderEnvironmentIds: environmentIds,
+    activeReorderEnvironmentIds: environmentIds,
+    queuedThreadKeys: new Set(),
+    settledLimit: 10,
+    now: "2026-01-02T00:00:00.000Z",
+    pendingOrder: null,
+    shelfPreferencesLoaded: true,
+    workingShelfEnabled: false,
+    workingShelfExpanded: false,
+    snoozedShelfExpanded: false,
+    settledShelfExpanded: true,
+    selectedThreadKey: null,
+  };
+
+  let latest!: ReturnType<typeof useThreadListV2>;
+  function Probe(props: { input: typeof baseInput }) {
+    const result = useThreadListV2(props.input);
+    useLayoutEffect(() => {
+      latest = result;
+    });
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+
+  await act(async () =>
+    root.render(
+      <RegistryContext value={registry}>
+        <Probe input={baseInput} />
+      </RegistryContext>,
+    ),
+  );
+  // Hidden rows stay out of the normal list, and settledCount subtracts both loaded settled rows (unloaded = 0).
+  expect(latest.layout.items.map((item) => item.thread.id)).toEqual([
+    "active-visible",
+    "settled-visible",
+  ]);
+  expect(latest.layout.settledCount).toBe(1);
+
+  // Searching recovers hidden background threads by title without enabling move actions on them.
+  await act(async () =>
+    root.render(
+      <RegistryContext value={registry}>
+        <Probe input={{ ...baseInput, searchQuery: "Deploy pipeline" }} />
+      </RegistryContext>,
+    ),
+  );
+  expect(latest.layout.items.map((item) => item.thread.id)).toEqual(["active-bg"]);
+  const bgRow = latest.items.find(
+    (entry) => entry.type === "v2-thread" && entry.item.thread.id === "active-bg",
+  );
+  expect(bgRow?.type === "v2-thread" ? bgRow.canMoveUp : null).toBe(false);
+  expect(bgRow?.type === "v2-thread" ? bgRow.canMoveDown : null).toBe(false);
 });

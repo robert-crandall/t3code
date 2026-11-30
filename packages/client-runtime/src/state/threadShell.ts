@@ -9,6 +9,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import {
+  hasAnyThreadTag,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
   OrchestrationV2ThreadShell,
@@ -273,6 +274,8 @@ export function createEnvironmentThreadShellAtoms(input: {
   readonly hiddenThreadTagsAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<ReadonlyArray<string> | null>;
+  /** Per-device background tags hidden from sidebar/mobile thread lists; null while shown. */
+  readonly backgroundHiddenThreadTagsAtom?: Atom.Atom<ReadonlyArray<string> | null>;
 }) {
   // Point reads and aggregate lists share values without keeping an atom alive
   // for every listed thread. Replaced source objects can be collected.
@@ -711,6 +714,45 @@ export function createEnvironmentThreadShellAtoms(input: {
     ),
   ).pipe(Atom.withLabel("environment-any-hiding-thread-tags"));
 
+  let previousBackgroundHiddenThreadKeys: ReadonlySet<string> = NO_HIDDEN_THREADS;
+  const backgroundHiddenThreadKeysAtom = Atom.make((get) => {
+    const backgroundTags =
+      input.backgroundHiddenThreadTagsAtom === undefined
+        ? null
+        : get(input.backgroundHiddenThreadTagsAtom);
+    if (backgroundTags === null || backgroundTags.length === 0) {
+      previousBackgroundHiddenThreadKeys = NO_HIDDEN_THREADS;
+      return NO_HIDDEN_THREADS;
+    }
+    // Read per-thread quiet shells so streaming ticks do not rescan visibility.
+    const directlyTagged = new Set<string>();
+    const environments = Array.from(
+      enabledEnvironmentIds(get(input.catalogValueAtom)),
+      (environmentId) => {
+        const threads: OrchestrationV2ThreadShell[] = [];
+        for (const ref of get(environmentThreadRefsAtom(environmentId))) {
+          const shell = get(quietThreadShellAtomFamily(threadKey(ref)));
+          if (shell !== null) {
+            threads.push(shell.source);
+            if (hasAnyThreadTag(shell.source.tags, backgroundTags)) {
+              directlyTagged.add(threadKey({ environmentId, threadId: shell.id }));
+            }
+          }
+        }
+        return { environmentId, hiddenTags: backgroundTags, threads };
+      },
+    );
+    const next = hiddenThreadKeys(environments, directlyTagged, NO_HIDDEN_THREADS, true, false);
+    if (
+      next.size === previousBackgroundHiddenThreadKeys.size &&
+      [...next].every((key) => previousBackgroundHiddenThreadKeys.has(key))
+    ) {
+      return previousBackgroundHiddenThreadKeys;
+    }
+    previousBackgroundHiddenThreadKeys = next;
+    return next;
+  }).pipe(Atom.withLabel("environment-background-hidden-thread-keys"));
+
   /** threadShellsAtom without the threads the tag filter hides, for pickers and palettes. */
   let previousVisibleThreadShells: ReadonlyArray<EnvironmentThreadShell> = [];
   const visibleThreadShellsAtom = Atom.make((get) => {
@@ -802,6 +844,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     threadShellsAtom,
     visibleThreadShellsAtom,
     hiddenThreadKeysAtom,
+    backgroundHiddenThreadKeysAtom,
     anyEnvironmentHidingAtom,
     quietThreadShellsAtom,
     navigationThreadShellsAtom,

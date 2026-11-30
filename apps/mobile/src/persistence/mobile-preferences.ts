@@ -7,16 +7,19 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
 import {
+  DEFAULT_BACKGROUND_THREAD_TAGS,
   EnvironmentId,
   IssueInvolvement,
   IssueListSort,
   IssueListState,
+  normalizeThreadTagList,
   PullRequestInvolvement,
   PullRequestListFilters,
   PullRequestListState,
   type ProviderInstanceId,
   PullRequestMergeMethod,
   type SidebarProjectGroupingMode,
+  type ThreadTag,
 } from "@t3tools/contracts";
 import { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
@@ -169,6 +172,8 @@ export interface Preferences {
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly workingShelfEnabled?: boolean;
+  readonly showBackgroundThreads?: boolean;
+  readonly backgroundThreadTags?: ReadonlyArray<string>;
   readonly useLastProjectForNewThreads?: boolean;
   readonly lastThreadProject?: typeof ThreadProject.Type;
   readonly modelFavorites?: ReadonlyArray<{
@@ -183,6 +188,19 @@ export interface Preferences {
   readonly workspaceSelections?: WorkspaceSelections;
   readonly pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
   readonly issueSavedViews?: ReadonlyArray<IssueSavedView>;
+}
+
+export function resolveMobileBackgroundTagSettings(preferences: Preferences | null | undefined): {
+  readonly showBackgroundThreads: boolean;
+  readonly backgroundThreadTags: ReadonlyArray<ThreadTag>;
+} {
+  return {
+    showBackgroundThreads: preferences?.showBackgroundThreads === true,
+    backgroundThreadTags:
+      preferences?.backgroundThreadTags === undefined
+        ? DEFAULT_BACKGROUND_THREAD_TAGS
+        : normalizeThreadTagList(preferences.backgroundThreadTags),
+  };
 }
 
 export class MobilePreferencesLoadError extends Schema.TaggedError<MobilePreferencesLoadError>()(
@@ -259,6 +277,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     projectGroupingMode?: SidebarProjectGroupingMode;
     toolCallVisibility?: ToolCallVisibility;
     workingShelfEnabled?: boolean;
+    showBackgroundThreads?: boolean;
+    backgroundThreadTags?: ReadonlyArray<string>;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
     modelFavorites?: Preferences["modelFavorites"];
@@ -393,6 +413,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.workingShelfEnabled === "boolean") {
     preferences.workingShelfEnabled = parsed.workingShelfEnabled;
+  }
+  if (typeof parsed.showBackgroundThreads === "boolean") {
+    preferences.showBackgroundThreads = parsed.showBackgroundThreads;
+  }
+  if (Array.isArray(parsed.backgroundThreadTags)) {
+    preferences.backgroundThreadTags = normalizeThreadTagList(parsed.backgroundThreadTags);
   }
   if (typeof parsed.useLastProjectForNewThreads === "boolean") {
     preferences.useLastProjectForNewThreads = parsed.useLastProjectForNewThreads;

@@ -1,8 +1,8 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
-import { homeListFilterEnvironments } from "./home-list-filter-menu";
+import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
 
 function environment(
   environmentId: string,
@@ -32,4 +32,29 @@ it("offers only switched-on environments, sorted by label", () => {
     { environmentId: "env-desk", label: "Desk", connectionState: "connected" },
     { environmentId: "env-studio", label: "Studio", connectionState: "connected" },
   ]);
+});
+
+it("adds the background visibility toggle to the filter menu when configured", () => {
+  const onToggle = vi.fn();
+  const items = buildHomeListFilterMenuItems({
+    environments: [],
+    projects: [],
+    selectedEnvironmentId: null,
+    selectedProjectKey: null,
+    onEnvironmentChange: vi.fn(),
+    onProjectChange: vi.fn(),
+    backgroundFilter: {
+      showBackgroundThreads: true,
+      onToggleShowBackgroundThreads: onToggle,
+    },
+  });
+  const toggleItem = items.find((item) => item.id === "background:toggle");
+  expect(toggleItem).toMatchObject({
+    id: "background:toggle",
+    selected: true,
+  });
+  if (toggleItem && "onPress" in toggleItem) {
+    toggleItem.onPress();
+  }
+  expect(onToggle).toHaveBeenCalledTimes(1);
 });
