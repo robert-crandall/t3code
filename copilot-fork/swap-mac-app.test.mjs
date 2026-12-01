@@ -1,0 +1,431 @@
+import * as NodeAssert from "node:assert/strict";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeTest from "node:test";
+import * as NodeURL from "node:url";
+
+const SCRIPT_PATH = NodePath.join(
+  NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
+  "swap-mac-app.sh",
+);
+const REAL_SQLITE3 = NodeChildProcess.execFileSync("which", ["sqlite3"], {
+  encoding: "utf8",
+}).trim();
+
+function createSqliteDb(dbPath) {
+  NodeChildProcess.execFileSync(REAL_SQLITE3, [
+    dbPath,
+    `
+      CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, status TEXT NOT NULL);
+      CREATE TABLE orchestration_v2_projection_subagents (subagent_id TEXT PRIMARY KEY, status TEXT NOT NULL);
+      CREATE TABLE workflow_runs (run_id TEXT PRIMARY KEY, status TEXT NOT NULL);
+      CREATE TABLE scheduled_tasks (task_id TEXT PRIMARY KEY, last_run_status TEXT NOT NULL);
+    `,
+  ]);
+}
+
+function sqlExec(dbPath, sql) {
+  NodeChildProcess.execFileSync(REAL_SQLITE3, [dbPath, sql]);
+}
+
+function writeExecutable(filePath, content) {
+  NodeFS.writeFileSync(filePath, content, { mode: 0o755 });
+  NodeFS.chmodSync(filePath, 0o755);
+}
+
+function createHarness() {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "swap-mac-app-test-"));
+  const appsDir = NodePath.join(root, "Applications");
+  const targetApp = NodePath.join(appsDir, "T3 Code (Beta).app");
+  const stateDir = NodePath.join(root, "state");
+  const stagedApp = NodePath.join(stateDir, "staged", "T3 Code (Beta).app");
+  const stubBin = NodePath.join(root, "bin");
+  const stateDb = NodePath.join(root, "statev2.sqlite");
+  const openLog = NodePath.join(stateDir, "open.log");
+  const swapLog = NodePath.join(stateDir, "swap-mac-app.log");
+
+  NodeFS.mkdirSync(NodePath.join(targetApp, "Contents", "MacOS"), { recursive: true });
+  NodeFS.mkdirSync(NodePath.join(stagedApp, "Contents", "MacOS"), { recursive: true });
+  NodeFS.mkdirSync(stubBin, { recursive: true });
+
+  NodeFS.writeFileSync(NodePath.join(targetApp, "version.txt"), "old-version\n");
+  NodeFS.writeFileSync(NodePath.join(stagedApp, "version.txt"), "new-version\n");
+  NodeFS.writeFileSync(NodePath.join(stateDir, "staged-version"), "0.1.12-copilot.20261130.9\n");
+  createSqliteDb(stateDb);
+
+  writeExecutable(
+    NodePath.join(stubBin, "ditto"),
+    `#!/bin/sh
+set -eu
+mkdir -p "$(dirname "$2")"
+cp -R "$1" "$2"
+`,
+  );
+  writeExecutable(NodePath.join(stubBin, "xattr"), "#!/bin/sh\nexit 0\n");
+  writeExecutable(
+    NodePath.join(stubBin, "codesign"),
+    `#!/bin/sh
+set -eu
+if [ -n "\${FAKE_CODESIGN_HOOK:-}" ] && [ -x "\${FAKE_CODESIGN_HOOK}" ]; then
+  "\${FAKE_CODESIGN_HOOK}"
+fi
+if [ "\${FAKE_CODESIGN_FAIL:-0}" = "1" ]; then
+  echo "invalid signature" >&2
+  exit 1
+fi
+exit 0
+`,
+  );
+  writeExecutable(
+    NodePath.join(stubBin, "sqlite3"),
+    `#!/bin/sh
+set -eu
+"${REAL_SQLITE3}" "$@"
+rc=$?
+if [ -n "\${FAKE_SQLITE_AFTER_HOOK:-}" ] && [ -x "\${FAKE_SQLITE_AFTER_HOOK}" ]; then
+  "\${FAKE_SQLITE_AFTER_HOOK}"
+fi
+exit "$rc"
+`,
+  );
+  writeExecutable(
+    NodePath.join(stubBin, "open"),
+    `#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "${openLog}"
+`,
+  );
+
+  const children = [];
+
+  async function spawnFakeApp() {
+    const mainBin = NodePath.join(targetApp, "Contents", "MacOS", "T3 Code (Beta)");
+    const mainMarker = NodePath.join(root, "main-sigterm.txt");
+    const childMarker = NodePath.join(root, "child-sigterm.txt");
+    const mainScript = NodePath.join(root, "fake-main.mjs");
+    const childScript = NodePath.join(root, "fake-child.mjs");
+
+    NodeFS.writeFileSync(
+      childScript,
+      `
+import * as NodeFS from "node:fs";
+process.on("SIGTERM", () => {
+  NodeFS.writeFileSync(${JSON.stringify(childMarker)}, "sigterm\\n");
+  process.exit(0);
+});
+setInterval(() => {}, 1000);
+`,
+    );
+    NodeFS.writeFileSync(
+      mainScript,
+      `
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+const child = NodeChildProcess.spawn("/bin/bash", ["-c", 'exec -a "$0" "$1" "$2" --require dummy --bootstrap-fd 3', ${JSON.stringify(mainBin)}, process.execPath, ${JSON.stringify(childScript)}], { stdio: "ignore" });
+process.stdout.write(String(child.pid) + "\\n");
+process.on("SIGTERM", () => {
+  NodeFS.writeFileSync(${JSON.stringify(mainMarker)}, "sigterm\\n");
+  child.kill("SIGKILL");
+  process.exit(0);
+});
+setInterval(() => {}, 1000);
+`,
+    );
+
+    const proc = NodeChildProcess.spawn(
+      "/bin/bash",
+      ["-c", 'exec -a "$0" "$1" "$2"', mainBin, process.execPath, mainScript],
+      { stdio: ["ignore", "pipe", "ignore"] },
+    );
+
+    const childPid = await new Promise((resolve, reject) => {
+      let buf = "";
+      proc.stdout.on("data", (chunk) => {
+        buf += chunk.toString();
+        const nl = buf.indexOf("\n");
+        if (nl !== -1) {
+          resolve(Number(buf.slice(0, nl).trim()));
+        }
+      });
+      proc.once("exit", (code) => reject(new Error(`Fake app exited early (${code})`)));
+    });
+
+    const stop = async () => {
+      try {
+        process.kill(childPid, "SIGKILL");
+      } catch {}
+      try {
+        proc.kill("SIGKILL");
+      } catch {}
+      if (proc.exitCode === null) {
+        await new Promise((r) => proc.once("exit", r));
+      }
+    };
+    children.push({ proc, childPid });
+    return { proc, childPid, mainMarker, childMarker, stop };
+  }
+
+  function runSwap(args, extraEnv = {}) {
+    return new Promise((resolve) => {
+      const child = NodeChildProcess.spawn("/bin/bash", [SCRIPT_PATH, ...args], {
+        env: {
+          ...process.env,
+          PATH: `${stubBin}:${process.env.PATH}`,
+          T3CODE_MAC_STATE_DIR: stateDir,
+          T3CODE_MAC_TARGET_APP: targetApp,
+          T3CODE_MAC_STATE_DB: stateDb,
+          T3CODE_MAC_SWAP_LOG: swapLog,
+          T3CODE_MAC_RESTART_GRACE_SECONDS: "0",
+          T3CODE_MAC_IDLE_POLL_SECONDS: "1",
+          T3CODE_MAC_IDLE_CONFIRM_CHECKS: "2",
+          T3CODE_MAC_IDLE_TIMEOUT_SECONDS: "5",
+          T3CODE_MAC_QUIT_TIMEOUT_SECONDS: "5",
+          T3CODE_MAC_EXIT_SETTLE_SECONDS: "0",
+          ...extraEnv,
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (d) => {
+        stdout += d.toString();
+      });
+      child.stderr.on("data", (d) => {
+        stderr += d.toString();
+      });
+      child.on("close", (code) => resolve({ code, stdout, stderr }));
+    });
+  }
+
+  function cleanup() {
+    for (const { proc, childPid } of children) {
+      try {
+        process.kill(childPid, "SIGKILL");
+      } catch {}
+      try {
+        proc.kill("SIGKILL");
+      } catch {}
+    }
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+
+  return {
+    root,
+    targetApp,
+    stateDir,
+    stagedApp,
+    stateDb,
+    openLog,
+    swapLog,
+    spawnFakeApp,
+    runSwap,
+    cleanup,
+  };
+}
+
+NodeTest.test(
+  "waits for active run and scheduled task to finish, sends SIGTERM to main PID, swaps, and relaunches",
+  async () => {
+    const h = createHarness();
+    try {
+      sqlExec(
+        h.stateDb,
+        `
+          INSERT INTO orchestration_v2_projection_runs (run_id, status) VALUES ('r1', 'running');
+          INSERT INTO scheduled_tasks (task_id, last_run_status) VALUES ('t1', 'running');
+        `,
+      );
+      const app = await h.spawnFakeApp();
+      const pollFlag = NodePath.join(h.root, "polled-once");
+      const afterPollHook = NodePath.join(h.root, "after-poll.sh");
+      writeExecutable(
+        afterPollHook,
+        `#!/bin/sh
+set -eu
+if [ ! -f "${pollFlag}" ]; then
+  : > "${pollFlag}"
+  if ! kill -0 ${app.proc.pid} 2>/dev/null; then
+    echo "app died while busy" >&2
+    exit 1
+  fi
+  "${REAL_SQLITE3}" "${h.stateDb}" "
+    UPDATE orchestration_v2_projection_runs SET status = 'completed' WHERE run_id = 'r1';
+    UPDATE scheduled_tasks SET last_run_status = 'succeeded' WHERE task_id = 't1';
+  "
+fi
+`,
+      );
+
+      const result = await h.runSwap(["--restart-when-idle"], {
+        FAKE_SQLITE_AFTER_HOOK: afterPollHook,
+        T3CODE_MAC_IDLE_TIMEOUT_SECONDS: "10",
+      });
+      NodeAssert.equal(result.code, 0, NodeFS.readFileSync(h.swapLog, "utf8"));
+      NodeAssert.equal(NodeFS.existsSync(pollFlag), true, "should have polled DB at least once");
+      NodeAssert.equal(
+        NodeFS.existsSync(app.mainMarker),
+        true,
+        "main process should receive SIGTERM",
+      );
+      NodeAssert.equal(
+        NodeFS.existsSync(app.childMarker),
+        false,
+        "bootstrap-fd child must not receive SIGTERM directly",
+      );
+      NodeAssert.equal(
+        NodeFS.readFileSync(NodePath.join(h.targetApp, "version.txt"), "utf8"),
+        "new-version\n",
+      );
+      NodeAssert.equal(
+        NodeFS.readFileSync(NodePath.join(h.stateDir, "installed-mac-version"), "utf8"),
+        "0.1.12-copilot.20261130.9\n",
+      );
+      NodeAssert.equal(NodeFS.existsSync(h.stagedApp), false);
+      NodeAssert.equal(NodeFS.existsSync(NodePath.join(h.stateDir, "staged-version")), false);
+      NodeAssert.equal(NodeFS.readFileSync(h.openLog, "utf8").trim(), `-g -a ${h.targetApp}`);
+    } finally {
+      h.cleanup();
+    }
+  },
+);
+
+NodeTest.test("waiting runs do not block restart, while active subagents do", async () => {
+  const h = createHarness();
+  try {
+    sqlExec(
+      h.stateDb,
+      `
+        INSERT INTO orchestration_v2_projection_runs (run_id, status) VALUES ('r-wait', 'waiting');
+        INSERT INTO orchestration_v2_projection_subagents (subagent_id, status) VALUES ('s1', 'running');
+      `,
+    );
+    const app = await h.spawnFakeApp();
+
+    const busyResult = await h.runSwap(["--restart-when-idle"], {
+      T3CODE_MAC_IDLE_TIMEOUT_SECONDS: "2",
+    });
+    NodeAssert.equal(busyResult.code, 2, "active subagent must prevent restart");
+    NodeAssert.equal(app.proc.exitCode, null, "app must remain alive on idle timeout");
+    NodeAssert.equal(
+      NodeFS.readFileSync(NodePath.join(h.targetApp, "version.txt"), "utf8"),
+      "old-version\n",
+    );
+    NodeAssert.equal(NodeFS.existsSync(h.openLog), false);
+
+    sqlExec(
+      h.stateDb,
+      "UPDATE orchestration_v2_projection_subagents SET status = 'completed' WHERE subagent_id = 's1';",
+    );
+
+    const idleResult = await h.runSwap(["--restart-when-idle"], {
+      T3CODE_MAC_IDLE_TIMEOUT_SECONDS: "5",
+    });
+    NodeAssert.equal(idleResult.code, 0, NodeFS.readFileSync(h.swapLog, "utf8"));
+    NodeAssert.equal(
+      NodeFS.readFileSync(NodePath.join(h.targetApp, "version.txt"), "utf8"),
+      "new-version\n",
+    );
+    NodeAssert.equal(NodeFS.readFileSync(h.openLog, "utf8").trim(), `-g -a ${h.targetApp}`);
+  } finally {
+    h.cleanup();
+  }
+});
+
+NodeTest.test(
+  "aborts without quitting running app if staged codesign verification fails",
+  async () => {
+    const h = createHarness();
+    try {
+      const app = await h.spawnFakeApp();
+
+      const result = await h.runSwap(["--restart-when-idle"], {
+        FAKE_CODESIGN_FAIL: "1",
+      });
+
+      NodeAssert.notEqual(result.code, 0);
+      NodeAssert.equal(
+        app.proc.exitCode,
+        null,
+        "running app must not be terminated on invalid staged bundle",
+      );
+      NodeAssert.equal(
+        NodeFS.readFileSync(NodePath.join(h.targetApp, "version.txt"), "utf8"),
+        "old-version\n",
+      );
+      NodeAssert.equal(NodeFS.existsSync(h.openLog), false);
+      NodeAssert.equal(
+        NodeFS.existsSync(NodePath.join(h.root, "Applications", ".T3 Code (Beta).app.next")),
+        false,
+      );
+    } finally {
+      h.cleanup();
+    }
+  },
+);
+
+NodeTest.test("aborts quit if new activity starts during verification", async () => {
+  const h = createHarness();
+  try {
+    const app = await h.spawnFakeApp();
+    const hook = NodePath.join(h.root, "codesign-hook.sh");
+    writeExecutable(
+      hook,
+      `#!/bin/sh
+"${REAL_SQLITE3}" "${h.stateDb}" "INSERT OR REPLACE INTO orchestration_v2_projection_runs (run_id, status) VALUES ('r-late', 'running');"
+`,
+    );
+
+    const result = await h.runSwap(["--restart-when-idle"], {
+      FAKE_CODESIGN_HOOK: hook,
+      T3CODE_MAC_IDLE_TIMEOUT_SECONDS: "2",
+    });
+
+    NodeAssert.equal(result.code, 2, NodeFS.readFileSync(h.swapLog, "utf8"));
+    NodeAssert.equal(
+      app.proc.exitCode,
+      null,
+      "app must not be terminated when work resumes during verification",
+    );
+    NodeAssert.equal(
+      NodeFS.readFileSync(NodePath.join(h.targetApp, "version.txt"), "utf8"),
+      "old-version\n",
+    );
+    NodeAssert.equal(NodeFS.existsSync(h.openLog), false);
+  } finally {
+    h.cleanup();
+  }
+});
+
+NodeTest.test(
+  "immediate mode exits 2 while app runs even when lock exists, and stale lock recovers when stopped",
+  async () => {
+    const h = createHarness();
+    try {
+      const lockDir = NodePath.join(h.stateDir, "swap.lock");
+      NodeFS.mkdirSync(lockDir, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(lockDir, "pid"), "999999\n");
+
+      const app = await h.spawnFakeApp();
+      const busyImmediate = await h.runSwap([h.stagedApp, "0.1.12-copilot.20261130.9"]);
+      NodeAssert.equal(busyImmediate.code, 2);
+
+      await app.stop();
+
+      const recovered = await h.runSwap(["--restart-when-idle"]);
+      NodeAssert.equal(recovered.code, 0, NodeFS.readFileSync(h.swapLog, "utf8"));
+      NodeAssert.equal(
+        NodeFS.readFileSync(NodePath.join(h.targetApp, "version.txt"), "utf8"),
+        "new-version\n",
+      );
+      NodeAssert.equal(
+        NodeFS.existsSync(h.openLog),
+        false,
+        "should not launch app when it was not running",
+      );
+    } finally {
+      h.cleanup();
+    }
+  },
+);
