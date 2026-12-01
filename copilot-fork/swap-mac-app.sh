@@ -46,9 +46,12 @@ STATE_DIR="$(resolve_abs_path "${T3CODE_MAC_STATE_DIR:-$HOME/.local/state/t3code
 TARGET_APP="$(resolve_abs_path "${T3CODE_MAC_TARGET_APP:-/Applications/T3 Code (Beta).app}")"
 TARGET_APP="${TARGET_APP%/}"
 STATE_DB="$(resolve_abs_path "${T3CODE_MAC_STATE_DB:-${T3CODE_HOME:-$HOME/.t3}/userdata/statev2.sqlite}")"
-STAGED_APP="$(resolve_abs_path "${POSITIONAL[0]:-$STATE_DIR/staged/T3 Code (Beta).app}")"
+MANAGED_STAGED_APP="$STATE_DIR/staged/T3 Code (Beta).app"
+STAGED_APP="$(resolve_abs_path "${POSITIONAL[0]:-$MANAGED_STAGED_APP}")"
+STAGED_APP="${STAGED_APP%/}"
 VERSION="${POSITIONAL[1]:-}"
 LOCK_FILE="$STATE_DIR/swap.flock"
+STAGE_LOCK_FILE="$STATE_DIR/stage.flock"
 LOG_FILE="$(resolve_abs_path "${T3CODE_MAC_SWAP_LOG:-$STATE_DIR/swap-mac-app.log}")"
 LAUNCHD_LABEL="${T3CODE_MAC_LAUNCHD_LABEL:-com.robert-crandall.t3code-swap-mac-app}"
 PLIST_PATH="$STATE_DIR/${LAUNCHD_LABEL}.plist"
@@ -62,14 +65,23 @@ EXIT_SETTLE_SECONDS="${T3CODE_MAC_EXIT_SETTLE_SECONDS:-2}"
 
 mkdir -p "$STATE_DIR"
 
-if [[ -z "$VERSION" && -f "$STATE_DIR/staged-version" ]]; then
+acquire_stage_lock() {
+  exec 8>>"$STAGE_LOCK_FILE"
+  /usr/bin/perl -MFcntl=:flock -e 'open(my $fh, "+<&=", 8) or exit 1; flock($fh, LOCK_EX) or exit 1;'
+}
+
+release_stage_lock() { exec 8>&- 2>/dev/null || true; }
+
+acquire_stage_lock
+if [[ -z "$VERSION" && "$STAGED_APP" == "$MANAGED_STAGED_APP" && -f "$STATE_DIR/staged-version" ]]; then
   VERSION="$(cat "$STATE_DIR/staged-version")"
 fi
-
 if [[ ! -d "$STAGED_APP" ]]; then
+  release_stage_lock
   echo "[swap-mac-app] No staged app at $STAGED_APP; nothing to swap."
   exit 0
 fi
+release_stage_lock
 
 list_matching_pids() {
   local prefix="$1"
@@ -265,10 +277,9 @@ cleanup_artifacts_and_unlock() {
   if [[ "${T3CODE_MAC_SWAP_SUPERVISED:-0}" == "1" ]]; then
     rm -f "$PLIST_PATH"
   fi
+  release_stage_lock
   release_lock
 }
-
-MANAGED_STAGED_APP="$STATE_DIR/staged/T3 Code (Beta).app"
 
 relaunch_target_app() {
   if [[ -n "${T3CODE_HOME:-}" ]]; then
@@ -288,11 +299,18 @@ cleanup() {
 trap cleanup EXIT
 
 prepare_next_app() {
-  if [[ "${STAGED_APP%/}" == "$MANAGED_STAGED_APP" && -f "$STATE_DIR/staged-version" ]]; then
+  acquire_stage_lock
+  if [[ ! -d "$STAGED_APP" ]]; then
+    release_stage_lock
+    echo "[swap-mac-app] Staged app already consumed."
+    exit 0
+  fi
+  if [[ "$STAGED_APP" == "$MANAGED_STAGED_APP" && -f "$STATE_DIR/staged-version" ]]; then
     PREPARED_VERSION="$(cat "$STATE_DIR/staged-version")"
   fi
   rm -rf "$NEXT_APP"
   ditto "$STAGED_APP" "$NEXT_APP"
+  release_stage_lock
   xattr -cr "$NEXT_APP" || true
   codesign --verify --deep --strict "$NEXT_APP"
 }
@@ -325,10 +343,13 @@ if is_target_running; then
           break
         fi
 
+        acquire_stage_lock
         if [[ ! -d "$STAGED_APP" ]]; then
+          release_stage_lock
           echo "[swap-mac-app] Staged app already consumed."
           exit 0
         fi
+        release_stage_lock
 
         active_count=""
         if active_count="$(count_active_work)" && [[ "$active_count" == "0" ]]; then
@@ -371,7 +392,10 @@ if is_target_running; then
             quit_deadline=$((SECONDS + QUIT_TIMEOUT_SECONDS))
             while is_target_running; do
               if ((SECONDS >= quit_deadline)); then
-                echo "[swap-mac-app] $TARGET_APP did not exit within ${QUIT_TIMEOUT_SECONDS}s; leaving staged." >&2
+                echo "[swap-mac-app] $TARGET_APP did not exit within ${QUIT_TIMEOUT_SECONDS}s; abandoning swap and waiting for shutdown before relaunch." >&2
+                rm -rf "$NEXT_APP"
+                while is_target_running; do sleep 1; done
+                sleep "$EXIT_SETTLE_SECONDS"
                 exit 2
               fi
               sleep 1
@@ -391,11 +415,6 @@ if is_target_running; then
   esac
 fi
 
-if [[ ! -d "$STAGED_APP" ]] && ((NEXT_PREPARED == 0)); then
-  echo "[swap-mac-app] Staged app already consumed."
-  exit 0
-fi
-
 if ((NEXT_PREPARED == 0)); then
   prepare_next_app
 fi
@@ -406,7 +425,8 @@ if [[ -d "$TARGET_APP" ]]; then
 fi
 
 finalize_install_metadata() {
-  if [[ "${STAGED_APP%/}" == "$MANAGED_STAGED_APP" ]]; then
+  acquire_stage_lock
+  if [[ "$STAGED_APP" == "$MANAGED_STAGED_APP" ]]; then
     local current_staged_version=""
     if [[ -f "$STATE_DIR/staged-version" ]]; then
       current_staged_version="$(cat "$STATE_DIR/staged-version" 2>/dev/null || true)"
@@ -418,6 +438,7 @@ finalize_install_metadata() {
   else
     rm -rf "$STAGED_APP"
   fi
+  release_stage_lock
   if [[ -n "$PREPARED_VERSION" ]]; then
     printf '%s\n' "$PREPARED_VERSION" > "$STATE_DIR/installed-mac-version"
   fi

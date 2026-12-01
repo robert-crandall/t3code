@@ -91,6 +91,9 @@ function createHarness(t) {
     NodePath.join(stubBin, "ditto"),
     `#!/bin/sh
 set -eu
+if [ -n "\${FAKE_DITTO_HOOK:-}" ] && [ -x "\${FAKE_DITTO_HOOK}" ]; then
+  "\${FAKE_DITTO_HOOK}"
+fi
 mkdir -p "$(dirname "$2")"
 cp -R "$1" "$2"
 `,
@@ -144,7 +147,7 @@ printf '%s\n' "$*" >> "${launchctlLog}"
 
   const children = [];
 
-  async function spawnFakeApp() {
+  async function spawnFakeApp({ sigtermDelayMs = 0 } = {}) {
     const mainBin = NodePath.join(targetApp, "Contents", "MacOS", "T3 Code (Beta)");
     const mainMarker = NodePath.join(root, "main-sigterm.txt");
     const childMarker = NodePath.join(root, "child-sigterm.txt");
@@ -171,8 +174,10 @@ import * as NodeFS from "node:fs";
 process.stdout.write(String(child.pid) + "\\n");
 process.on("SIGTERM", () => {
   NodeFS.writeFileSync(${JSON.stringify(mainMarker)}, "sigterm\\n");
-  child.kill("SIGKILL");
-  process.exit(0);
+  setTimeout(() => {
+    child.kill("SIGKILL");
+    process.exit(0);
+  }, ${Number(sigtermDelayMs)});
 });
 setInterval(() => {}, 1000);
 `,
@@ -630,6 +635,110 @@ NodeTest.test(
       NodeFS.existsSync(h.openLog),
       false,
       "should not launch app when it was not running",
+    );
+  },
+);
+
+NodeTest.test(
+  "serializes staging copy with stage.flock and preserves newer build staged during codesign",
+  async (t) => {
+    const h = createHarness(t);
+    await h.spawnFakeApp();
+    const stageLock = NodePath.join(h.stateDir, "stage.flock");
+    const dittoMarker = NodePath.join(h.root, "ditto-lock-held.txt");
+    const dittoHook = NodePath.join(h.root, "ditto-hook.sh");
+    const codesignHook = NodePath.join(h.root, "codesign-stage-v2.sh");
+
+    writeExecutable(
+      dittoHook,
+      `#!/bin/sh
+set -eu
+if /usr/bin/perl -MFcntl=:flock -e 'open(my $fh, ">>", $ARGV[0]) or exit 2; flock($fh, LOCK_EX | LOCK_NB) or exit 1;' "${stageLock}"; then
+  echo "stage.flock was NOT held during ditto" >&2
+  exit 1
+fi
+: > "${dittoMarker}"
+`,
+    );
+
+    writeExecutable(
+      codesignHook,
+      `#!/bin/sh
+set -eu
+/usr/bin/perl -MFcntl=:flock -e 'open(my $fh, ">>", $ARGV[0]) or exit 2; flock($fh, LOCK_EX | LOCK_NB) or exit 1;' "${stageLock}"
+printf 'v2-version\\n' > "${NodePath.join(h.stagedApp, "version.txt")}"
+printf '0.1.12-copilot.20261130.10\\n' > "${NodePath.join(h.stateDir, "staged-version")}"
+`,
+    );
+
+    const result = await h.runSwap(["--restart-when-idle"], {
+      FAKE_DITTO_HOOK: dittoHook,
+      FAKE_CODESIGN_HOOK: codesignHook,
+    });
+    NodeAssert.equal(result.code, 0, NodeFS.readFileSync(h.swapLog, "utf8"));
+    NodeAssert.equal(
+      NodeFS.existsSync(dittoMarker),
+      true,
+      "ditto hook must run while stage.flock is held",
+    );
+    NodeAssert.equal(
+      NodeFS.readFileSync(NodePath.join(h.targetApp, "version.txt"), "utf8"),
+      "new-version\n",
+      "installed bundle should be v1",
+    );
+    NodeAssert.equal(
+      NodeFS.readFileSync(NodePath.join(h.stateDir, "installed-mac-version"), "utf8"),
+      "0.1.12-copilot.20261130.9\n",
+      "installed-mac-version must match the v1 bundle that was installed",
+    );
+    NodeAssert.equal(
+      NodeFS.readFileSync(NodePath.join(h.stagedApp, "version.txt"), "utf8"),
+      "v2-version\n",
+      "v2 bundle staged after ditto must remain intact",
+    );
+    NodeAssert.equal(
+      NodeFS.readFileSync(NodePath.join(h.stateDir, "staged-version"), "utf8"),
+      "0.1.12-copilot.20261130.10\n",
+      "v2 staged-version must remain intact",
+    );
+  },
+);
+
+NodeTest.test(
+  "waits for delayed shutdown past quit timeout and relaunches unchanged app",
+  async (t) => {
+    const h = createHarness(t);
+    await h.spawnFakeApp({ sigtermDelayMs: 2200 });
+
+    const result = await h.runSwap(["--restart-when-idle"], {
+      T3CODE_MAC_QUIT_TIMEOUT_SECONDS: "1",
+    });
+
+    NodeAssert.equal(result.code, 2, NodeFS.readFileSync(h.swapLog, "utf8"));
+    NodeAssert.equal(
+      NodeFS.readFileSync(NodePath.join(h.targetApp, "version.txt"), "utf8"),
+      "old-version\n",
+      "target app must remain unchanged after abandoning swap on quit timeout",
+    );
+    NodeAssert.equal(
+      NodeFS.existsSync(h.stagedApp),
+      true,
+      "staged app must remain intact when swap is abandoned",
+    );
+    NodeAssert.equal(
+      NodeFS.existsSync(NodePath.join(h.stateDir, "installed-mac-version")),
+      false,
+      "installed-mac-version must not be written when swap is abandoned",
+    );
+    NodeAssert.equal(
+      NodeFS.existsSync(NodePath.join(h.root, "Applications", ".T3 Code (Beta).app.next")),
+      false,
+      "temporary .next bundle must be removed when abandoning swap",
+    );
+    NodeAssert.equal(
+      NodeFS.readFileSync(h.openLog, "utf8").trim(),
+      `-g --env T3CODE_HOME=${h.t3Home} -a ${h.targetApp}`,
+      "worker must wait for delayed shutdown and relaunch the unchanged app",
     );
   },
 );

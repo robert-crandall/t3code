@@ -178,6 +178,9 @@ cleanup_mac() {
   if [[ -n "${MAC_OUT_DIR:-}" && -d "${MAC_OUT_DIR:-}" ]]; then
     rm -rf "$MAC_OUT_DIR"
   fi
+  if [[ -n "${STAGE_TMP:-}" && -d "${STAGE_TMP:-}" ]]; then
+    rm -rf "$STAGE_TMP"
+  fi
 }
 trap cleanup_mac EXIT
 
@@ -223,10 +226,14 @@ node copilot-fork/sign-mac-app.mjs "$BUILT_APP"
 echo "[deploy-all] Step 4/4: Staging signed app for live-safe installation..."
 STAGED_DIR="$STATE_DIR/staged"
 STAGED_APP="$STAGED_DIR/T3 Code (Beta).app"
-rm -rf "$STAGED_DIR"
-mkdir -p "$STAGED_DIR"
-ditto "$BUILT_APP" "$STAGED_APP"
+STAGE_TMP="$STATE_DIR/.staged.tmp.$$"
+rm -rf "$STAGE_TMP" && mkdir -p "$STAGE_TMP"
+ditto "$BUILT_APP" "$STAGE_TMP/T3 Code (Beta).app"
+exec 8>>"$STATE_DIR/stage.flock"
+/usr/bin/perl -MFcntl=:flock -e 'open(my $fh, "+<&=", 8) or exit 1; flock($fh, LOCK_EX) or exit 1;'
+rm -rf "$STAGED_DIR" && mv "$STAGE_TMP" "$STAGED_DIR"
 printf '%s\n' "$VERSION" > "$STATE_DIR/staged-version"
+exec 8>&-
 
 git -C "$MAC_WORKTREE" checkout -- .
 
