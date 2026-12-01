@@ -45,7 +45,7 @@ resolve_abs_path() {
 STATE_DIR="$(resolve_abs_path "${T3CODE_MAC_STATE_DIR:-$HOME/.local/state/t3code-custom}")"
 TARGET_APP="$(resolve_abs_path "${T3CODE_MAC_TARGET_APP:-/Applications/T3 Code (Beta).app}")"
 TARGET_APP="${TARGET_APP%/}"
-STATE_DB="$(resolve_abs_path "${T3CODE_MAC_STATE_DB:-$HOME/.t3/userdata/statev2.sqlite}")"
+STATE_DB="$(resolve_abs_path "${T3CODE_MAC_STATE_DB:-${T3CODE_HOME:-$HOME/.t3}/userdata/statev2.sqlite}")"
 STAGED_APP="$(resolve_abs_path "${POSITIONAL[0]:-$STATE_DIR/staged/T3 Code (Beta).app}")"
 VERSION="${POSITIONAL[1]:-}"
 LOCK_FILE="$STATE_DIR/swap.flock"
@@ -55,7 +55,7 @@ PLIST_PATH="$STATE_DIR/${LAUNCHD_LABEL}.plist"
 
 RESTART_GRACE_SECONDS="${T3CODE_MAC_RESTART_GRACE_SECONDS:-10}"
 IDLE_POLL_SECONDS="${T3CODE_MAC_IDLE_POLL_SECONDS:-5}"
-IDLE_CONFIRM_CHECKS="${T3CODE_MAC_IDLE_CONFIRM_CHECKS:-2}"
+IDLE_CONFIRM_CHECKS=2
 IDLE_TIMEOUT_SECONDS="${T3CODE_MAC_IDLE_TIMEOUT_SECONDS:-900}"
 QUIT_TIMEOUT_SECONDS="${T3CODE_MAC_QUIT_TIMEOUT_SECONDS:-25}"
 EXIT_SETTLE_SECONDS="${T3CODE_MAC_EXIT_SETTLE_SECONDS:-2}"
@@ -79,7 +79,7 @@ list_matching_pids() {
       pid = $1
       sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "")
       if (index($0, prefix) != 1) next
-      if (excl == "1" && $0 ~ /(^|[[:space:]])(--bootstrap-fd|--type|--require)([[:space:]]|=|$)/) next
+      if (excl == "1" && $0 ~ /(^|[[:space:]])(--bootstrap-fd|--type|--require)([[:space:]]|=|$)|app\.asar\//) next
       print pid
     }
   '
@@ -110,14 +110,15 @@ release_lock() {
   exec 9>&-
 }
 
-xml_escape() {
-  local s="$1"
+xml_escape() (
+  shopt -u patsub_replacement 2>/dev/null || true
+  s="$1"
   s="${s//&/&amp;}"
   s="${s//</&lt;}"
   s="${s//>/&gt;}"
   s="${s//\"/&quot;}"
   printf '%s' "$s"
-}
+)
 
 spawn_launchd_restart() {
   local uid_num plist_tmp
@@ -146,7 +147,6 @@ spawn_launchd_restart() {
     printf '    <key>T3CODE_MAC_LAUNCHD_LABEL</key>\n    <string>%s</string>\n' "$(xml_escape "$LAUNCHD_LABEL")"
     printf '    <key>T3CODE_MAC_RESTART_GRACE_SECONDS</key>\n    <string>%s</string>\n' "$(xml_escape "$RESTART_GRACE_SECONDS")"
     printf '    <key>T3CODE_MAC_IDLE_POLL_SECONDS</key>\n    <string>%s</string>\n' "$(xml_escape "$IDLE_POLL_SECONDS")"
-    printf '    <key>T3CODE_MAC_IDLE_CONFIRM_CHECKS</key>\n    <string>%s</string>\n' "$(xml_escape "$IDLE_CONFIRM_CHECKS")"
     printf '    <key>T3CODE_MAC_IDLE_TIMEOUT_SECONDS</key>\n    <string>%s</string>\n' "$(xml_escape "$IDLE_TIMEOUT_SECONDS")"
     printf '    <key>T3CODE_MAC_QUIT_TIMEOUT_SECONDS</key>\n    <string>%s</string>\n' "$(xml_escape "$QUIT_TIMEOUT_SECONDS")"
     printf '    <key>T3CODE_MAC_EXIT_SETTLE_SECONDS</key>\n    <string>%s</string>\n' "$(xml_escape "$EXIT_SETTLE_SECONDS")"
@@ -166,13 +166,23 @@ spawn_launchd_restart() {
 
 count_active_work() {
   if [[ ! -f "$STATE_DB" ]]; then
+    echo "[swap-mac-app] State database not found at $STATE_DB; treating as busy." >&2
     return 1
   fi
   local count
   count="$(sqlite3 -readonly -cmd ".timeout 2000" "$STATE_DB" "
     SELECT
-      (SELECT COUNT(*) FROM orchestration_v2_projection_runs WHERE status IN ('preparing', 'queued', 'starting', 'running'))
-      + (SELECT COUNT(*) FROM orchestration_v2_projection_subagents WHERE status IN ('pending', 'running'))
+      (SELECT COUNT(*) FROM orchestration_v2_projection_runs r
+         LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
+         WHERE (t.thread_id IS NULL OR (t.deleted_at IS NULL AND t.archived_at IS NULL))
+           AND (
+             r.status IN ('preparing', 'starting', 'running')
+             OR (r.status = 'queued' AND COALESCE(json_extract(r.payload_json, '\$.queueHeld'), 0) != 1)
+           ))
+      + (SELECT COUNT(*) FROM orchestration_v2_projection_subagents s
+         LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id
+         WHERE (t.thread_id IS NULL OR (t.deleted_at IS NULL AND t.archived_at IS NULL))
+           AND s.status IN ('pending', 'running', 'waiting'))
       + (SELECT COUNT(*) FROM workflow_runs WHERE status = 'running')
       + (SELECT COUNT(*) FROM workflow_steps WHERE status IN ('pending', 'running'))
       + (SELECT COUNT(*) FROM scheduled_tasks WHERE last_run_status = 'running')
@@ -193,7 +203,7 @@ count_active_work() {
            AND COALESCE(json_extract(i.payload_json, '\$.input.persistent'), 0) != 1
            AND (i.run_id IS NULL OR COALESCE(r.status, '') != 'rolled_back')
            AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs lr WHERE lr.thread_id = i.thread_id));
-  " 2>/dev/null)" || return 1
+  ")" || return 1
   if [[ ! "$count" =~ ^[0-9]+$ ]]; then
     return 1
   fi
@@ -240,24 +250,39 @@ TARGET_NAME="$(basename "$TARGET_APP")"
 NEXT_APP="$TARGET_PARENT/.${TARGET_NAME}.next"
 PREV_APP="$TARGET_PARENT/.${TARGET_NAME}.prev"
 
-cleanup() {
+SHOULD_RELAUNCH=0
+NEXT_PREPARED=0
+PREPARED_VERSION="$VERSION"
+
+cleanup_artifacts_and_unlock() {
   rm -rf "$NEXT_APP"
+  if [[ -d "$PREV_APP" && ! -d "$TARGET_APP" ]]; then
+    mv "$PREV_APP" "$TARGET_APP" || true
+  fi
   if [[ "${T3CODE_MAC_SWAP_SUPERVISED:-0}" == "1" ]]; then
     rm -f "$PLIST_PATH"
   fi
   release_lock
 }
+
+cleanup() {
+  cleanup_artifacts_and_unlock
+  if ((SHOULD_RELAUNCH == 1)) && [[ -d "$TARGET_APP" ]] && ! is_target_running; then
+    echo "[swap-mac-app] Relaunching $TARGET_APP after interrupted swap..."
+    open -g -a "$TARGET_APP" || true
+  fi
+}
 trap cleanup EXIT
 
 prepare_next_app() {
+  if [[ -f "$STATE_DIR/staged-version" ]]; then
+    PREPARED_VERSION="$(cat "$STATE_DIR/staged-version")"
+  fi
   rm -rf "$NEXT_APP"
   ditto "$STAGED_APP" "$NEXT_APP"
   xattr -cr "$NEXT_APP" || true
   codesign --verify --deep --strict "$NEXT_APP"
 }
-
-SHOULD_RELAUNCH=0
-NEXT_PREPARED=0
 
 if is_target_running; then
   case "$MODE" in
@@ -344,7 +369,7 @@ if is_target_running; then
         fi
 
         if ((SECONDS >= deadline)); then
-          echo "[swap-mac-app] Timed out waiting for T3 Code to become idle after ${IDLE_TIMEOUT_SECONDS}s; leaving staged."
+          echo "[swap-mac-app] Timed out waiting for T3 Code to become idle after ${IDLE_TIMEOUT_SECONDS}s (last active count: ${active_count:-query_error}); leaving staged."
           exit 2
         fi
         sleep "$IDLE_POLL_SECONDS"
@@ -353,13 +378,9 @@ if is_target_running; then
   esac
 fi
 
-if [[ ! -d "$STAGED_APP" ]]; then
+if [[ ! -d "$STAGED_APP" ]] && ((NEXT_PREPARED == 0)); then
   echo "[swap-mac-app] Staged app already consumed."
   exit 0
-fi
-
-if [[ -z "$VERSION" && -f "$STATE_DIR/staged-version" ]]; then
-  VERSION="$(cat "$STATE_DIR/staged-version")"
 fi
 
 if ((NEXT_PREPARED == 0)); then
@@ -372,27 +393,49 @@ if [[ -d "$TARGET_APP" ]]; then
 fi
 
 if mv "$NEXT_APP" "$TARGET_APP"; then
-  rm -rf "$PREV_APP" "$STAGED_APP"
-  rm -f "$STATE_DIR/staged-version"
-  if [[ -n "$VERSION" ]]; then
-    printf '%s\n' "$VERSION" > "$STATE_DIR/installed-mac-version"
+  current_staged_version=""
+  if [[ -f "$STATE_DIR/staged-version" ]]; then
+    current_staged_version="$(cat "$STATE_DIR/staged-version" 2>/dev/null || true)"
   fi
-  echo "[swap-mac-app] Installed $TARGET_APP (${VERSION:-unknown})."
-  trap - EXIT
-  cleanup
+  if [[ -z "$current_staged_version" || -z "$PREPARED_VERSION" || "$current_staged_version" == "$PREPARED_VERSION" ]]; then
+    rm -rf "$STAGED_APP"
+    rm -f "$STATE_DIR/staged-version"
+  fi
+  if [[ -n "$PREPARED_VERSION" ]]; then
+    printf '%s\n' "$PREPARED_VERSION" > "$STATE_DIR/installed-mac-version"
+  fi
+  echo "[swap-mac-app] Installed $TARGET_APP (${PREPARED_VERSION:-unknown})."
   if ((SHOULD_RELAUNCH == 1)); then
     echo "[swap-mac-app] Relaunching $TARGET_APP..."
-    open -g -a "$TARGET_APP"
+    # Keep PREV_APP until relaunch succeeds so we can roll back if the new bundle fails to open.
+    if open -g -a "$TARGET_APP" 9>&-; then
+      rm -rf "$PREV_APP"
+      SHOULD_RELAUNCH=0
+      trap - EXIT
+      cleanup_artifacts_and_unlock
+    else
+      echo "[swap-mac-app] Relaunch failed; restoring previous app." >&2
+      rm -rf "$TARGET_APP"
+      if [[ -d "$PREV_APP" ]]; then
+        mv "$PREV_APP" "$TARGET_APP"
+      fi
+      SHOULD_RELAUNCH=0
+      trap - EXIT
+      cleanup_artifacts_and_unlock
+      if [[ -d "$TARGET_APP" ]]; then
+        open -g -a "$TARGET_APP" || true
+      fi
+      exit 1
+    fi
+  else
+    rm -rf "$PREV_APP"
+    trap - EXIT
+    cleanup_artifacts_and_unlock
   fi
 else
   if [[ -d "$PREV_APP" && ! -d "$TARGET_APP" ]]; then
     mv "$PREV_APP" "$TARGET_APP"
   fi
   echo "[swap-mac-app] Failed to move $NEXT_APP into $TARGET_APP; restored previous app." >&2
-  trap - EXIT
-  cleanup
-  if ((SHOULD_RELAUNCH == 1)) && [[ -d "$TARGET_APP" ]]; then
-    open -g -a "$TARGET_APP" || true
-  fi
   exit 1
 fi
