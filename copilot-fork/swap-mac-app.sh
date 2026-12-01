@@ -26,14 +26,30 @@ while (($# > 0)); do
   esac
 done
 
-STATE_DIR="${T3CODE_MAC_STATE_DIR:-$HOME/.local/state/t3code-custom}"
-TARGET_APP="${T3CODE_MAC_TARGET_APP:-/Applications/T3 Code (Beta).app}"
+resolve_abs_path() {
+  local p="$1"
+  if [[ "$p" == /* ]]; then
+    printf '%s' "$p"
+    return 0
+  fi
+  local dir base
+  dir="$(dirname "$p")"
+  base="$(basename "$p")"
+  if [[ -d "$dir" ]]; then
+    printf '%s/%s' "$(cd "$dir" && pwd)" "$base"
+  else
+    printf '%s' "$PWD/$p"
+  fi
+}
+
+STATE_DIR="$(resolve_abs_path "${T3CODE_MAC_STATE_DIR:-$HOME/.local/state/t3code-custom}")"
+TARGET_APP="$(resolve_abs_path "${T3CODE_MAC_TARGET_APP:-/Applications/T3 Code (Beta).app}")"
 TARGET_APP="${TARGET_APP%/}"
-STATE_DB="${T3CODE_MAC_STATE_DB:-$HOME/.t3/userdata/statev2.sqlite}"
-STAGED_APP="${POSITIONAL[0]:-$STATE_DIR/staged/T3 Code (Beta).app}"
+STATE_DB="$(resolve_abs_path "${T3CODE_MAC_STATE_DB:-$HOME/.t3/userdata/statev2.sqlite}")"
+STAGED_APP="$(resolve_abs_path "${POSITIONAL[0]:-$STATE_DIR/staged/T3 Code (Beta).app}")"
 VERSION="${POSITIONAL[1]:-}"
 LOCK_FILE="$STATE_DIR/swap.flock"
-LOG_FILE="${T3CODE_MAC_SWAP_LOG:-$STATE_DIR/swap-mac-app.log}"
+LOG_FILE="$(resolve_abs_path "${T3CODE_MAC_SWAP_LOG:-$STATE_DIR/swap-mac-app.log}")"
 LAUNCHD_LABEL="${T3CODE_MAC_LAUNCHD_LABEL:-com.robert-crandall.t3code-swap-mac-app}"
 PLIST_PATH="$STATE_DIR/${LAUNCHD_LABEL}.plist"
 
@@ -63,7 +79,7 @@ list_matching_pids() {
       pid = $1
       sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "")
       if (index($0, prefix) != 1) next
-      if (excl == "1" && $0 ~ /(^|[[:space:]])(--bootstrap-fd|--type=|--require)([[:space:]]|=|$)/) next
+      if (excl == "1" && $0 ~ /(^|[[:space:]])(--bootstrap-fd|--type|--require)([[:space:]]|=|$)/) next
       print pid
     }
   '
@@ -78,12 +94,20 @@ find_main_pids() {
 }
 
 acquire_lock() {
+  local wait_seconds="${1:-0}"
   exec 9>>"$LOCK_FILE"
-  /usr/bin/perl -MFcntl=:flock -e 'open(my $fh, "+<&=", 9) or exit 1; flock($fh, LOCK_EX | LOCK_NB) or exit 1;' 2>/dev/null
+  local lock_deadline=$((SECONDS + wait_seconds))
+  while ! /usr/bin/perl -MFcntl=:flock -e 'open(my $fh, "+<&=", 9) or exit 1; flock($fh, LOCK_EX | LOCK_NB) or exit 1;' 2>/dev/null; do
+    if ((SECONDS >= lock_deadline)); then
+      release_lock
+      return 1
+    fi
+    sleep 1
+  done
 }
 
 release_lock() {
-  exec 9>&- 2>/dev/null || true
+  exec 9>&-
 }
 
 xml_escape() {
@@ -136,8 +160,6 @@ spawn_launchd_restart() {
   mv "$plist_tmp" "$PLIST_PATH"
 
   launchctl bootout "gui/${uid_num}/${LAUNCHD_LABEL}" 2>/dev/null || true
-  # Release the lock right before launchd spawns the supervised worker so it acquires fd 9 cleanly.
-  release_lock
   launchctl bootstrap "gui/${uid_num}" "$PLIST_PATH"
   echo "[swap-mac-app] Scheduled launchd idle-restart worker (${LAUNCHD_LABEL}) for ${VERSION:-unknown}; log: $LOG_FILE"
 }
@@ -160,7 +182,17 @@ count_active_work() {
          WHERE t.deleted_at IS NULL
            AND t.archived_at IS NULL
            AND (t.active_provider_thread_id IS NULL OR t.active_provider_thread_id = pt.provider_thread_id)
-           AND (json_extract(task.value, '\$.awaited') = 1 OR json_extract(task.value, '\$.kind') IN ('subagent', 'background_task')));
+           AND (json_extract(task.value, '\$.awaited') = 1 OR json_extract(task.value, '\$.kind') IN ('subagent', 'background_task')))
+      + (SELECT COUNT(*) FROM orchestration_v2_projection_turn_items i
+         JOIN orchestration_v2_projection_threads t ON t.thread_id = i.thread_id
+         LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = i.run_id
+         WHERE t.deleted_at IS NULL
+           AND t.archived_at IS NULL
+           AND i.type IN ('dynamic_tool', 'subagent')
+           AND i.status IN ('pending', 'running', 'waiting')
+           AND COALESCE(json_extract(i.payload_json, '\$.input.persistent'), 0) != 1
+           AND (i.run_id IS NULL OR COALESCE(r.status, '') != 'rolled_back')
+           AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs lr WHERE lr.thread_id = i.thread_id));
   " 2>/dev/null)" || return 1
   if [[ ! "$count" =~ ^[0-9]+$ ]]; then
     return 1
@@ -192,7 +224,13 @@ if [[ "$MODE" == "restart" ]]; then
   echo "[swap-mac-app] $(date -u '+%Y-%m-%dT%H:%M:%SZ') Starting --restart-when-idle (${VERSION:-unknown})."
 fi
 
-if ! acquire_lock; then
+LOCK_WAIT_SECONDS=0
+if [[ "$MODE" == "restart" && "${T3CODE_MAC_SWAP_SUPERVISED:-0}" == "1" ]]; then
+  # Allow the parent invocation to finish launchctl bootstrap and exit before acquiring fd 9.
+  LOCK_WAIT_SECONDS=5
+fi
+
+if ! acquire_lock "$LOCK_WAIT_SECONDS"; then
   echo "[swap-mac-app] Another swapper is already waiting/running."
   exit 0
 fi
@@ -340,7 +378,8 @@ if mv "$NEXT_APP" "$TARGET_APP"; then
     printf '%s\n' "$VERSION" > "$STATE_DIR/installed-mac-version"
   fi
   echo "[swap-mac-app] Installed $TARGET_APP (${VERSION:-unknown})."
-  release_lock
+  trap - EXIT
+  cleanup
   if ((SHOULD_RELAUNCH == 1)); then
     echo "[swap-mac-app] Relaunching $TARGET_APP..."
     open -g -a "$TARGET_APP"
@@ -350,7 +389,8 @@ else
     mv "$PREV_APP" "$TARGET_APP"
   fi
   echo "[swap-mac-app] Failed to move $NEXT_APP into $TARGET_APP; restored previous app." >&2
-  release_lock
+  trap - EXIT
+  cleanup
   if ((SHOULD_RELAUNCH == 1)) && [[ -d "$TARGET_APP" ]]; then
     open -g -a "$TARGET_APP" || true
   fi

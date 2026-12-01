@@ -18,7 +18,7 @@ function createSqliteDb(dbPath) {
   NodeChildProcess.execFileSync(REAL_SQLITE3, [
     dbPath,
     `
-      CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, status TEXT NOT NULL);
+      CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT, status TEXT NOT NULL);
       CREATE TABLE orchestration_v2_projection_subagents (subagent_id TEXT PRIMARY KEY, status TEXT NOT NULL);
       CREATE TABLE orchestration_v2_projection_threads (
         thread_id TEXT PRIMARY KEY,
@@ -29,6 +29,14 @@ function createSqliteDb(dbPath) {
       CREATE TABLE orchestration_v2_projection_provider_threads (
         provider_thread_id TEXT PRIMARY KEY,
         thread_id TEXT,
+        payload_json TEXT NOT NULL
+      );
+      CREATE TABLE orchestration_v2_projection_turn_items (
+        turn_item_id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        run_id TEXT,
+        type TEXT NOT NULL,
+        status TEXT NOT NULL,
         payload_json TEXT NOT NULL
       );
       CREATE TABLE workflow_runs (run_id TEXT PRIMARY KEY, status TEXT NOT NULL);
@@ -143,7 +151,7 @@ setInterval(() => {}, 1000);
       `
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-const child = NodeChildProcess.spawn("/bin/bash", ["-c", 'exec -a "$0" "$1" "$2" --require dummy --bootstrap-fd 3', ${JSON.stringify(mainBin)}, process.execPath, ${JSON.stringify(childScript)}], { stdio: "ignore" });
+const child = NodeChildProcess.spawn("/bin/bash", ["-c", 'exec -a "$0" "$1" "$2" --type=utility', ${JSON.stringify(mainBin)}, process.execPath, ${JSON.stringify(childScript)}], { stdio: "ignore" });
 process.stdout.write(String(child.pid) + "\\n");
 process.on("SIGTERM", () => {
   NodeFS.writeFileSync(${JSON.stringify(mainMarker)}, "sigterm\\n");
@@ -462,6 +470,28 @@ NodeTest.test(
           UPDATE orchestration_v2_projection_provider_threads
           SET payload_json = '{"pendingBackgroundTasks":[{"taskId":"dev-server","kind":"command"}]}'
           WHERE provider_thread_id = 'pt1';
+          INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, status) VALUES ('r-settled', 'th1', 'completed');
+          INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, run_id, type, status, payload_json)
+            VALUES ('ti1', 'th1', 'r-settled', 'dynamic_tool', 'running', '{"input":{}}');
+        `,
+      );
+
+      const turnItemBusy = await h.runSwap(["--restart-when-idle"], {
+        T3CODE_MAC_IDLE_TIMEOUT_SECONDS: "2",
+      });
+      NodeAssert.equal(
+        turnItemBusy.code,
+        2,
+        "running non-persistent dynamic_tool turn item must block restart",
+      );
+      NodeAssert.equal(app.proc.exitCode, null);
+
+      sqlExec(
+        h.stateDb,
+        `
+          UPDATE orchestration_v2_projection_turn_items
+          SET payload_json = '{"input":{"persistent":true}}'
+          WHERE turn_item_id = 'ti1';
         `,
       );
 
@@ -488,13 +518,22 @@ NodeTest.test(
       const label = "com.robert-crandall.test-swap-mac-app";
       const plistPath = NodePath.join(h.stateDir, `${label}.plist`);
 
-      const launchResult = await h.runSwap(["--restart-when-idle"], {
-        T3CODE_MAC_SWAP_SUPERVISED: "0",
-        T3CODE_MAC_LAUNCHD_LABEL: label,
-      });
+      const relStaged = NodePath.relative(process.cwd(), h.stagedApp);
+      const launchResult = await h.runSwap(
+        [relStaged, "0.1.12-copilot.20261130.9", "--restart-when-idle"],
+        {
+          T3CODE_MAC_SWAP_SUPERVISED: "0",
+          T3CODE_MAC_LAUNCHD_LABEL: label,
+        },
+      );
       NodeAssert.equal(launchResult.code, 0, launchResult.stderr);
       NodeAssert.equal(NodeFS.existsSync(plistPath), true, "launchd plist should be written");
       NodeChildProcess.execFileSync("plutil", ["-lint", plistPath]);
+      NodeAssert.match(
+        NodeFS.readFileSync(plistPath, "utf8"),
+        new RegExp(`<string>${h.stagedApp.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}</string>`),
+        "launchd plist must record absolute staged app path",
+      );
       const launchLog = NodeFS.readFileSync(h.launchctlLog, "utf8");
       NodeAssert.match(launchLog, new RegExp(`bootout gui/\\d+/${label}`));
       NodeAssert.match(
