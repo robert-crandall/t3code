@@ -142,6 +142,9 @@ spawn_launchd_restart() {
     printf '    <key>PATH</key>\n    <string>%s</string>\n' "$(xml_escape "$PATH")"
     printf '    <key>T3CODE_MAC_STATE_DIR</key>\n    <string>%s</string>\n' "$(xml_escape "$STATE_DIR")"
     printf '    <key>T3CODE_MAC_TARGET_APP</key>\n    <string>%s</string>\n' "$(xml_escape "$TARGET_APP")"
+    if [[ -n "${T3CODE_HOME:-}" ]]; then
+      printf '    <key>T3CODE_HOME</key>\n    <string>%s</string>\n' "$(xml_escape "$T3CODE_HOME")"
+    fi
     printf '    <key>T3CODE_MAC_STATE_DB</key>\n    <string>%s</string>\n' "$(xml_escape "$STATE_DB")"
     printf '    <key>T3CODE_MAC_SWAP_LOG</key>\n    <string>%s</string>\n' "$(xml_escape "$LOG_FILE")"
     printf '    <key>T3CODE_MAC_LAUNCHD_LABEL</key>\n    <string>%s</string>\n' "$(xml_escape "$LAUNCHD_LABEL")"
@@ -184,7 +187,7 @@ count_active_work() {
          WHERE (t.thread_id IS NULL OR (t.deleted_at IS NULL AND t.archived_at IS NULL))
            AND s.status IN ('pending', 'running', 'waiting'))
       + (SELECT COUNT(*) FROM workflow_runs WHERE status = 'running')
-      + (SELECT COUNT(*) FROM workflow_steps WHERE status IN ('pending', 'running'))
+      + (SELECT COUNT(*) FROM workflow_steps WHERE status IN ('pending', 'running') AND kind NOT IN ('sleep', 'wait', 'ask'))
       + (SELECT COUNT(*) FROM scheduled_tasks WHERE last_run_status = 'running')
       + (SELECT COUNT(*) FROM orchestration_v2_projection_provider_threads pt
          JOIN orchestration_v2_projection_threads t ON t.thread_id = pt.thread_id
@@ -265,17 +268,27 @@ cleanup_artifacts_and_unlock() {
   release_lock
 }
 
+MANAGED_STAGED_APP="$STATE_DIR/staged/T3 Code (Beta).app"
+
+relaunch_target_app() {
+  if [[ -n "${T3CODE_HOME:-}" ]]; then
+    open -g --env "T3CODE_HOME=$T3CODE_HOME" -a "$TARGET_APP" 9>&-
+  else
+    open -g -a "$TARGET_APP" 9>&-
+  fi
+}
+
 cleanup() {
   cleanup_artifacts_and_unlock
   if ((SHOULD_RELAUNCH == 1)) && [[ -d "$TARGET_APP" ]] && ! is_target_running; then
     echo "[swap-mac-app] Relaunching $TARGET_APP after interrupted swap..."
-    open -g -a "$TARGET_APP" || true
+    relaunch_target_app || true
   fi
 }
 trap cleanup EXIT
 
 prepare_next_app() {
-  if [[ -f "$STATE_DIR/staged-version" ]]; then
+  if [[ "${STAGED_APP%/}" == "$MANAGED_STAGED_APP" && -f "$STATE_DIR/staged-version" ]]; then
     PREPARED_VERSION="$(cat "$STATE_DIR/staged-version")"
   fi
   rm -rf "$NEXT_APP"
@@ -392,23 +405,30 @@ if [[ -d "$TARGET_APP" ]]; then
   mv "$TARGET_APP" "$PREV_APP"
 fi
 
-if mv "$NEXT_APP" "$TARGET_APP"; then
-  current_staged_version=""
-  if [[ -f "$STATE_DIR/staged-version" ]]; then
-    current_staged_version="$(cat "$STATE_DIR/staged-version" 2>/dev/null || true)"
-  fi
-  if [[ -z "$current_staged_version" || -z "$PREPARED_VERSION" || "$current_staged_version" == "$PREPARED_VERSION" ]]; then
+finalize_install_metadata() {
+  if [[ "${STAGED_APP%/}" == "$MANAGED_STAGED_APP" ]]; then
+    local current_staged_version=""
+    if [[ -f "$STATE_DIR/staged-version" ]]; then
+      current_staged_version="$(cat "$STATE_DIR/staged-version" 2>/dev/null || true)"
+    fi
+    if [[ -z "$current_staged_version" || -z "$PREPARED_VERSION" || "$current_staged_version" == "$PREPARED_VERSION" ]]; then
+      rm -rf "$STAGED_APP"
+      rm -f "$STATE_DIR/staged-version"
+    fi
+  else
     rm -rf "$STAGED_APP"
-    rm -f "$STATE_DIR/staged-version"
   fi
   if [[ -n "$PREPARED_VERSION" ]]; then
     printf '%s\n' "$PREPARED_VERSION" > "$STATE_DIR/installed-mac-version"
   fi
-  echo "[swap-mac-app] Installed $TARGET_APP (${PREPARED_VERSION:-unknown})."
+}
+
+if mv "$NEXT_APP" "$TARGET_APP"; then
   if ((SHOULD_RELAUNCH == 1)); then
-    echo "[swap-mac-app] Relaunching $TARGET_APP..."
-    # Keep PREV_APP until relaunch succeeds so we can roll back if the new bundle fails to open.
-    if open -g -a "$TARGET_APP" 9>&-; then
+    echo "[swap-mac-app] Installed $TARGET_APP (${PREPARED_VERSION:-unknown}); relaunching..."
+    # Keep PREV_APP and staged metadata until relaunch succeeds so rollback stays intact.
+    if relaunch_target_app; then
+      finalize_install_metadata
       rm -rf "$PREV_APP"
       SHOULD_RELAUNCH=0
       trap - EXIT
@@ -423,12 +443,14 @@ if mv "$NEXT_APP" "$TARGET_APP"; then
       trap - EXIT
       cleanup_artifacts_and_unlock
       if [[ -d "$TARGET_APP" ]]; then
-        open -g -a "$TARGET_APP" || true
+        relaunch_target_app || true
       fi
       exit 1
     fi
   else
+    finalize_install_metadata
     rm -rf "$PREV_APP"
+    echo "[swap-mac-app] Installed $TARGET_APP (${PREPARED_VERSION:-unknown})."
     trap - EXIT
     cleanup_artifacts_and_unlock
   fi

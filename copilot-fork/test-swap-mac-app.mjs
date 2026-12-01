@@ -49,7 +49,7 @@ function createSqliteDb(dbPath) {
         payload_json TEXT NOT NULL
       );
       CREATE TABLE workflow_runs (run_id TEXT PRIMARY KEY, status TEXT NOT NULL);
-      CREATE TABLE workflow_steps (run_id TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL, PRIMARY KEY (run_id, name));
+      CREATE TABLE workflow_steps (run_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'agent', status TEXT NOT NULL, PRIMARY KEY (run_id, name));
       CREATE TABLE scheduled_tasks (task_id TEXT PRIMARY KEY, last_run_status TEXT NOT NULL);
     `,
   ]);
@@ -257,6 +257,7 @@ setInterval(() => {}, 1000);
 
   return {
     root,
+    t3Home,
     targetApp,
     stateDir,
     stagedApp,
@@ -327,7 +328,10 @@ fi
     );
     NodeAssert.equal(NodeFS.existsSync(h.stagedApp), false);
     NodeAssert.equal(NodeFS.existsSync(NodePath.join(h.stateDir, "staged-version")), false);
-    NodeAssert.equal(NodeFS.readFileSync(h.openLog, "utf8").trim(), `-g -a ${h.targetApp}`);
+    NodeAssert.equal(
+      NodeFS.readFileSync(h.openLog, "utf8").trim(),
+      `-g --env T3CODE_HOME=${h.t3Home} -a ${h.targetApp}`,
+    );
   },
 );
 
@@ -370,7 +374,10 @@ NodeTest.test(
       NodeFS.readFileSync(NodePath.join(h.targetApp, "version.txt"), "utf8"),
       "new-version\n",
     );
-    NodeAssert.equal(NodeFS.readFileSync(h.openLog, "utf8").trim(), `-g -a ${h.targetApp}`);
+    NodeAssert.equal(
+      NodeFS.readFileSync(h.openLog, "utf8").trim(),
+      `-g --env T3CODE_HOME=${h.t3Home} -a ${h.targetApp}`,
+    );
   },
 );
 
@@ -438,26 +445,28 @@ NodeTest.test(
     sqlExec(
       h.stateDb,
       `
-        INSERT INTO workflow_runs (run_id, status) VALUES ('wf1', 'waiting');
-        INSERT INTO workflow_steps (run_id, name, status) VALUES ('wf1', 'sibling-step', 'running');
-      `,
+          INSERT INTO workflow_runs (run_id, status) VALUES ('wf1', 'waiting');
+          INSERT INTO workflow_steps (run_id, name, kind, status)
+            VALUES ('wf1', 'sleep-step', 'sleep', 'running'),
+                   ('wf1', 'sibling-step', 'agent', 'running');
+        `,
     );
     const app = await h.spawnFakeApp();
 
     const stepBusy = await h.runSwap(["--restart-when-idle"], {
       T3CODE_MAC_IDLE_TIMEOUT_SECONDS: "2",
     });
-    NodeAssert.equal(stepBusy.code, 2, "running workflow_step must block restart");
+    NodeAssert.equal(stepBusy.code, 2, "running executing workflow_step must block restart");
     NodeAssert.equal(app.proc.exitCode, null);
 
     sqlExec(
       h.stateDb,
       `
-        UPDATE workflow_steps SET status = 'completed' WHERE run_id = 'wf1';
-        INSERT INTO orchestration_v2_projection_threads (thread_id, active_provider_thread_id) VALUES ('th1', 'pt1');
-        INSERT INTO orchestration_v2_projection_provider_threads (provider_thread_id, thread_id, payload_json)
-          VALUES ('pt1', 'th1', '{"pendingBackgroundTasks":[{"taskId":"bg1","kind":"command","awaited":true}]}');
-      `,
+          UPDATE workflow_steps SET status = 'completed' WHERE run_id = 'wf1' AND name = 'sibling-step';
+          INSERT INTO orchestration_v2_projection_threads (thread_id, active_provider_thread_id) VALUES ('th1', 'pt1');
+          INSERT INTO orchestration_v2_projection_provider_threads (provider_thread_id, thread_id, payload_json)
+            VALUES ('pt1', 'th1', '{"pendingBackgroundTasks":[{"taskId":"bg1","kind":"command","awaited":true}]}');
+        `,
     );
 
     const bgBusy = await h.runSwap(["--restart-when-idle"], {
@@ -523,6 +532,16 @@ NodeTest.test(
       NodeFS.readFileSync(NodePath.join(h.targetApp, "version.txt"), "utf8"),
       "old-version\n",
       "previous app should be restored when relaunch fails",
+    );
+    NodeAssert.equal(
+      NodeFS.existsSync(h.stagedApp),
+      true,
+      "staged app must stay intact when relaunch fails",
+    );
+    NodeAssert.equal(
+      NodeFS.existsSync(NodePath.join(h.stateDir, "installed-mac-version")),
+      false,
+      "installed-mac-version must not record the failed build",
     );
     const opens = NodeFS.readFileSync(h.openLog, "utf8").trim().split("\n");
     NodeAssert.equal(
