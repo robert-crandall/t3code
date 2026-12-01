@@ -46,6 +46,7 @@ STATE_DIR="$(resolve_abs_path "${T3CODE_MAC_STATE_DIR:-$HOME/.local/state/t3code
 TARGET_APP="$(resolve_abs_path "${T3CODE_MAC_TARGET_APP:-/Applications/T3 Code (Beta).app}")"
 TARGET_APP="${TARGET_APP%/}"
 T3CODE_HOME_DIR="$(resolve_abs_path "${T3CODE_HOME:-$HOME/.t3}")"
+T3CODE_HOME_DIR="${T3CODE_HOME_DIR%/}"
 STATE_DB="$(resolve_abs_path "${T3CODE_MAC_STATE_DB:-$T3CODE_HOME_DIR/userdata/statev2.sqlite}")"
 RUNTIME_DIR="$T3CODE_HOME_DIR/runtime"
 UPDATE_RESTART_MARKER="$RUNTIME_DIR/desktop-update-restart"
@@ -159,7 +160,7 @@ spawn_launchd_restart() {
     printf '    <key>T3CODE_MAC_STATE_DIR</key>\n    <string>%s</string>\n' "$(xml_escape "$STATE_DIR")"
     printf '    <key>T3CODE_MAC_TARGET_APP</key>\n    <string>%s</string>\n' "$(xml_escape "$TARGET_APP")"
     if [[ -n "${T3CODE_HOME:-}" ]]; then
-      printf '    <key>T3CODE_HOME</key>\n    <string>%s</string>\n' "$(xml_escape "$T3CODE_HOME")"
+      printf '    <key>T3CODE_HOME</key>\n    <string>%s</string>\n' "$(xml_escape "$T3CODE_HOME_DIR")"
     fi
     printf '    <key>T3CODE_MAC_STATE_DB</key>\n    <string>%s</string>\n' "$(xml_escape "$STATE_DB")"
     printf '    <key>T3CODE_MAC_SWAP_LOG</key>\n    <string>%s</string>\n' "$(xml_escape "$LOG_FILE")"
@@ -315,7 +316,7 @@ cleanup_artifacts_and_unlock() {
 
 relaunch_target_app() {
   if [[ -n "${T3CODE_HOME:-}" ]]; then
-    open -g --env "T3CODE_HOME=$T3CODE_HOME" -a "$TARGET_APP" 9>&-
+    open -g --env "T3CODE_HOME=$T3CODE_HOME_DIR" -a "$TARGET_APP" 9>&-
   else
     open -g -a "$TARGET_APP" 9>&-
   fi

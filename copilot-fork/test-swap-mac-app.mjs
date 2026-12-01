@@ -582,7 +582,9 @@ NodeTest.test(
     const plistPath = NodePath.join(h.stateDir, `${label}.plist`);
 
     const relStaged = NodePath.relative(process.cwd(), h.stagedApp);
+    const relT3Home = NodePath.relative(process.cwd(), h.t3Home);
     const launchResult = await h.runSwap([relStaged, "0.1.12&<test>", "--restart-when-idle"], {
+      T3CODE_HOME: relT3Home,
       T3CODE_MAC_SWAP_SUPERVISED: "0",
       T3CODE_MAC_LAUNCHD_LABEL: label,
     });
@@ -594,6 +596,13 @@ NodeTest.test(
       plistContent,
       new RegExp(`<string>${h.stagedApp.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}</string>`),
       "launchd plist must record absolute staged app path",
+    );
+    NodeAssert.match(
+      plistContent,
+      new RegExp(
+        `<key>T3CODE_HOME</key>\\s*<string>${h.t3Home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}</string>`,
+      ),
+      "launchd plist must record absolute T3CODE_HOME",
     );
     NodeAssert.match(plistContent, /<string>0\.1\.12&amp;&lt;test&gt;<\/string>/);
     const launchLog = NodeFS.readFileSync(h.launchctlLog, "utf8");
