@@ -45,7 +45,11 @@ resolve_abs_path() {
 STATE_DIR="$(resolve_abs_path "${T3CODE_MAC_STATE_DIR:-$HOME/.local/state/t3code-custom}")"
 TARGET_APP="$(resolve_abs_path "${T3CODE_MAC_TARGET_APP:-/Applications/T3 Code (Beta).app}")"
 TARGET_APP="${TARGET_APP%/}"
-STATE_DB="$(resolve_abs_path "${T3CODE_MAC_STATE_DB:-${T3CODE_HOME:-$HOME/.t3}/userdata/statev2.sqlite}")"
+T3CODE_HOME_DIR="$(resolve_abs_path "${T3CODE_HOME:-$HOME/.t3}")"
+STATE_DB="$(resolve_abs_path "${T3CODE_MAC_STATE_DB:-$T3CODE_HOME_DIR/userdata/statev2.sqlite}")"
+RUNTIME_DIR="$T3CODE_HOME_DIR/runtime"
+UPDATE_RESTART_MARKER="$RUNTIME_DIR/desktop-update-restart"
+UPDATE_IN_PROGRESS_MARKER="$RUNTIME_DIR/desktop-update-in-progress"
 MANAGED_STAGED_APP="$STATE_DIR/staged/T3 Code (Beta).app"
 STAGED_APP="$(resolve_abs_path "${POSITIONAL[0]:-$MANAGED_STAGED_APP}")"
 STAGED_APP="${STAGED_APP%/}"
@@ -70,7 +74,7 @@ acquire_stage_lock() {
   /usr/bin/perl -MFcntl=:flock -e 'open(my $fh, "+<&=", 8) or exit 1; flock($fh, LOCK_EX) or exit 1;'
 }
 
-release_stage_lock() { exec 8>&- 2>/dev/null || true; }
+release_stage_lock() { exec 8>&-; }
 
 acquire_stage_lock
 if [[ -z "$VERSION" && "$STAGED_APP" == "$MANAGED_STAGED_APP" && -f "$STATE_DIR/staged-version" ]]; then
@@ -83,27 +87,27 @@ if [[ ! -d "$STAGED_APP" ]]; then
 fi
 release_stage_lock
 
-list_matching_pids() {
-  local prefix="$1"
-  local exclude_subprocesses="$2"
-  ps -ww -axo pid=,command= | awk -v prefix="$prefix" -v excl="$exclude_subprocesses" '
+list_bundle_pids() {
+  local mode="$1"
+  ps -ww -axo pid=,command= | awk -v contents="$TARGET_APP/Contents/" -v macos="$TARGET_APP/Contents/MacOS/" -v mode="$mode" '
     {
       pid = $1
       sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "")
-      if (index($0, prefix) != 1) next
-      if (excl == "1" && $0 ~ /(^|[[:space:]])(--bootstrap-fd|--type|--require)([[:space:]]|=|$)|app\.asar\//) next
-      print pid
+      if (index($0, contents) != 1) next
+      is_sub = ($0 ~ /(^|[[:space:]])(--bootstrap-fd|--type|--require)([[:space:]]|=|$)/)
+      is_cli = (index($0, macos) == 1 && !is_sub && $0 ~ /app\.asar\//)
+      if (mode == "all") print pid
+      else if (mode == "cli" && is_cli) print pid
+      else if (mode == "desktop" && !is_cli) print pid
+      else if (mode == "main" && index($0, macos) == 1 && !is_sub && !is_cli) print pid
     }
   '
 }
 
-is_target_running() {
-  [[ -n "$(list_matching_pids "$TARGET_APP/Contents/" 0)" ]]
-}
-
-find_main_pids() {
-  list_matching_pids "$TARGET_APP/Contents/MacOS/" 1
-}
+is_target_running() { [[ -n "$(list_bundle_pids all)" ]]; }
+has_independent_cli() { [[ -n "$(list_bundle_pids cli)" ]]; }
+has_desktop_processes() { [[ -n "$(list_bundle_pids desktop)" ]]; }
+find_main_pids() { list_bundle_pids main; }
 
 acquire_lock() {
   local wait_seconds="${1:-0}"
@@ -207,6 +211,9 @@ count_active_work() {
          WHERE t.deleted_at IS NULL
            AND t.archived_at IS NULL
            AND (t.active_provider_thread_id IS NULL OR t.active_provider_thread_id = pt.provider_thread_id)
+           AND (SELECT lr.status FROM orchestration_v2_projection_runs lr
+                WHERE lr.thread_id = t.thread_id
+                ORDER BY lr.ordinal DESC LIMIT 1) IN ('cancelled', 'completed', 'failed', 'interrupted', 'waiting')
            AND (json_extract(task.value, '\$.awaited') = 1 OR json_extract(task.value, '\$.kind') IN ('subagent', 'background_task')))
       + (SELECT COUNT(*) FROM orchestration_v2_projection_turn_items i
          JOIN orchestration_v2_projection_threads t ON t.thread_id = i.thread_id
@@ -217,7 +224,9 @@ count_active_work() {
            AND i.status IN ('pending', 'running', 'waiting')
            AND COALESCE(json_extract(i.payload_json, '\$.input.persistent'), 0) != 1
            AND (i.run_id IS NULL OR COALESCE(r.status, '') != 'rolled_back')
-           AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs lr WHERE lr.thread_id = i.thread_id));
+           AND (SELECT lr.status FROM orchestration_v2_projection_runs lr
+                WHERE lr.thread_id = i.thread_id
+                ORDER BY lr.ordinal DESC LIMIT 1) IN ('cancelled', 'completed', 'failed', 'interrupted', 'waiting'));
   ")" || return 1
   if [[ ! "$count" =~ ^[0-9]+$ ]]; then
     return 1
@@ -267,7 +276,30 @@ PREV_APP="$TARGET_PARENT/.${TARGET_NAME}.prev"
 
 SHOULD_RELAUNCH=0
 NEXT_PREPARED=0
+UPDATE_MARKERS_WRITTEN=0
 PREPARED_VERSION="$VERSION"
+
+write_update_markers() {
+  UPDATE_MARKERS_WRITTEN=1
+  mkdir -p "$RUNTIME_DIR"
+  : > "$UPDATE_RESTART_MARKER"
+  local now_ms tmp
+  now_ms="$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%.0f", time()*1000')"
+  tmp="${UPDATE_IN_PROGRESS_MARKER}.tmp.$$"
+  printf '{"startedAt":%s,"expiresAt":%s}\n' "$now_ms" "$((now_ms + 60000))" > "$tmp"
+  mv "$tmp" "$UPDATE_IN_PROGRESS_MARKER"
+}
+
+clear_update_markers() {
+  local keep_in_progress="${1:-0}"
+  if ((UPDATE_MARKERS_WRITTEN == 1)); then
+    rm -f "$UPDATE_RESTART_MARKER" "${UPDATE_IN_PROGRESS_MARKER}.tmp.$$"
+    if ((keep_in_progress == 0)); then
+      rm -f "$UPDATE_IN_PROGRESS_MARKER"
+    fi
+    UPDATE_MARKERS_WRITTEN=0
+  fi
+}
 
 cleanup_artifacts_and_unlock() {
   rm -rf "$NEXT_APP"
@@ -291,10 +323,14 @@ relaunch_target_app() {
 
 cleanup() {
   cleanup_artifacts_and_unlock
-  if ((SHOULD_RELAUNCH == 1)) && [[ -d "$TARGET_APP" ]] && ! is_target_running; then
+  if ((SHOULD_RELAUNCH == 1)) && [[ -d "$TARGET_APP" ]] && ! has_desktop_processes; then
     echo "[swap-mac-app] Relaunching $TARGET_APP after interrupted swap..."
-    relaunch_target_app || true
+    if relaunch_target_app; then
+      clear_update_markers 1
+      return 0
+    fi
   fi
+  clear_update_markers 0
 }
 trap cleanup EXIT
 
@@ -352,7 +388,7 @@ if is_target_running; then
         release_stage_lock
 
         active_count=""
-        if active_count="$(count_active_work)" && [[ "$active_count" == "0" ]]; then
+        if ! has_independent_cli && active_count="$(count_active_work)" && [[ "$active_count" == "0" ]]; then
           idle_streak=$((idle_streak + 1))
         else
           idle_streak=0
@@ -368,8 +404,8 @@ if is_target_running; then
             break
           fi
 
-          # Re-check active work after ditto + codesign before sending SIGTERM.
-          if ! active_count="$(count_active_work)" || [[ "$active_count" != "0" ]]; then
+          # Re-check active work and independent CLI processes after ditto + codesign before sending SIGTERM.
+          if has_independent_cli || ! active_count="$(count_active_work)" || [[ "$active_count" != "0" ]]; then
             echo "[swap-mac-app] Activity resumed during verification; deferring restart."
             rm -rf "$NEXT_APP"
             NEXT_PREPARED=0
@@ -386,15 +422,16 @@ if is_target_running; then
             fi
 
             echo "[swap-mac-app] T3 Code is idle; sending SIGTERM to PID(s): ${main_pids[*]}."
+            write_update_markers
             SHOULD_RELAUNCH=1
             kill -TERM "${main_pids[@]}" 2>/dev/null || true
 
             quit_deadline=$((SECONDS + QUIT_TIMEOUT_SECONDS))
             while is_target_running; do
               if ((SECONDS >= quit_deadline)); then
-                echo "[swap-mac-app] $TARGET_APP did not exit within ${QUIT_TIMEOUT_SECONDS}s; abandoning swap and waiting for shutdown before relaunch." >&2
+                echo "[swap-mac-app] $TARGET_APP did not exit within ${QUIT_TIMEOUT_SECONDS}s; abandoning swap and waiting for desktop shutdown before relaunch." >&2
                 rm -rf "$NEXT_APP"
-                while is_target_running; do sleep 1; done
+                while has_desktop_processes; do sleep 1; done
                 sleep "$EXIT_SETTLE_SECONDS"
                 exit 2
               fi
@@ -449,6 +486,7 @@ if mv "$NEXT_APP" "$TARGET_APP"; then
     echo "[swap-mac-app] Installed $TARGET_APP (${PREPARED_VERSION:-unknown}); relaunching..."
     # Keep PREV_APP and staged metadata until relaunch succeeds so rollback stays intact.
     if relaunch_target_app; then
+      clear_update_markers 1
       finalize_install_metadata
       rm -rf "$PREV_APP"
       SHOULD_RELAUNCH=0
@@ -463,8 +501,10 @@ if mv "$NEXT_APP" "$TARGET_APP"; then
       SHOULD_RELAUNCH=0
       trap - EXIT
       cleanup_artifacts_and_unlock
-      if [[ -d "$TARGET_APP" ]]; then
-        relaunch_target_app || true
+      if [[ -d "$TARGET_APP" ]] && relaunch_target_app; then
+        clear_update_markers 1
+      else
+        clear_update_markers 0
       fi
       exit 1
     fi

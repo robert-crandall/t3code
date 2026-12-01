@@ -21,6 +21,7 @@ function createSqliteDb(dbPath) {
       CREATE TABLE orchestration_v2_projection_runs (
         run_id TEXT PRIMARY KEY,
         thread_id TEXT,
+        ordinal INTEGER NOT NULL DEFAULT 1,
         status TEXT NOT NULL,
         payload_json TEXT NOT NULL DEFAULT '{}'
       );
@@ -130,6 +131,10 @@ exit "$rc"
     `#!/bin/sh
 set -eu
 printf '%s\n' "$*" >> "${openLog}"
+if [ "\${FAKE_OPEN_FAIL_ALL:-0}" = "1" ]; then
+  echo "open failed" >&2
+  exit 1
+fi
 if [ "\${FAKE_OPEN_FAIL_ONCE:-0}" = "1" ] && [ ! -f "${stateDir}/open-failed-once" ]; then
   : > "${stateDir}/open-failed-once"
   echo "open failed" >&2
@@ -411,6 +416,11 @@ NodeTest.test(
       NodeFS.existsSync(NodePath.join(h.root, "Applications", ".T3 Code (Beta).app.next")),
       false,
     );
+    NodeAssert.match(
+      NodeFS.readFileSync(h.swapLog, "utf8"),
+      /invalid signature/,
+      "stderr diagnostics must remain intact after stage-lock releases",
+    );
   },
 );
 
@@ -469,6 +479,7 @@ NodeTest.test(
       `
           UPDATE workflow_steps SET status = 'completed' WHERE run_id = 'wf1' AND name = 'sibling-step';
           INSERT INTO orchestration_v2_projection_threads (thread_id, active_provider_thread_id) VALUES ('th1', 'pt1');
+          INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, status) VALUES ('r-settled', 'th1', 1, 'completed');
           INSERT INTO orchestration_v2_projection_provider_threads (provider_thread_id, thread_id, payload_json)
             VALUES ('pt1', 'th1', '{"pendingBackgroundTasks":[{"taskId":"bg1","kind":"command","awaited":true}]}');
         `,
@@ -486,7 +497,6 @@ NodeTest.test(
         UPDATE orchestration_v2_projection_provider_threads
         SET payload_json = '{"pendingBackgroundTasks":[{"taskId":"dev-server","kind":"command"}]}'
         WHERE provider_thread_id = 'pt1';
-        INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, status) VALUES ('r-settled', 'th1', 'completed');
         INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, run_id, type, status, payload_json)
           VALUES ('ti1', 'th1', 'r-settled', 'dynamic_tool', 'running', '{"input":{}}');
       `,
@@ -508,6 +518,12 @@ NodeTest.test(
         UPDATE orchestration_v2_projection_turn_items
         SET payload_json = '{"input":{"persistent":true}}'
         WHERE turn_item_id = 'ti1';
+        INSERT INTO orchestration_v2_projection_threads (thread_id, active_provider_thread_id) VALUES ('th-rb', 'pt-rb');
+        INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, status)
+          VALUES ('r-rb-1', 'th-rb', 1, 'completed'),
+                 ('r-rb-2', 'th-rb', 2, 'rolled_back');
+        INSERT INTO orchestration_v2_projection_provider_threads (provider_thread_id, thread_id, payload_json)
+          VALUES ('pt-rb', 'th-rb', '{"pendingBackgroundTasks":[{"taskId":"rb-task","kind":"subagent","awaited":true}]}');
       `,
     );
 
@@ -739,6 +755,137 @@ NodeTest.test(
       NodeFS.readFileSync(h.openLog, "utf8").trim(),
       `-g --env T3CODE_HOME=${h.t3Home} -a ${h.targetApp}`,
       "worker must wait for delayed shutdown and relaunch the unchanged app",
+    );
+  },
+);
+
+NodeTest.test(
+  "publishes update markers before SIGTERM and removes both when relaunch fails completely",
+  async (t) => {
+    const h = createHarness(t);
+    const runtimeDir = NodePath.join(h.t3Home, "runtime");
+    const restartMarker = NodePath.join(runtimeDir, "desktop-update-restart");
+    const inProgressMarker = NodePath.join(runtimeDir, "desktop-update-in-progress");
+
+    const mainBin = NodePath.join(h.targetApp, "Contents", "MacOS", "T3 Code (Beta)");
+    const snapshotFile = NodePath.join(h.root, "markers-at-sigterm.json");
+    const probeScript = NodePath.join(h.root, "marker-probe.mjs");
+    NodeFS.writeFileSync(
+      probeScript,
+      `
+import * as NodeFS from "node:fs";
+process.stdout.write("ready\\n");
+process.on("SIGTERM", () => {
+  const payload = {
+    restartExists: NodeFS.existsSync(${JSON.stringify(restartMarker)}),
+    inProgressRaw: NodeFS.existsSync(${JSON.stringify(inProgressMarker)})
+      ? NodeFS.readFileSync(${JSON.stringify(inProgressMarker)}, "utf8")
+      : null,
+  };
+  NodeFS.writeFileSync(${JSON.stringify(snapshotFile)}, JSON.stringify(payload));
+  process.exit(0);
+});
+setInterval(() => {}, 1000);
+`,
+    );
+
+    const spawnProbe = async () => {
+      const proc = NodeChildProcess.spawn(
+        "/bin/bash",
+        ["-c", 'exec -a "$0" "$1" "$2"', mainBin, process.execPath, probeScript],
+        { stdio: ["ignore", "pipe", "ignore"] },
+      );
+      t.after(() => {
+        try {
+          proc.kill("SIGKILL");
+        } catch {}
+      });
+      await new Promise((resolve, reject) => {
+        proc.stdout.once("data", resolve);
+        proc.once("exit", (code) => reject(new Error(`probe exited early (${code})`)));
+      });
+      return proc;
+    };
+
+    await spawnProbe();
+    const okResult = await h.runSwap(["--restart-when-idle"]);
+    NodeAssert.equal(okResult.code, 0, NodeFS.readFileSync(h.swapLog, "utf8"));
+    const atSigterm = JSON.parse(NodeFS.readFileSync(snapshotFile, "utf8"));
+    NodeAssert.equal(atSigterm.restartExists, true, "restart marker must exist before SIGTERM");
+    const parsedMarker = JSON.parse(atSigterm.inProgressRaw);
+    NodeAssert.equal(parsedMarker.expiresAt - parsedMarker.startedAt, 60000);
+    NodeAssert.equal(
+      NodeFS.existsSync(restartMarker),
+      false,
+      "unconsumed restart marker must be cleared after relaunch",
+    );
+    NodeAssert.equal(
+      NodeFS.existsSync(inProgressMarker),
+      true,
+      "in-progress marker must remain for the relaunched desktop backend to release",
+    );
+
+    NodeFS.mkdirSync(NodePath.join(h.stagedApp, "Contents", "MacOS"), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(h.stagedApp, "version.txt"), "v3-version\n");
+    NodeFS.writeFileSync(NodePath.join(h.stateDir, "staged-version"), "0.1.12-copilot.20261130.11\n");
+    await spawnProbe();
+    const failResult = await h.runSwap(["--restart-when-idle"], {
+      FAKE_OPEN_FAIL_ALL: "1",
+    });
+    NodeAssert.equal(failResult.code, 1);
+    NodeAssert.equal(NodeFS.existsSync(restartMarker), false);
+    NodeAssert.equal(
+      NodeFS.existsSync(inProgressMarker),
+      false,
+      "in-progress marker must be removed when both relaunch and rollback relaunch fail",
+    );
+  },
+);
+
+NodeTest.test(
+  "defers restart while an independent bundled CLI process is running",
+  async (t) => {
+    const h = createHarness(t);
+    const app = await h.spawnFakeApp();
+    const mainBin = NodePath.join(h.targetApp, "Contents", "MacOS", "T3 Code (Beta)");
+    const cliScript = NodePath.join(h.root, "fake-cli.mjs");
+    NodeFS.writeFileSync(cliScript, "process.stdout.write('ready\\n'); setInterval(() => {}, 1000);\n");
+    const cliProc = NodeChildProcess.spawn(
+      "/bin/bash",
+      [
+        "-c",
+        'exec -a "$0" "$1" "$2" /Contents/Resources/app.asar/apps/server/dist/bin.mjs serve',
+        mainBin,
+        process.execPath,
+        cliScript,
+      ],
+      { stdio: ["ignore", "pipe", "ignore"] },
+    );
+    t.after(() => {
+      try {
+        cliProc.kill("SIGKILL");
+      } catch {}
+    });
+    await new Promise((resolve) => cliProc.stdout.once("data", resolve));
+
+    const deferred = await h.runSwap(["--restart-when-idle"], {
+      T3CODE_MAC_IDLE_TIMEOUT_SECONDS: "2",
+    });
+    NodeAssert.equal(deferred.code, 2, "independent bundled CLI must defer restart");
+    NodeAssert.equal(app.proc.exitCode, null, "desktop must not be stopped while bundled CLI runs");
+    NodeAssert.equal(cliProc.exitCode, null, "independent bundled CLI must not be killed");
+    NodeAssert.equal(NodeFS.existsSync(h.openLog), false);
+
+    cliProc.kill("SIGKILL");
+    await new Promise((r) => cliProc.once("exit", r));
+
+    const okResult = await h.runSwap(["--restart-when-idle"], {
+      T3CODE_MAC_IDLE_TIMEOUT_SECONDS: "5",
+    });
+    NodeAssert.equal(okResult.code, 0, NodeFS.readFileSync(h.swapLog, "utf8"));
+    NodeAssert.equal(
+      NodeFS.readFileSync(NodePath.join(h.targetApp, "version.txt"), "utf8"),
+      "new-version\n",
     );
   },
 );
