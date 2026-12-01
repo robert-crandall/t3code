@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
+
 MODE="immediate"
 POSITIONAL=()
 while (($# > 0)); do
@@ -30,8 +32,10 @@ TARGET_APP="${TARGET_APP%/}"
 STATE_DB="${T3CODE_MAC_STATE_DB:-$HOME/.t3/userdata/statev2.sqlite}"
 STAGED_APP="${POSITIONAL[0]:-$STATE_DIR/staged/T3 Code (Beta).app}"
 VERSION="${POSITIONAL[1]:-}"
-LOCK_DIR="$STATE_DIR/swap.lock"
+LOCK_FILE="$STATE_DIR/swap.flock"
 LOG_FILE="${T3CODE_MAC_SWAP_LOG:-$STATE_DIR/swap-mac-app.log}"
+LAUNCHD_LABEL="${T3CODE_MAC_LAUNCHD_LABEL:-com.robert-crandall.t3code-swap-mac-app}"
+PLIST_PATH="$STATE_DIR/${LAUNCHD_LABEL}.plist"
 
 RESTART_GRACE_SECONDS="${T3CODE_MAC_RESTART_GRACE_SECONDS:-10}"
 IDLE_POLL_SECONDS="${T3CODE_MAC_IDLE_POLL_SECONDS:-5}"
@@ -44,14 +48,6 @@ mkdir -p "$STATE_DIR"
 
 if [[ -z "$VERSION" && -f "$STATE_DIR/staged-version" ]]; then
   VERSION="$(cat "$STATE_DIR/staged-version")"
-fi
-
-if [[ "$MODE" == "restart" ]]; then
-  # Detach stdio from any parent agent/server pipe so quitting the app never
-  # sends SIGHUP/SIGPIPE before the swap and relaunch complete.
-  trap '' HUP PIPE
-  exec </dev/null >>"$LOG_FILE" 2>&1
-  echo "[swap-mac-app] $(date -u '+%Y-%m-%dT%H:%M:%SZ') Starting --restart-when-idle (${VERSION:-unknown})."
 fi
 
 if [[ ! -d "$STAGED_APP" ]]; then
@@ -81,6 +77,71 @@ find_main_pids() {
   list_matching_pids "$TARGET_APP/Contents/MacOS/" 1
 }
 
+acquire_lock() {
+  exec 9>>"$LOCK_FILE"
+  /usr/bin/perl -MFcntl=:flock -e 'open(my $fh, "+<&=", 9) or exit 1; flock($fh, LOCK_EX | LOCK_NB) or exit 1;' 2>/dev/null
+}
+
+release_lock() {
+  exec 9>&- 2>/dev/null || true
+}
+
+xml_escape() {
+  local s="$1"
+  s="${s//&/&amp;}"
+  s="${s//</&lt;}"
+  s="${s//>/&gt;}"
+  s="${s//\"/&quot;}"
+  printf '%s' "$s"
+}
+
+spawn_launchd_restart() {
+  local uid_num plist_tmp
+  uid_num="$(id -u)"
+  plist_tmp="${PLIST_PATH}.tmp.$$"
+
+  {
+    printf '<?xml version="1.0" encoding="UTF-8"?>\n'
+    printf '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+    printf '<plist version="1.0">\n<dict>\n'
+    printf '  <key>Label</key>\n  <string>%s</string>\n' "$(xml_escape "$LAUNCHD_LABEL")"
+    printf '  <key>ProgramArguments</key>\n  <array>\n'
+    printf '    <string>/bin/bash</string>\n'
+    printf '    <string>%s</string>\n' "$(xml_escape "$SCRIPT_PATH")"
+    printf '    <string>%s</string>\n' "$(xml_escape "$STAGED_APP")"
+    printf '    <string>%s</string>\n' "$(xml_escape "$VERSION")"
+    printf '    <string>--restart-when-idle</string>\n'
+    printf '  </array>\n'
+    printf '  <key>EnvironmentVariables</key>\n  <dict>\n'
+    printf '    <key>T3CODE_MAC_SWAP_SUPERVISED</key>\n    <string>1</string>\n'
+    printf '    <key>PATH</key>\n    <string>%s</string>\n' "$(xml_escape "$PATH")"
+    printf '    <key>T3CODE_MAC_STATE_DIR</key>\n    <string>%s</string>\n' "$(xml_escape "$STATE_DIR")"
+    printf '    <key>T3CODE_MAC_TARGET_APP</key>\n    <string>%s</string>\n' "$(xml_escape "$TARGET_APP")"
+    printf '    <key>T3CODE_MAC_STATE_DB</key>\n    <string>%s</string>\n' "$(xml_escape "$STATE_DB")"
+    printf '    <key>T3CODE_MAC_SWAP_LOG</key>\n    <string>%s</string>\n' "$(xml_escape "$LOG_FILE")"
+    printf '    <key>T3CODE_MAC_LAUNCHD_LABEL</key>\n    <string>%s</string>\n' "$(xml_escape "$LAUNCHD_LABEL")"
+    printf '    <key>T3CODE_MAC_RESTART_GRACE_SECONDS</key>\n    <string>%s</string>\n' "$(xml_escape "$RESTART_GRACE_SECONDS")"
+    printf '    <key>T3CODE_MAC_IDLE_POLL_SECONDS</key>\n    <string>%s</string>\n' "$(xml_escape "$IDLE_POLL_SECONDS")"
+    printf '    <key>T3CODE_MAC_IDLE_CONFIRM_CHECKS</key>\n    <string>%s</string>\n' "$(xml_escape "$IDLE_CONFIRM_CHECKS")"
+    printf '    <key>T3CODE_MAC_IDLE_TIMEOUT_SECONDS</key>\n    <string>%s</string>\n' "$(xml_escape "$IDLE_TIMEOUT_SECONDS")"
+    printf '    <key>T3CODE_MAC_QUIT_TIMEOUT_SECONDS</key>\n    <string>%s</string>\n' "$(xml_escape "$QUIT_TIMEOUT_SECONDS")"
+    printf '    <key>T3CODE_MAC_EXIT_SETTLE_SECONDS</key>\n    <string>%s</string>\n' "$(xml_escape "$EXIT_SETTLE_SECONDS")"
+    printf '  </dict>\n'
+    printf '  <key>RunAtLoad</key>\n  <true/>\n'
+    printf '  <key>LaunchOnlyOnce</key>\n  <true/>\n'
+    printf '  <key>StandardOutPath</key>\n  <string>%s</string>\n' "$(xml_escape "$LOG_FILE")"
+    printf '  <key>StandardErrorPath</key>\n  <string>%s</string>\n' "$(xml_escape "$LOG_FILE")"
+    printf '</dict>\n</plist>\n'
+  } > "$plist_tmp"
+  mv "$plist_tmp" "$PLIST_PATH"
+
+  launchctl bootout "gui/${uid_num}/${LAUNCHD_LABEL}" 2>/dev/null || true
+  # Release the lock right before launchd spawns the supervised worker so it acquires fd 9 cleanly.
+  release_lock
+  launchctl bootstrap "gui/${uid_num}" "$PLIST_PATH"
+  echo "[swap-mac-app] Scheduled launchd idle-restart worker (${LAUNCHD_LABEL}) for ${VERSION:-unknown}; log: $LOG_FILE"
+}
+
 count_active_work() {
   if [[ ! -f "$STATE_DB" ]]; then
     return 1
@@ -91,7 +152,15 @@ count_active_work() {
       (SELECT COUNT(*) FROM orchestration_v2_projection_runs WHERE status IN ('preparing', 'queued', 'starting', 'running'))
       + (SELECT COUNT(*) FROM orchestration_v2_projection_subagents WHERE status IN ('pending', 'running'))
       + (SELECT COUNT(*) FROM workflow_runs WHERE status = 'running')
-      + (SELECT COUNT(*) FROM scheduled_tasks WHERE last_run_status = 'running');
+      + (SELECT COUNT(*) FROM workflow_steps WHERE status IN ('pending', 'running'))
+      + (SELECT COUNT(*) FROM scheduled_tasks WHERE last_run_status = 'running')
+      + (SELECT COUNT(*) FROM orchestration_v2_projection_provider_threads pt
+         JOIN orchestration_v2_projection_threads t ON t.thread_id = pt.thread_id
+         JOIN json_each(pt.payload_json, '\$.pendingBackgroundTasks') task
+         WHERE t.deleted_at IS NULL
+           AND t.archived_at IS NULL
+           AND (t.active_provider_thread_id IS NULL OR t.active_provider_thread_id = pt.provider_thread_id)
+           AND (json_extract(task.value, '\$.awaited') = 1 OR json_extract(task.value, '\$.kind') IN ('subagent', 'background_task')));
   " 2>/dev/null)" || return 1
   if [[ ! "$count" =~ ^[0-9]+$ ]]; then
     return 1
@@ -104,28 +173,24 @@ if [[ "$MODE" == "immediate" ]] && is_target_running; then
   exit 2
 fi
 
-acquire_lock() {
-  if mkdir "$LOCK_DIR" 2>/dev/null; then
-    printf '%s\n' "$$" > "$LOCK_DIR/pid"
-    return 0
-  fi
-  local lock_pid=""
-  if [[ -f "$LOCK_DIR/pid" ]]; then
-    lock_pid="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
-  else
-    sleep 1
-    lock_pid="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
-  fi
-  if [[ -n "$lock_pid" && "$lock_pid" =~ ^[0-9]+$ ]] && ! kill -0 "$lock_pid" 2>/dev/null; then
-    echo "[swap-mac-app] Clearing stale lock from exited PID $lock_pid."
-    rm -rf "$LOCK_DIR"
-    if mkdir "$LOCK_DIR" 2>/dev/null; then
-      printf '%s\n' "$$" > "$LOCK_DIR/pid"
-      return 0
+if [[ "$MODE" == "restart" && "${T3CODE_MAC_SWAP_SUPERVISED:-0}" != "1" ]]; then
+  if is_target_running; then
+    if ! acquire_lock; then
+      echo "[swap-mac-app] Another swapper is already waiting/running."
+      exit 0
     fi
+    spawn_launchd_restart
+    exit 0
   fi
-  return 1
-}
+fi
+
+if [[ "$MODE" == "restart" ]]; then
+  # Detach stdio from any parent pipe so quitting the app never sends SIGHUP/SIGPIPE
+  # before the swap and relaunch complete.
+  trap '' HUP PIPE
+  exec </dev/null >>"$LOG_FILE" 2>&1
+  echo "[swap-mac-app] $(date -u '+%Y-%m-%dT%H:%M:%SZ') Starting --restart-when-idle (${VERSION:-unknown})."
+fi
 
 if ! acquire_lock; then
   echo "[swap-mac-app] Another swapper is already waiting/running."
@@ -139,8 +204,10 @@ PREV_APP="$TARGET_PARENT/.${TARGET_NAME}.prev"
 
 cleanup() {
   rm -rf "$NEXT_APP"
-  rm -f "$LOCK_DIR/pid"
-  rmdir "$LOCK_DIR" 2>/dev/null || true
+  if [[ "${T3CODE_MAC_SWAP_SUPERVISED:-0}" == "1" ]]; then
+    rm -f "$PLIST_PATH"
+  fi
+  release_lock
 }
 trap cleanup EXIT
 
@@ -273,6 +340,7 @@ if mv "$NEXT_APP" "$TARGET_APP"; then
     printf '%s\n' "$VERSION" > "$STATE_DIR/installed-mac-version"
   fi
   echo "[swap-mac-app] Installed $TARGET_APP (${VERSION:-unknown})."
+  release_lock
   if ((SHOULD_RELAUNCH == 1)); then
     echo "[swap-mac-app] Relaunching $TARGET_APP..."
     open -g -a "$TARGET_APP"
@@ -282,6 +350,7 @@ else
     mv "$PREV_APP" "$TARGET_APP"
   fi
   echo "[swap-mac-app] Failed to move $NEXT_APP into $TARGET_APP; restored previous app." >&2
+  release_lock
   if ((SHOULD_RELAUNCH == 1)) && [[ -d "$TARGET_APP" ]]; then
     open -g -a "$TARGET_APP" || true
   fi

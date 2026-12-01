@@ -20,7 +20,19 @@ function createSqliteDb(dbPath) {
     `
       CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, status TEXT NOT NULL);
       CREATE TABLE orchestration_v2_projection_subagents (subagent_id TEXT PRIMARY KEY, status TEXT NOT NULL);
+      CREATE TABLE orchestration_v2_projection_threads (
+        thread_id TEXT PRIMARY KEY,
+        active_provider_thread_id TEXT,
+        archived_at TEXT,
+        deleted_at TEXT
+      );
+      CREATE TABLE orchestration_v2_projection_provider_threads (
+        provider_thread_id TEXT PRIMARY KEY,
+        thread_id TEXT,
+        payload_json TEXT NOT NULL
+      );
       CREATE TABLE workflow_runs (run_id TEXT PRIMARY KEY, status TEXT NOT NULL);
+      CREATE TABLE workflow_steps (run_id TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL, PRIMARY KEY (run_id, name));
       CREATE TABLE scheduled_tasks (task_id TEXT PRIMARY KEY, last_run_status TEXT NOT NULL);
     `,
   ]);
@@ -44,6 +56,7 @@ function createHarness() {
   const stubBin = NodePath.join(root, "bin");
   const stateDb = NodePath.join(root, "statev2.sqlite");
   const openLog = NodePath.join(stateDir, "open.log");
+  const launchctlLog = NodePath.join(stateDir, "launchctl.log");
   const swapLog = NodePath.join(stateDir, "swap-mac-app.log");
 
   NodeFS.mkdirSync(NodePath.join(targetApp, "Contents", "MacOS"), { recursive: true });
@@ -95,6 +108,13 @@ exit "$rc"
     `#!/bin/sh
 set -eu
 printf '%s\n' "$*" >> "${openLog}"
+`,
+  );
+  writeExecutable(
+    NodePath.join(stubBin, "launchctl"),
+    `#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "${launchctlLog}"
 `,
   );
 
@@ -177,6 +197,7 @@ setInterval(() => {}, 1000);
           T3CODE_MAC_TARGET_APP: targetApp,
           T3CODE_MAC_STATE_DB: stateDb,
           T3CODE_MAC_SWAP_LOG: swapLog,
+          T3CODE_MAC_SWAP_SUPERVISED: "1",
           T3CODE_MAC_RESTART_GRACE_SECONDS: "0",
           T3CODE_MAC_IDLE_POLL_SECONDS: "1",
           T3CODE_MAC_IDLE_CONFIRM_CHECKS: "2",
@@ -218,6 +239,7 @@ setInterval(() => {}, 1000);
     stagedApp,
     stateDb,
     openLog,
+    launchctlLog,
     swapLog,
     spawnFakeApp,
     runSwap,
@@ -399,22 +421,126 @@ NodeTest.test("aborts quit if new activity starts during verification", async ()
 });
 
 NodeTest.test(
-  "immediate mode exits 2 while app runs even when lock exists, and stale lock recovers when stopped",
+  "active workflow steps and awaited background tasks block restart; unawaited commands do not",
   async () => {
     const h = createHarness();
     try {
-      const lockDir = NodePath.join(h.stateDir, "swap.lock");
-      NodeFS.mkdirSync(lockDir, { recursive: true });
-      NodeFS.writeFileSync(NodePath.join(lockDir, "pid"), "999999\n");
-
+      sqlExec(
+        h.stateDb,
+        `
+          INSERT INTO workflow_runs (run_id, status) VALUES ('wf1', 'waiting');
+          INSERT INTO workflow_steps (run_id, name, status) VALUES ('wf1', 'sibling-step', 'running');
+        `,
+      );
       const app = await h.spawnFakeApp();
-      const busyImmediate = await h.runSwap([h.stagedApp, "0.1.12-copilot.20261130.9"]);
-      NodeAssert.equal(busyImmediate.code, 2);
+
+      const stepBusy = await h.runSwap(["--restart-when-idle"], {
+        T3CODE_MAC_IDLE_TIMEOUT_SECONDS: "2",
+      });
+      NodeAssert.equal(stepBusy.code, 2, "running workflow_step must block restart");
+      NodeAssert.equal(app.proc.exitCode, null);
+
+      sqlExec(
+        h.stateDb,
+        `
+          UPDATE workflow_steps SET status = 'completed' WHERE run_id = 'wf1';
+          INSERT INTO orchestration_v2_projection_threads (thread_id, active_provider_thread_id) VALUES ('th1', 'pt1');
+          INSERT INTO orchestration_v2_projection_provider_threads (provider_thread_id, thread_id, payload_json)
+            VALUES ('pt1', 'th1', '{"pendingBackgroundTasks":[{"taskId":"bg1","kind":"command","awaited":true}]}');
+        `,
+      );
+
+      const bgBusy = await h.runSwap(["--restart-when-idle"], {
+        T3CODE_MAC_IDLE_TIMEOUT_SECONDS: "2",
+      });
+      NodeAssert.equal(bgBusy.code, 2, "awaited pendingBackgroundTask must block restart");
+      NodeAssert.equal(app.proc.exitCode, null);
+
+      sqlExec(
+        h.stateDb,
+        `
+          UPDATE orchestration_v2_projection_provider_threads
+          SET payload_json = '{"pendingBackgroundTasks":[{"taskId":"dev-server","kind":"command"}]}'
+          WHERE provider_thread_id = 'pt1';
+        `,
+      );
+
+      const idleResult = await h.runSwap(["--restart-when-idle"], {
+        T3CODE_MAC_IDLE_TIMEOUT_SECONDS: "5",
+      });
+      NodeAssert.equal(idleResult.code, 0, NodeFS.readFileSync(h.swapLog, "utf8"));
+      NodeAssert.equal(
+        NodeFS.readFileSync(NodePath.join(h.targetApp, "version.txt"), "utf8"),
+        "new-version\n",
+      );
+    } finally {
+      h.cleanup();
+    }
+  },
+);
+
+NodeTest.test(
+  "unsupervised --restart-when-idle bootstraps a valid launchd job and respects flock",
+  async () => {
+    const h = createHarness();
+    try {
+      const app = await h.spawnFakeApp();
+      const label = "com.robert-crandall.test-swap-mac-app";
+      const plistPath = NodePath.join(h.stateDir, `${label}.plist`);
+
+      const launchResult = await h.runSwap(["--restart-when-idle"], {
+        T3CODE_MAC_SWAP_SUPERVISED: "0",
+        T3CODE_MAC_LAUNCHD_LABEL: label,
+      });
+      NodeAssert.equal(launchResult.code, 0, launchResult.stderr);
+      NodeAssert.equal(NodeFS.existsSync(plistPath), true, "launchd plist should be written");
+      NodeChildProcess.execFileSync("plutil", ["-lint", plistPath]);
+      const launchLog = NodeFS.readFileSync(h.launchctlLog, "utf8");
+      NodeAssert.match(launchLog, new RegExp(`bootout gui/\\d+/${label}`));
+      NodeAssert.match(
+        launchLog,
+        new RegExp(`bootstrap gui/\\d+ ${plistPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
+      );
+      NodeAssert.equal(app.proc.exitCode, null, "parent invocation must not kill app itself");
+
+      // Holding swap.flock must prevent a concurrent caller from booting out an active worker.
+      const lockHolder = NodeChildProcess.spawn(
+        "/usr/bin/perl",
+        [
+          "-MFcntl=:flock",
+          "-e",
+          'open(my $fh, ">>", $ARGV[0]) or die; flock($fh, LOCK_EX) or die; print "locked\\n"; $|=1; sleep 30;',
+          NodePath.join(h.stateDir, "swap.flock"),
+        ],
+        { stdio: ["ignore", "pipe", "ignore"] },
+      );
+      try {
+        await new Promise((resolve) => lockHolder.stdout.once("data", resolve));
+        const blocked = await h.runSwap(["--restart-when-idle"], {
+          T3CODE_MAC_SWAP_SUPERVISED: "0",
+          T3CODE_MAC_LAUNCHD_LABEL: label,
+        });
+        NodeAssert.equal(blocked.code, 0);
+        NodeAssert.match(blocked.stdout, /Another swapper is already waiting\/running/);
+        NodeAssert.equal(
+          NodeFS.readFileSync(h.launchctlLog, "utf8"),
+          launchLog,
+          "must not invoke launchctl bootout while another swapper holds flock",
+        );
+
+        const busyImmediate = await h.runSwap([h.stagedApp, "0.1.12-copilot.20261130.9"]);
+        NodeAssert.equal(busyImmediate.code, 2, "immediate mode still reports 2 while app runs");
+      } finally {
+        lockHolder.kill("SIGKILL");
+        await new Promise((r) => lockHolder.once("exit", r));
+      }
 
       await app.stop();
 
-      const recovered = await h.runSwap(["--restart-when-idle"]);
-      NodeAssert.equal(recovered.code, 0, NodeFS.readFileSync(h.swapLog, "utf8"));
+      const directSwap = await h.runSwap(["--restart-when-idle"], {
+        T3CODE_MAC_SWAP_SUPERVISED: "0",
+      });
+      NodeAssert.equal(directSwap.code, 0, NodeFS.readFileSync(h.swapLog, "utf8"));
       NodeAssert.equal(
         NodeFS.readFileSync(NodePath.join(h.targetApp, "version.txt"), "utf8"),
         "new-version\n",
