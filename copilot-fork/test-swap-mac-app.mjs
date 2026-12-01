@@ -479,7 +479,9 @@ NodeTest.test(
       `
           UPDATE workflow_steps SET status = 'completed' WHERE run_id = 'wf1' AND name = 'sibling-step';
           INSERT INTO orchestration_v2_projection_threads (thread_id, active_provider_thread_id) VALUES ('th1', 'pt1');
-          INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, status) VALUES ('r-settled', 'th1', 1, 'completed');
+          INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, status, payload_json)
+            VALUES ('r-settled', 'th1', 1, 'completed', '{}'),
+                   ('r-held-followup', 'th1', 2, 'queued', '{"queueHeld":true}');
           INSERT INTO orchestration_v2_projection_provider_threads (provider_thread_id, thread_id, payload_json)
             VALUES ('pt1', 'th1', '{"pendingBackgroundTasks":[{"taskId":"bg1","kind":"command","awaited":true}]}');
         `,

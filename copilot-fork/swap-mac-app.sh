@@ -213,7 +213,7 @@ count_active_work() {
            AND t.archived_at IS NULL
            AND (t.active_provider_thread_id IS NULL OR t.active_provider_thread_id = pt.provider_thread_id)
            AND (SELECT lr.status FROM orchestration_v2_projection_runs lr
-                WHERE lr.thread_id = t.thread_id
+                WHERE lr.thread_id = t.thread_id AND lr.status != 'queued'
                 ORDER BY lr.ordinal DESC LIMIT 1) IN ('cancelled', 'completed', 'failed', 'interrupted', 'waiting')
            AND (json_extract(task.value, '\$.awaited') = 1 OR json_extract(task.value, '\$.kind') IN ('subagent', 'background_task')))
       + (SELECT COUNT(*) FROM orchestration_v2_projection_turn_items i
@@ -226,7 +226,7 @@ count_active_work() {
            AND COALESCE(json_extract(i.payload_json, '\$.input.persistent'), 0) != 1
            AND (i.run_id IS NULL OR COALESCE(r.status, '') != 'rolled_back')
            AND (SELECT lr.status FROM orchestration_v2_projection_runs lr
-                WHERE lr.thread_id = i.thread_id
+                WHERE lr.thread_id = i.thread_id AND lr.status != 'queued'
                 ORDER BY lr.ordinal DESC LIMIT 1) IN ('cancelled', 'completed', 'failed', 'interrupted', 'waiting'));
   ")" || return 1
   if [[ ! "$count" =~ ^[0-9]+$ ]]; then
