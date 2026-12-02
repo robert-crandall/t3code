@@ -300,20 +300,77 @@ export PATH="$HOME/.vite-plus/bin:$HOME/.local/share/vite-plus/fallback-bin:$HOM
 
 REPO_DIR="$1"
 VERSION="$2"
-BUILD_STAGE_DIR="$HOME/.local/state/t3code-custom/build-stage/$VERSION"
+STATE_DIR="$HOME/.local/state/t3code-custom"
+BUILD_STAGE_DIR="$STATE_DIR/build-stage/$VERSION"
+LINUX_STAGED_DIR="$STATE_DIR/staged/linux-unpacked"
 
-"$REPO_DIR/copilot-fork/activate-linux-runtime.sh" "$VERSION" --archive "$BUILD_STAGE_DIR/cli.tar.gz"
+# Promote Linux Desktop before committing the CLI runtime/DB so any Desktop
+# staging or install failure aborts without touching t3code.service or statev2.sqlite.
+# Hold aside the prior Linux Desktop rollback slot (instant mv) until CLI activation commits
+# so a failed CLI activation can restore both Desktop and its prior rollback slot intact.
+PREV_LINUX_DIR="$STATE_DIR/previous/linux-unpacked"
+PREV_LINUX_VER_FILE="$STATE_DIR/previous/linux-desktop-version"
+PREV_DESKTOP_BACKUP="$STATE_DIR/.prev-linux-backup.$$"
+restore_saved_desktop_slot() {
+  if [[ -d "$PREV_DESKTOP_BACKUP/linux-unpacked" ]]; then
+    mkdir -p "$STATE_DIR/previous"
+    rm -rf "$PREV_LINUX_DIR"
+    mv "$PREV_DESKTOP_BACKUP/linux-unpacked" "$PREV_LINUX_DIR"
+    if [[ -f "$PREV_DESKTOP_BACKUP/linux-desktop-version" ]]; then
+      mv "$PREV_DESKTOP_BACKUP/linux-desktop-version" "$PREV_LINUX_VER_FILE"
+    fi
+  fi
+  rm -rf "$PREV_DESKTOP_BACKUP"
+}
+if [[ -d "$PREV_LINUX_DIR" ]]; then
+  rm -rf "$PREV_DESKTOP_BACKUP"
+  mkdir -p "$PREV_DESKTOP_BACKUP"
+  mv "$PREV_LINUX_DIR" "$PREV_DESKTOP_BACKUP/linux-unpacked"
+  if [[ -f "$PREV_LINUX_VER_FILE" ]]; then
+    mv "$PREV_LINUX_VER_FILE" "$PREV_DESKTOP_BACKUP/linux-desktop-version"
+  fi
+fi
 
-LINUX_STAGED_DIR="$HOME/.local/state/t3code-custom/staged/linux-unpacked"
+desktop_rc=0
 if "$REPO_DIR/copilot-fork/swap-linux-app.sh" --stage-from "$BUILD_STAGE_DIR/linux-unpacked" "$LINUX_STAGED_DIR" "$VERSION"; then
-  :
+  desktop_rc=0
 else
-  rc=$?
-  if [[ "$rc" -eq 2 ]]; then
+  desktop_rc=$?
+  if [[ "$desktop_rc" -eq 2 ]]; then
     echo "[ubuntu] Linux Desktop build $VERSION staged at $LINUX_STAGED_DIR (will swap automatically on next launch after T3 Code exits)."
   else
-    exit "$rc"
+    restore_saved_desktop_slot || true
+    exit "$desktop_rc"
   fi
+fi
+
+if ! "$REPO_DIR/copilot-fork/activate-linux-runtime.sh" "$VERSION" --archive "$BUILD_STAGE_DIR/cli.tar.gz"; then
+  # Compensate Linux Desktop whether it swapped immediately or consumed the stage mid-activation.
+  stage_removed=0
+  (
+    exec 9>>"$STATE_DIR/linux-desktop-swap.lock"
+    flock -x 9
+    if [[ -d "$LINUX_STAGED_DIR" ]]; then
+      rm -rf "$LINUX_STAGED_DIR" "$STATE_DIR/staged-linux-desktop-version" "$STATE_DIR/staged-linux-desktop-skip-retain"
+      exit 0
+    fi
+    exit 1
+  ) && stage_removed=1 || true
+  if ((stage_removed == 0)) && [[ -d "$PREV_LINUX_DIR" ]] && [[ "$(tr -d '\r\n' < "$STATE_DIR/installed-linux-desktop-version" 2>/dev/null || true)" == "$VERSION" ]]; then
+    prev_ver="$(cat "$PREV_LINUX_VER_FILE" 2>/dev/null || echo unknown)"
+    tmp_desktop_restore="$(mktemp -d /tmp/t3code-linux-desktop-restore-XXXXXX)"
+    cp -a "$PREV_LINUX_DIR" "$tmp_desktop_restore/linux-unpacked" || true
+    "$REPO_DIR/copilot-fork/swap-linux-app.sh" --skip-retain-previous --stage-from "$tmp_desktop_restore/linux-unpacked" "$LINUX_STAGED_DIR" "$prev_ver" || true
+    rm -rf "$tmp_desktop_restore"
+  fi
+  restore_saved_desktop_slot || true
+  exit 1
+fi
+
+if [[ -d "$PREV_LINUX_DIR" ]]; then
+  rm -rf "$PREV_DESKTOP_BACKUP"
+else
+  restore_saved_desktop_slot || true
 fi
 
 rm -rf "$BUILD_STAGE_DIR"

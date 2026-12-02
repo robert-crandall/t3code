@@ -134,10 +134,18 @@ exit 0
     NodeFS.writeFileSync(serviceUnit, `[Service]\nExecStart=${oldT3Bin} __service-launcher\n`);
 
     const systemctlLog = NodePath.join(root, "systemctl.log");
+    const runtimeJson = NodePath.join(t3Home, "userdata", "server-runtime.json");
     writeExecutable(
       NodePath.join(stubBin, "systemctl"),
       `#!/bin/sh
 echo "$*" >> "${systemctlLog}"
+if [ "$2" = "stop" ]; then
+  rm -f "${runtimeJson}"
+fi
+if [ "$2" = "restart" ] && [ "\${FAKE_SKIP_RUNTIME_READY:-0}" != "1" ]; then
+  ver="$(node -e 'try{process.stdout.write(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).activeVersion||"")}catch{}' "${NodePath.join(t3Home, "runtime", "service-state.json")}")"
+  printf '{"version":1,"pid":%s,"serverVersion":"%s"}\n' "\${FAKE_LIVE_PID:-$$}" "$ver" > "${runtimeJson}"
+fi
 if [ "$2" = "is-active" ] && [ "\${FAKE_SYSTEMCTL_FAIL_ACTIVE:-0}" = "1" ]; then
   exit 3
 fi
@@ -166,6 +174,8 @@ exit 0
       T3CODE_LINUX_BIN_DIR: binDir,
       T3CODE_LINUX_SERVICE_UNIT: serviceUnit,
       T3CODE_LINUX_RESTART_SETTLE_SECONDS: "0",
+      T3CODE_LINUX_READY_TIMEOUT_SECONDS: "1",
+      FAKE_LIVE_PID: String(process.pid),
     };
 
     // 1. Successful forward activation.
@@ -206,17 +216,58 @@ exit 0
       false,
       "-shm must not be snapshotted",
     );
+    NodeAssert.equal(
+      NodeFS.existsSync(NodePath.join(stateDir, "previous", "ubuntu", "runtime", "t3")),
+      true,
+      "previous runtime payload must be preserved outside ~/.t3/runtime/versions",
+    );
 
-    // 2. Rollback refused when preflight is blocked without --restore-db.
+    // 2. Rollback refused when preflight is blocked without --restore-db (even after versions/<old> is pruned).
+    NodeFS.rmSync(NodePath.join(t3Home, "runtime", "versions", "0.1.1-old"), {
+      recursive: true,
+      force: true,
+    });
     const blockedRollback = runCmd("/bin/bash", [ACTIVATE_LINUX, "0.1.1-old", "--rollback"], {
       ...baseEnv,
       FAKE_OLD_PREFLIGHT_BLOCKED: "1",
     });
     NodeAssert.equal(blockedRollback.status, 1);
     NodeAssert.match(blockedRollback.stderr, /--restore-db/);
+    NodeAssert.equal(
+      NodeFS.existsSync(NodePath.join(t3Home, "runtime", "versions", "0.1.1-old")),
+      false,
+      "refused rollback must not mutate versions dir",
+    );
 
-    // 3. Rollback succeeds with --restore-db and replaces live DB with pre-upgrade snapshot.
-    createMigrationDb(stateDb, 12, "post-upgrade-db-state");
+    // 2b. Failed --rollback --restore-db restores the pre-rollback live DB and restarts 0.1.2-new.
+    createMigrationDb(stateDb, 12, "post-upgrade-live-conversations");
+    const failedRollback = runCmd(
+      "/bin/bash",
+      [ACTIVATE_LINUX, "0.1.1-old", "--rollback", "--restore-db"],
+      {
+        ...baseEnv,
+        FAKE_SYSTEMCTL_FAIL_ACTIVE: "1",
+      },
+    );
+    NodeAssert.equal(failedRollback.status, 1);
+    NodeAssert.equal(
+      JSON.parse(
+        NodeFS.readFileSync(NodePath.join(t3Home, "runtime", "service-state.json"), "utf8"),
+      ).activeVersion,
+      "0.1.2-new",
+      "failed rollback must restore original activeVersion",
+    );
+    NodeAssert.equal(
+      readDbMarker(stateDb),
+      "post-upgrade-live-conversations",
+      "failed --rollback --restore-db must restore pre-rollback live DB",
+    );
+
+    // 3. Rollback succeeds with --restore-db (even after versions/<old> was pruned) and replaces live DB.
+    NodeFS.rmSync(NodePath.join(t3Home, "runtime", "versions", "0.1.1-old"), {
+      recursive: true,
+      force: true,
+    });
     NodeFS.writeFileSync(`${stateDb}-shm`, "stale-shm");
     const restoreRollback = runCmd(
       "/bin/bash",
@@ -234,16 +285,56 @@ exit 0
     );
     NodeAssert.equal(readDbMarker(stateDb), "old-db-state");
 
-    // 4. Failed forward activation auto-recovers back to 0.1.1-old and restores DB when preflight blocked.
+    // 4. Failed forward activation of C (while B=0.1.2-new is active and A=0.1.1-old is in previous/ubuntu)
+    //    unconditionally stops the service, auto-recovers B + B's DB, and preserves slot A untouched.
+    const fwdB = runCmd(
+      "/bin/bash",
+      [ACTIVATE_LINUX, "0.1.2-new", "--archive", newArchive],
+      baseEnv,
+    );
+    NodeAssert.equal(fwdB.status, 0, fwdB.stderr);
+    createMigrationDb(stateDb, 11, "b-live-db-state");
+
     const brokenArchive = NodePath.join(root, "broken.tar.gz");
     createFakeTarGz(brokenArchive, "#!/bin/sh\necho 't3 v0.1.3-broken'\n");
-    // Simulate service mutating DB before failing is-active by modifying DB on restart inside systemctl stub.
+    // Simulate crashing service (is-active fails) + new build mutating DB on restart + B preflight blocked.
+    writeExecutable(
+      NodePath.join(t3Home, "runtime", "versions", "0.1.2-new", "t3"),
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "t3 v0.1.2-new"; exit 0; fi
+if [ "$1" = "__service-preflight" ]; then
+  if [ "\${FAKE_B_PREFLIGHT_BLOCKED:-0}" = "1" ]; then
+    echo '{"status":"blocked","version":"0.1.2-new","reason":"newer migrations found"}'
+  else
+    echo '{"status":"ready","version":"0.1.2-new","launcherProtocol":4}'
+  fi
+  exit 0
+fi
+exit 0
+`,
+    );
+    NodeFS.writeFileSync(systemctlLog, "");
     writeExecutable(
       NodePath.join(stubBin, "systemctl"),
       `#!/bin/sh
 echo "$*" >> "${systemctlLog}"
-if [ "$2" = "restart" ] && grep -q "0.1.3-broken" "${serviceUnit}"; then
-  node -e 'const s=require("node:sqlite");const db=new s.DatabaseSync(process.argv[1]);db.prepare("UPDATE test_marker SET val = ? WHERE id = 1").run("broken-migrated");db.close();' "${stateDb}"
+if [ "$2" = "stop" ] && [ "\${FAKE_FAIL_SECOND_STOP:-0}" = "1" ]; then
+  stop_count="$(grep -c '^--user stop ' "${systemctlLog}" || true)"
+  if [ "$stop_count" -ge 2 ]; then
+    exit 1
+  fi
+fi
+if [ "$2" = "stop" ]; then
+  rm -f "${runtimeJson}"
+fi
+if [ "$2" = "restart" ]; then
+  if grep -q "0.1.3-broken" "${serviceUnit}"; then
+    node -e 'const s=require("node:sqlite");const db=new s.DatabaseSync(process.argv[1]);db.prepare("UPDATE test_marker SET val = ? WHERE id = 1").run("broken-migrated");db.close();' "${stateDb}"
+  fi
+  if [ "\${FAKE_SKIP_RUNTIME_READY:-0}" != "1" ]; then
+    ver="$(node -e 'try{process.stdout.write(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).activeVersion||"")}catch{}' "${NodePath.join(t3Home, "runtime", "service-state.json")}")"
+    printf '{"version":1,"pid":%s,"serverVersion":"%s"}\n' "\${FAKE_LIVE_PID:-$$}" "$ver" > "${runtimeJson}"
+  fi
 fi
 if [ "$2" = "is-active" ] && [ "\${FAKE_SYSTEMCTL_FAIL_ACTIVE:-0}" = "1" ]; then
   exit 3
@@ -257,18 +348,99 @@ exit 0
       {
         ...baseEnv,
         FAKE_SYSTEMCTL_FAIL_ACTIVE: "1",
-        FAKE_OLD_PREFLIGHT_BLOCKED: "1",
+        FAKE_B_PREFLIGHT_BLOCKED: "1",
       },
     );
     NodeAssert.equal(failFwd.status, 1);
+    const sysLogText = NodeFS.readFileSync(systemctlLog, "utf8");
+    NodeAssert.match(
+      sysLogText,
+      /^--user stop t3code\.service/m,
+      "must unconditionally stop service even when is-active fails",
+    );
     const recoveredState = JSON.parse(
       NodeFS.readFileSync(NodePath.join(t3Home, "runtime", "service-state.json"), "utf8"),
     );
-    NodeAssert.equal(recoveredState.activeVersion, "0.1.1-old");
+    NodeAssert.equal(recoveredState.activeVersion, "0.1.2-new");
     NodeAssert.equal(
       readDbMarker(stateDb),
+      "b-live-db-state",
+      "auto-recovery must restore B's pre-activation DB when B preflight is blocked",
+    );
+    NodeAssert.equal(
+      NodeFS.readFileSync(NodePath.join(stateDir, "previous", "ubuntu", "version"), "utf8").trim(),
+      "0.1.1-old",
+      "failed deploy of C must preserve prior rollback slot A",
+    );
+    NodeAssert.equal(
+      readDbMarker(NodePath.join(stateDir, "previous", "ubuntu", "userdata", "statev2.sqlite")),
       "old-db-state",
-      "auto-recovery must restore pre-activation DB when old preflight is blocked",
+      "failed deploy of C must preserve slot A's DB snapshot",
+    );
+
+    // 5. If stopping fails during auto-recovery, leave DB and runtime pointers untouched and do not restart.
+    NodeFS.writeFileSync(systemctlLog, "");
+    const stopFailRecovery = runCmd(
+      "/bin/bash",
+      [ACTIVATE_LINUX, "0.1.3-broken", "--archive", brokenArchive],
+      {
+        ...baseEnv,
+        FAKE_SYSTEMCTL_FAIL_ACTIVE: "1",
+        FAKE_B_PREFLIGHT_BLOCKED: "1",
+        FAKE_FAIL_SECOND_STOP: "1",
+      },
+    );
+    NodeAssert.equal(stopFailRecovery.status, 1);
+    NodeAssert.match(stopFailRecovery.stderr, /Failed to stop t3code\.service during recovery/);
+    NodeAssert.equal(
+      JSON.parse(
+        NodeFS.readFileSync(NodePath.join(t3Home, "runtime", "service-state.json"), "utf8"),
+      ).activeVersion,
+      "0.1.3-broken",
+      "must leave runtime pointers untouched when recovery stop fails",
+    );
+    NodeAssert.equal(
+      readDbMarker(stateDb),
+      "broken-migrated",
+      "must not overwrite DB when recovery stop fails",
+    );
+    const stopFailRestarts = NodeFS.readFileSync(systemctlLog, "utf8")
+      .split("\n")
+      .filter((line) => line.startsWith("--user restart "));
+    NodeAssert.equal(
+      stopFailRestarts.length,
+      1,
+      "must suppress EXIT handler restart when recovery stop fails",
+    );
+
+    // 6. Readiness timeout (is-active stays 0, but server-runtime.json never reports candidate version)
+    //    triggers auto-recovery instead of committing activation.
+    NodeFS.writeFileSync(
+      NodePath.join(t3Home, "runtime", "service-state.json"),
+      '{"protocol":4,"activeVersion":"0.1.2-new"}\n',
+    );
+    createMigrationDb(stateDb, 11, "b-ready-db-state");
+    const stuckRes = runCmd(
+      "/bin/bash",
+      [ACTIVATE_LINUX, "0.1.3-broken", "--archive", brokenArchive],
+      {
+        ...baseEnv,
+        FAKE_SKIP_RUNTIME_READY: "1",
+        FAKE_B_PREFLIGHT_BLOCKED: "1",
+      },
+    );
+    NodeAssert.equal(stuckRes.status, 1);
+    NodeAssert.equal(
+      JSON.parse(
+        NodeFS.readFileSync(NodePath.join(t3Home, "runtime", "service-state.json"), "utf8"),
+      ).activeVersion,
+      "0.1.2-new",
+      "readiness timeout must roll back to previous runtime",
+    );
+    NodeAssert.equal(
+      readDbMarker(stateDb),
+      "b-ready-db-state",
+      "readiness timeout must restore pre-activation DB when blocked",
     );
   },
 );
@@ -399,6 +571,60 @@ NodeTest.test(
     const leftoverSmokeDirs = NodeFS.readdirSync(stateDir).filter((d) => d.startsWith(".smoke."));
     NodeAssert.equal(leftoverSmokeDirs.length, 0, "scratch smoke dir must be cleaned up");
 
+    // WAL-mode live-writer test: open WAL writer holding uncheckpointed rows while smoke-mac-app clones
+    // via fallback `cp` (simulating `cp -c` failure), verifying clone integrity and live DB safety.
+    const walDb = new NodeSqlite.DatabaseSync(liveDb);
+    try {
+      walDb.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;");
+      walDb.prepare("UPDATE test_marker SET val = ? WHERE id = 1").run("wal-uncheckpointed-row");
+      NodeAssert.equal(NodeFS.existsSync(`${liveDb}-wal`), true, "WAL file must exist");
+
+      const cpStubBin = NodePath.join(root, "cp-stub-bin");
+      const cpLog = NodePath.join(root, "cp.log");
+      writeExecutable(
+        NodePath.join(cpStubBin, "cp"),
+        `#!/bin/sh
+echo "$*" >> "${cpLog}"
+if [ "$1" = "-c" ]; then
+  exit 1
+fi
+exec /bin/cp "$@"
+`,
+      );
+      const fallbackRes = runCmd(
+        process.execPath,
+        [
+          SMOKE_MAC,
+          "--app",
+          okApp,
+          "--expect-version",
+          "0.1.14-copilot.20261202.1",
+          "--live-t3-home",
+          liveT3Home,
+          "--state-dir",
+          stateDir,
+          "--fixture-db",
+          fixtureDb,
+          "--timeout-ms",
+          "15000",
+          "--skip-acp-turn",
+        ],
+        { ...env, PATH: `${cpStubBin}:${process.env.PATH}` },
+      );
+      NodeAssert.equal(fallbackRes.status, 0, fallbackRes.stderr + fallbackRes.stdout);
+      const cpInvocations = NodeFS.readFileSync(cpLog, "utf8").trim().split("\n");
+      NodeAssert.ok(
+        cpInvocations.some(
+          (line) => !line.startsWith("-c ") && line.includes("statev2.sqlite-wal"),
+        ),
+        "fallback copy must invoke child-process cp for WAL file too when cp -c fails",
+      );
+      // Confirm live writer can still read and commit cleanly after smoke finished.
+      NodeAssert.equal(readDbMarker(liveDb), "wal-uncheckpointed-row");
+    } finally {
+      walDb.close();
+    }
+
     // Failing turn writes diagnostics into stateDir/smoke-last and exits 1.
     const badApp = createStubMacApp(NodePath.join(root, "bad"), {
       version: "0.1.14-copilot.20261202.1",
@@ -523,6 +749,43 @@ exit 0
     NodeAssert.equal(dry.status, 0, dry.stderr);
     NodeAssert.equal(NodeFS.existsSync(NodePath.join(stateDir, "deploy-hold")), false);
     NodeAssert.equal(NodeFS.existsSync(stagedApp), true);
+
+    // 2b. Refuses cleanly when swap.flock is held by an active Mac swapper AND does not delete
+    //     an existing rollback-stage dir belonging to the lock holder.
+    const existingStageSentinel = NodePath.join(stateDir, "rollback-stage", "sentinel");
+    NodeFS.mkdirSync(NodePath.dirname(existingStageSentinel), { recursive: true });
+    NodeFS.writeFileSync(existingStageSentinel, "in-use\n");
+    const lockHolder = NodeChildProcess.spawn(
+      "/usr/bin/perl",
+      [
+        "-MFcntl=:flock",
+        "-e",
+        'open(my $fh, ">>", $ARGV[0]) or die; flock($fh, LOCK_EX) or die; print "LOCKED\\n"; $|=1; sleep 30;',
+        NodePath.join(stateDir, "swap.flock"),
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    try {
+      // Wait briefly until perl holds the lock.
+      const waitLock = NodeChildProcess.spawnSync("/usr/bin/perl", [
+        "-MFcntl=:flock",
+        "-e",
+        'for (1..50) { open(my $fh, ">>", $ARGV[0]); if (!flock($fh, LOCK_EX | LOCK_NB)) { exit 0; } close($fh); select(undef,undef,undef,0.05); } exit 1;',
+        NodePath.join(stateDir, "swap.flock"),
+      ]);
+      NodeAssert.equal(waitLock.status, 0, "lock holder must hold swap.flock");
+      const busyRes = runCmd("/bin/bash", [ROLLBACK_SCRIPT, "--mac-only"], baseEnv);
+      NodeAssert.equal(busyRes.status, 1);
+      NodeAssert.match(busyRes.stderr, /swap\.flock/);
+      NodeAssert.equal(NodeFS.existsSync(NodePath.join(stateDir, "deploy-hold")), false);
+      NodeAssert.equal(
+        NodeFS.existsSync(existingStageSentinel),
+        true,
+        "failed lock acquisition must not delete active rollback-stage dir",
+      );
+    } finally {
+      lockHolder.kill("SIGKILL");
+    }
 
     // 3. Real --mac-only --restore-db rollback: disarms launchd + staged, writes deploy-hold,
     //    swaps good-v1 into target, restores snap-v1-db, keeps previous/ intact.
@@ -685,5 +948,194 @@ exit 0
       abortNtfy,
       /notify --tier urgent --title T3 Code deploy aborted \(0\.1\.14-copilot\.20261202\.9\) --message .* --scope-id t3code-deploy:0\.1\.14-copilot\.20261202\.9 --alert-key mac-smoke-failed/,
     );
+
+    // 3. When Linux Desktop promotion fails in Ubuntu promote, CLI runtime activation does not run and Mac is not staged.
+    NodeFS.writeFileSync(
+      NodePath.join(repo, "copilot-fork", "smoke-mac-app.mjs"),
+      "process.exit(0);\n",
+    );
+    NodeChildProcess.execFileSync("git", ["-C", repo, "add", "copilot-fork/smoke-mac-app.mjs"]);
+    NodeChildProcess.execFileSync("git", ["-C", repo, "commit", "-q", "-m", "pass smoke"]);
+
+    const fakeUbuntuRepo = NodePath.join(root, "ubuntu-repo");
+    const runtimeActivatedMarker = NodePath.join(root, "runtime-activated");
+    writeExecutable(
+      NodePath.join(fakeUbuntuRepo, "copilot-fork", "swap-linux-app.sh"),
+      "#!/bin/sh\necho 'simulated desktop swap failure' >&2\nexit 1\n",
+    );
+    writeExecutable(
+      NodePath.join(fakeUbuntuRepo, "copilot-fork", "activate-linux-runtime.sh"),
+      `#!/bin/sh\ntouch "${runtimeActivatedMarker}"\nexit 0\n`,
+    );
+    writeExecutable(
+      NodePath.join(stubBin, "ssh"),
+      `#!/bin/sh
+shift
+body="$(cat)"
+if printf '%s' "$body" | grep -q "activate-linux-runtime.sh"; then
+  printf '%s' "$body" | "$@"
+  exit $?
+fi
+exit 0
+`,
+    );
+    const desktopFailRes = runCmd("/bin/bash", [DEPLOY_ALL, "0.1.14-copilot.20261202.9"], {
+      ...process.env,
+      HOME: fakeHome,
+      PATH: `${stubBin}:${NodePath.dirname(process.execPath)}:${process.env.PATH}`,
+      T3CODE_MAC_WORKTREE: repo,
+      T3CODE_UBUNTU_REPO: fakeUbuntuRepo,
+      T3CODE_MAC_STATE_DIR: stateDir,
+      T3CODE_MAC_PNPM_CACHE: macCache,
+      T3CODE_NTFY_SCRIPT: fakeNtfy,
+    });
+    NodeAssert.equal(desktopFailRes.status, 1);
+    NodeAssert.match(desktopFailRes.stderr, /ABORTED: Ubuntu promotion failed/);
+    NodeAssert.equal(
+      NodeFS.existsSync(runtimeActivatedMarker),
+      false,
+      "CLI runtime must not activate if Linux Desktop promotion fails",
+    );
+    NodeAssert.equal(
+      NodeFS.existsSync(NodePath.join(stateDir, "staged")),
+      false,
+      "Mac app must not be staged if Ubuntu promotion fails",
+    );
+  },
+);
+
+NodeTest.test(
+  "rollback-t3code --ubuntu-only enforces preflight, falls back to pruned runtime payload, disarms pending desktop stage, and rolls back CLI + Desktop",
+  (t) => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rollback-ubuntu-test-"));
+    t.after(() => NodeFS.rmSync(root, { recursive: true, force: true }));
+
+    const macStateDir = NodePath.join(root, "mac-state");
+    const ubuntuHome = NodePath.join(root, "ubuntu-home");
+    const ubuntuStateDir = NodePath.join(ubuntuHome, ".local", "state", "t3code-custom");
+    const ubuntuRepo = NodePath.join(root, "ubuntu-repo");
+    const stubBin = NodePath.join(root, "stub-bin");
+    const ubuntuDb = NodePath.join(ubuntuHome, ".t3", "userdata", "statev2.sqlite");
+
+    NodeFS.mkdirSync(macStateDir, { recursive: true });
+    NodeFS.mkdirSync(NodePath.join(ubuntuStateDir, "previous", "ubuntu", "runtime"), {
+      recursive: true,
+    });
+    NodeFS.mkdirSync(NodePath.join(ubuntuStateDir, "previous", "linux-unpacked"), {
+      recursive: true,
+    });
+    NodeFS.mkdirSync(NodePath.join(ubuntuStateDir, "staged", "linux-unpacked"), {
+      recursive: true,
+    });
+    NodeFS.mkdirSync(NodePath.join(ubuntuHome, ".t3", "runtime"), { recursive: true });
+    NodeFS.mkdirSync(stubBin, { recursive: true });
+
+    // Previous Ubuntu runtime was pruned from ~/.t3/runtime/versions/0.1.1-v1 and only exists in previous/ubuntu/runtime.
+    NodeFS.writeFileSync(
+      NodePath.join(ubuntuStateDir, "previous", "ubuntu", "version"),
+      "0.1.1-v1\n",
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(ubuntuStateDir, "previous", "ubuntu", "metadata.json"),
+      JSON.stringify({ previousVersion: "0.1.1-v1", swappedAt: "2026-12-01T10:00:00Z" }) + "\n",
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(ubuntuStateDir, "previous", "ubuntu", "runtime", ".install-complete"),
+      "0.1.1-v1\n",
+    );
+    writeExecutable(
+      NodePath.join(ubuntuStateDir, "previous", "ubuntu", "runtime", "t3"),
+      `#!/bin/sh
+if [ "$1" = "__service-preflight" ]; then
+  if [ "\${FAKE_UBUNTU_PREFLIGHT_BLOCKED:-0}" = "1" ]; then
+    echo '{"status":"blocked","version":"0.1.1-v1","reason":"newer ubuntu migrations"}'
+  else
+    echo '{"status":"ready","version":"0.1.1-v1","launcherProtocol":4}'
+  fi
+  exit 0
+fi
+exit 0
+`,
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(ubuntuHome, ".t3", "runtime", "service-state.json"),
+      '{"protocol":4,"activeVersion":"0.1.2-v2"}\n',
+    );
+    createMigrationDb(ubuntuDb, 12, "ubuntu-live-v2");
+    createMigrationDb(
+      NodePath.join(ubuntuStateDir, "previous", "ubuntu", "userdata", "statev2.sqlite"),
+      10,
+      "ubuntu-snap-v1",
+    );
+
+    NodeFS.writeFileSync(
+      NodePath.join(ubuntuStateDir, "previous", "linux-desktop-version"),
+      "0.1.1-v1\n",
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(ubuntuStateDir, "staged-linux-desktop-version"),
+      "0.1.3-v3\n",
+    );
+    const ubuntuActionLog = NodePath.join(root, "ubuntu-actions.log");
+    writeExecutable(
+      NodePath.join(ubuntuRepo, "copilot-fork", "activate-linux-runtime.sh"),
+      `#!/bin/sh
+echo "ACTIVATE $*" >> "${ubuntuActionLog}"
+exit 0
+`,
+    );
+    writeExecutable(
+      NodePath.join(ubuntuRepo, "copilot-fork", "swap-linux-app.sh"),
+      `#!/bin/sh
+echo "SWAP_LINUX $*" >> "${ubuntuActionLog}"
+exit 0
+`,
+    );
+    // Stub flock (Linux util-linux) and ssh (runs remote heredoc locally with HOME=ubuntuHome).
+    writeExecutable(NodePath.join(stubBin, "flock"), "#!/bin/sh\nexit 0\n");
+    writeExecutable(
+      NodePath.join(stubBin, "ssh"),
+      `#!/bin/sh
+shift
+HOME="${ubuntuHome}" "$@"
+`,
+    );
+
+    const env = {
+      ...process.env,
+      PATH: `${stubBin}:${NodePath.dirname(process.execPath)}:${process.env.PATH}`,
+      T3CODE_MAC_STATE_DIR: macStateDir,
+      T3CODE_UBUNTU_REPO: ubuntuRepo,
+    };
+
+    // 1. Blocked preflight refuses without --restore-db and does not write deploy-hold or mutate stage.
+    const blocked = runCmd("/bin/bash", [ROLLBACK_SCRIPT, "--ubuntu-only"], {
+      ...env,
+      FAKE_UBUNTU_PREFLIGHT_BLOCKED: "1",
+    });
+    NodeAssert.equal(blocked.status, 1);
+    NodeAssert.match(blocked.stderr, /--restore-db/);
+    NodeAssert.equal(NodeFS.existsSync(NodePath.join(macStateDir, "deploy-hold")), false);
+    NodeAssert.equal(
+      NodeFS.existsSync(NodePath.join(ubuntuStateDir, "staged", "linux-unpacked")),
+      true,
+      "blocked rollback must not disarm forward Linux Desktop stage",
+    );
+
+    // 2. Real --ubuntu-only --restore-db disarms pending stage, calls activate-linux-runtime + swap-linux-app.
+    const ok = runCmd("/bin/bash", [ROLLBACK_SCRIPT, "--ubuntu-only", "--restore-db"], {
+      ...env,
+      FAKE_UBUNTU_PREFLIGHT_BLOCKED: "1",
+    });
+    NodeAssert.equal(ok.status, 0, ok.stderr + ok.stdout);
+    NodeAssert.equal(
+      NodeFS.existsSync(NodePath.join(ubuntuStateDir, "staged", "linux-unpacked")),
+      false,
+      "pending forward Linux Desktop stage must be disarmed",
+    );
+    NodeAssert.equal(NodeFS.existsSync(NodePath.join(macStateDir, "deploy-hold")), true);
+    const actions = NodeFS.readFileSync(ubuntuActionLog, "utf8");
+    NodeAssert.match(actions, /ACTIVATE 0\.1\.1-v1 --rollback --restore-db/);
+    NodeAssert.match(actions, /SWAP_LINUX --skip-retain-previous --stage-from .* 0\.1\.1-v1/);
   },
 );

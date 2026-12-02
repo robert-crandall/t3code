@@ -120,14 +120,44 @@ try {
 ' "$out"
 }
 
-# Serialize with deploy-all.sh BEFORE pre-validating slots so a concurrent deploy
-# cannot rotate previous/ between preflight and rollback.
+# Serialize with deploy-all.sh and swap-mac-app.sh BEFORE pre-validating slots
+# so neither a concurrent deploy nor an idle-restart worker can rotate previous/.
+ROLLBACK_STAGE_DIR="$STATE_DIR/rollback-stage"
+ROLLBACK_STAGE_APP="$ROLLBACK_STAGE_DIR/T3 Code (Beta).app"
+ROLLBACK_STAGE_USERDATA="$ROLLBACK_STAGE_DIR/userdata"
+MAC_SWAP_LOCK_HELD=0
+MAC_HANDOFF_STARTED=0
+
+cleanup_rollback_stage() {
+  if ((MAC_SWAP_LOCK_HELD == 1)); then
+    if ((DRY_RUN == 0 && DO_MAC == 1 && MAC_HANDOFF_STARTED == 0)); then
+      rm -rf "$ROLLBACK_STAGE_DIR" 2>/dev/null || true
+    fi
+    exec 9>&- 2>/dev/null || true
+    MAC_SWAP_LOCK_HELD=0
+  fi
+}
+trap cleanup_rollback_stage EXIT
+
 if ((DRY_RUN == 0)); then
   mkdir -p "$STATE_DIR"
   exec 7>>"$STATE_DIR/deploy.flock"
   if ! /usr/bin/perl -MFcntl=:flock -e 'open(my $fh, "+<&=", 7) or exit 1; flock($fh, LOCK_EX | LOCK_NB) or exit 1;' 2>/dev/null; then
     echo "[rollback-t3code] Another deploy or rollback is currently in progress ($STATE_DIR/deploy.flock)." >&2
     exit 1
+  fi
+  if ((DO_MAC == 1)); then
+    exec 9>>"$STATE_DIR/swap.flock"
+    swap_lock_deadline=$((SECONDS + 5))
+    while ! /usr/bin/perl -MFcntl=:flock -e 'open(my $fh, "+<&=", 9) or exit 1; flock($fh, LOCK_EX | LOCK_NB) or exit 1;' 2>/dev/null; do
+      if ((SECONDS >= swap_lock_deadline)); then
+        exec 9>&-
+        echo "[rollback-t3code] Another Mac swapper is currently holding $STATE_DIR/swap.flock. Wait for it or stop it with: launchctl bootout gui/$(id -u)/${LAUNCHD_LABEL}" >&2
+        exit 1
+      fi
+      sleep 1
+    done
+    MAC_SWAP_LOCK_HELD=1
   fi
 fi
 
@@ -137,6 +167,8 @@ MAC_PREV_SLOT=""
 MAC_PREV_VER=""
 MAC_CURR_VER="unknown"
 MAC_SWAPPED_AT="unknown"
+MAC_PREFLIGHT_APP=""
+MAC_RESTORE_DB_DIR=""
 
 if ((DO_MAC == 1)); then
   if [[ -d "$STATE_DIR/previous/T3 Code (Beta).app" ]]; then
@@ -157,13 +189,31 @@ if ((DO_MAC == 1)); then
   MAC_SWAPPED_AT="$(read_json_field "$MAC_PREV_SLOT/metadata.json" swappedAt)"
   MAC_SWAPPED_AT="${MAC_SWAPPED_AT:-unknown}"
 
-  if ((RESTORE_DB == 1)); then
-    if [[ ! -f "$MAC_PREV_SLOT/userdata/statev2.sqlite" ]]; then
+  if ((DRY_RUN == 0)); then
+    # Snapshot the selected bundle (and DB snapshot when requested) into an immutable
+    # rollback stage while holding swap.flock so preflight and worker handoff use the exact same bytes.
+    rm -rf "$ROLLBACK_STAGE_DIR"
+    mkdir -p "$ROLLBACK_STAGE_DIR"
+    ditto "$MAC_PREV_SLOT/T3 Code (Beta).app" "$ROLLBACK_STAGE_APP"
+    MAC_PREFLIGHT_APP="$ROLLBACK_STAGE_APP"
+    if ((RESTORE_DB == 1)); then
+      if [[ ! -f "$MAC_PREV_SLOT/userdata/statev2.sqlite" ]]; then
+        echo "[rollback-t3code] --restore-db requested, but no Mac DB snapshot exists at $MAC_PREV_SLOT/userdata/statev2.sqlite." >&2
+        exit 1
+      fi
+      ditto "$MAC_PREV_SLOT/userdata" "$ROLLBACK_STAGE_USERDATA"
+      MAC_RESTORE_DB_DIR="$ROLLBACK_STAGE_USERDATA"
+    fi
+  else
+    MAC_PREFLIGHT_APP="$MAC_PREV_SLOT/T3 Code (Beta).app"
+    if ((RESTORE_DB == 1)) && [[ ! -f "$MAC_PREV_SLOT/userdata/statev2.sqlite" ]]; then
       echo "[rollback-t3code] --restore-db requested, but no Mac DB snapshot exists at $MAC_PREV_SLOT/userdata/statev2.sqlite." >&2
       exit 1
     fi
-  elif [[ -f "$STATE_DB" ]]; then
-    pf_line="$(run_mac_preflight "$MAC_PREV_SLOT/T3 Code (Beta).app" "$STATE_DB")"
+  fi
+
+  if ((RESTORE_DB == 0)) && [[ -f "$STATE_DB" ]]; then
+    pf_line="$(run_mac_preflight "$MAC_PREFLIGHT_APP" "$STATE_DB")"
     pf_status="${pf_line%%$'\t'*}"
     pf_reason="${pf_line#*$'\t'}"
     if [[ "$pf_status" == "blocked" ]]; then
@@ -182,7 +232,7 @@ UBUNTU_CURR_VER="unknown"
 UBUNTU_SWAPPED_AT="unknown"
 
 if ((DO_UBUNTU == 1)); then
-  ubuntu_check="$(ssh "$UBUNTU_HOST" bash -s -- "$RESTORE_DB" <<'EOF_UBUNTU_CHECK'
+  ubuntu_check="$(ssh "$UBUNTU_HOST" bash -s -- "$RESTORE_DB" 9>&- <<'EOF_UBUNTU_CHECK'
 set -euo pipefail
 export PATH="$HOME/.vite-plus/bin:$HOME/.local/share/vite-plus/fallback-bin:$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
 RESTORE_DB="$1"
@@ -199,8 +249,12 @@ fi
 PREV_VER="$(tr -d '\r\n' < "$PREV_DIR/version")"
 RUNTIME_DIR="$HOME/.t3/runtime/versions/$PREV_VER"
 if [[ ! -f "$RUNTIME_DIR/.install-complete" || ! -x "$RUNTIME_DIR/t3" ]]; then
-  echo "[rollback-t3code] Previous Ubuntu runtime $PREV_VER is missing at $RUNTIME_DIR." >&2
-  exit 1
+  if [[ -f "$PREV_DIR/runtime/.install-complete" && -x "$PREV_DIR/runtime/t3" ]]; then
+    RUNTIME_DIR="$PREV_DIR/runtime"
+  else
+    echo "[rollback-t3code] Previous Ubuntu runtime $PREV_VER is missing at $RUNTIME_DIR and $PREV_DIR/runtime." >&2
+    exit 1
+  fi
 fi
 CURR_VER="$(node -e 'try{process.stdout.write(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).activeVersion||"unknown")}catch{process.stdout.write("unknown")}' "$HOME/.t3/runtime/service-state.json" 2>/dev/null || echo unknown)"
 SWAPPED_AT="$(node -e 'try{process.stdout.write(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).swappedAt||"unknown")}catch{process.stdout.write("unknown")}' "$PREV_DIR/metadata.json" 2>/dev/null || echo unknown)"
@@ -257,7 +311,7 @@ fi
 
 if ((DO_UBUNTU == 1)); then
   echo "[rollback-t3code] Rolling back Ubuntu ($UBUNTU_CURR_VER -> $UBUNTU_PREV_VER)..."
-  ssh "$UBUNTU_HOST" bash -s -- "$UBUNTU_REPO" "$UBUNTU_PREV_VER" "$RESTORE_DB" <<'EOF_UBUNTU_ROLLBACK'
+  ssh "$UBUNTU_HOST" bash -s -- "$UBUNTU_REPO" "$UBUNTU_PREV_VER" "$RESTORE_DB" 9>&- <<'EOF_UBUNTU_ROLLBACK'
 set -euo pipefail
 export PATH="$HOME/.vite-plus/bin:$HOME/.local/share/vite-plus/fallback-bin:$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
 
@@ -318,17 +372,17 @@ if ((DO_MAC == 1)); then
   rm -rf "$STATE_DIR/staged" "$STATE_DIR/staged-version"
   exec 8>&-
 
-  # Copy previous bundle into an isolated rollback stage so previous/ stays intact if anything fails.
-  ROLLBACK_STAGE_DIR="$STATE_DIR/rollback-stage"
-  ROLLBACK_STAGE_APP="$ROLLBACK_STAGE_DIR/T3 Code (Beta).app"
-  rm -rf "$ROLLBACK_STAGE_DIR"
-  mkdir -p "$ROLLBACK_STAGE_DIR"
-  ditto "$MAC_PREV_SLOT/T3 Code (Beta).app" "$ROLLBACK_STAGE_APP"
-
   SWAP_ENV=(T3CODE_MAC_SKIP_RETAIN_PREVIOUS=1)
   if ((RESTORE_DB == 1)); then
-    SWAP_ENV+=(T3CODE_MAC_RESTORE_DB_FROM="$MAC_PREV_SLOT/userdata")
+    SWAP_ENV+=(T3CODE_MAC_RESTORE_DB_FROM="$MAC_RESTORE_DB_DIR")
   fi
+
+  # Release swap.flock right before handing the immutable rollback stage to swap-mac-app.sh.
+  if ((MAC_SWAP_LOCK_HELD == 1)); then
+    exec 9>&-
+    MAC_SWAP_LOCK_HELD=0
+  fi
+  MAC_HANDOFF_STARTED=1
 
   # Clear T3CODE_MAC_SWAP_SUPERVISED so invoking rollback-t3code from inside T3 Code
   # still spawns an independent launchd worker that survives SIGTERM.

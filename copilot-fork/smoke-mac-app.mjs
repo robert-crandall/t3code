@@ -110,7 +110,13 @@ function findExecutableOnPath(command, pathValue) {
 function cloneFile(src, dst) {
   const cow = NodeChildProcess.spawnSync("cp", ["-c", src, dst], { stdio: "ignore" });
   if (cow.status === 0) return;
-  NodeFS.copyFileSync(src, dst);
+  // Use a child process for fallback copy too: opening/closing the DB in this process drops POSIX WAL locks held by roDb.
+  const fallback = NodeChildProcess.spawnSync("cp", [src, dst], { encoding: "utf8" });
+  if (fallback.status !== 0) {
+    throw new Error(
+      `Failed to copy ${src} to ${dst}: ${fallback.stderr?.trim() || `exit ${fallback.status}`}`,
+    );
+  }
 }
 
 function getFreePort() {

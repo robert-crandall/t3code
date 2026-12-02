@@ -399,13 +399,22 @@ restore_db_from_snapshot() {
 
 revert_restored_db() {
   ((DB_RESTORED == 1)) || return 0
-  DB_RESTORED=0
-  [[ -n "$PRE_ROLLBACK_DB_DIR" && -f "$PRE_ROLLBACK_DB_DIR/statev2.sqlite" ]] || return 0
-  rm -f "${STATE_DB}-wal" "${STATE_DB}-shm"
-  clone_file "$PRE_ROLLBACK_DB_DIR/statev2.sqlite" "$STATE_DB" || true
-  if [[ -f "$PRE_ROLLBACK_DB_DIR/statev2.sqlite-wal" ]]; then
-    clone_file "$PRE_ROLLBACK_DB_DIR/statev2.sqlite-wal" "${STATE_DB}-wal" || true
+  if [[ -z "$PRE_ROLLBACK_DB_DIR" || ! -f "$PRE_ROLLBACK_DB_DIR/statev2.sqlite" ]]; then
+    echo "[swap-mac-app] Cannot revert restored DB: backup missing at ${PRE_ROLLBACK_DB_DIR:-none}." >&2
+    return 1
   fi
+  rm -f "${STATE_DB}-wal" "${STATE_DB}-shm"
+  if ! clone_file "$PRE_ROLLBACK_DB_DIR/statev2.sqlite" "$STATE_DB"; then
+    echo "[swap-mac-app] Failed to restore pre-rollback DB from $PRE_ROLLBACK_DB_DIR." >&2
+    return 1
+  fi
+  if [[ -f "$PRE_ROLLBACK_DB_DIR/statev2.sqlite-wal" ]]; then
+    if ! clone_file "$PRE_ROLLBACK_DB_DIR/statev2.sqlite-wal" "${STATE_DB}-wal"; then
+      echo "[swap-mac-app] Failed to restore pre-rollback WAL from $PRE_ROLLBACK_DB_DIR." >&2
+      return 1
+    fi
+  fi
+  DB_RESTORED=0
   echo "[swap-mac-app] Restored pre-rollback DB from $PRE_ROLLBACK_DB_DIR after swap failure." >&2
 }
 
@@ -472,7 +481,9 @@ cleanup_artifacts_and_unlock() {
     mv "$PREV_APP" "$TARGET_APP" || true
   fi
   if ((SWAP_COMMITTED == 0 && DB_RESTORED == 1)); then
-    revert_restored_db
+    if ! revert_restored_db; then
+      SHOULD_RELAUNCH=0
+    fi
   fi
   if [[ "${T3CODE_MAC_SWAP_SUPERVISED:-0}" == "1" ]]; then
     rm -f "$PLIST_PATH"
@@ -708,11 +719,14 @@ if mv "$NEXT_APP" "$TARGET_APP"; then
       if [[ -d "$PREV_APP" ]]; then
         mv "$PREV_APP" "$TARGET_APP"
       fi
-      revert_restored_db
+      db_revert_ok=1
+      if ! revert_restored_db; then
+        db_revert_ok=0
+      fi
       SHOULD_RELAUNCH=0
       trap - EXIT
       cleanup_artifacts_and_unlock
-      if [[ -d "$TARGET_APP" ]] && relaunch_target_app; then
+      if ((db_revert_ok == 1)) && [[ -d "$TARGET_APP" ]] && relaunch_target_app; then
         clear_update_markers 1
       else
         clear_update_markers 0
@@ -731,7 +745,9 @@ else
   if [[ -d "$PREV_APP" && ! -d "$TARGET_APP" ]]; then
     mv "$PREV_APP" "$TARGET_APP"
   fi
-  revert_restored_db
+  if ! revert_restored_db; then
+    SHOULD_RELAUNCH=0
+  fi
   echo "[swap-mac-app] Failed to move $NEXT_APP into $TARGET_APP; restored previous app." >&2
   exit 1
 fi
