@@ -61,6 +61,19 @@ VERSIONS_DIR="$T3CODE_HOME_DIR/runtime/versions"
 SERVICE_STATE="$T3CODE_HOME_DIR/runtime/service-state.json"
 SERVER_RUNTIME_FILE="$T3CODE_HOME_DIR/userdata/server-runtime.json"
 STATE_DB="$T3CODE_HOME_DIR/userdata/statev2.sqlite"
+if [[ -e "$STATE_DB" || -L "$STATE_DB" ]]; then
+  STATE_DB="$(node -e '
+const fs = require("node:fs"), path = require("node:path");
+const p = process.argv[1];
+try { process.stdout.write(fs.realpathSync(p)); }
+catch {
+  try {
+    if (fs.lstatSync(p).isSymbolicLink()) process.stdout.write(path.resolve(path.dirname(p), fs.readlinkSync(p)));
+    else process.stdout.write(p);
+  } catch { process.stdout.write(p); }
+}
+' "$STATE_DB")"
+fi
 DEST_DIR="$VERSIONS_DIR/$VERSION"
 PREV_ROOT="$STATE_DIR/previous"
 PREV_UBUNTU_DIR="$PREV_ROOT/ubuntu"
@@ -315,8 +328,7 @@ cleanup_on_failure() {
     if ((SERVICE_STOPPED == 1 && SERVICE_PRESENT == 1)); then
       echo "[activate-linux-runtime] Activation failed after stopping $SERVICE_NAME; attempting recovery..." >&2
       if ! systemctl --user stop "$SERVICE_NAME"; then
-        echo "[activate-linux-runtime] Failed to stop $SERVICE_NAME during recovery; leaving DB and runtime pointers untouched." >&2
-        rm -rf "$PREV_UBUNTU_TMP" 2>/dev/null || true
+        echo "[activate-linux-runtime] Failed to stop $SERVICE_NAME during recovery; leaving DB and runtime pointers untouched (recovery files preserved at $PREV_UBUNTU_TMP)." >&2
         return 0
       fi
       if [[ -n "$OLD_VERSION" && "$OLD_VERSION" != "$VERSION" ]]; then

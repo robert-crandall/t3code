@@ -341,6 +341,27 @@ clone_file() {
   cp -c "$src" "$dst" 2>/dev/null || cp -p "$src" "$dst"
 }
 
+resolve_db_path() {
+  local p="$1"
+  if [[ -e "$p" || -L "$p" ]]; then
+    /usr/bin/perl -MCwd=abs_path -MFile::Basename=dirname -MFile::Spec -e '
+      my $p = shift;
+      my $r = abs_path($p);
+      if (defined $r) { print $r; exit 0; }
+      if (-l $p) {
+        my $t = readlink($p);
+        if (defined $t) {
+          $t = File::Spec->rel2abs($t, dirname($p)) unless File::Spec->file_name_is_absolute($t);
+          print $t; exit 0;
+        }
+      }
+      print $p;
+    ' "$p"
+  else
+    printf '%s' "$p"
+  fi
+}
+
 json_escape() {
   local s="$1"
   s="${s//\\/\\\\}"
@@ -673,6 +694,7 @@ if ((NEXT_PREPARED == 0)); then
 fi
 
 OLD_VERSION="$(read_installed_version)"
+STATE_DB="$(resolve_db_path "$STATE_DB")"
 capture_previous_db_snapshot
 restore_db_from_snapshot
 

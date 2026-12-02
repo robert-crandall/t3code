@@ -412,6 +412,26 @@ exit 0
       1,
       "must suppress EXIT handler restart when recovery stop fails",
     );
+    const preservedRecoveryDirs = NodeFS.readdirSync(NodePath.join(stateDir, "previous")).filter(
+      (entry) => entry.startsWith(".ubuntu.tmp."),
+    );
+    NodeAssert.equal(
+      preservedRecoveryDirs.length,
+      1,
+      "must preserve temporary recovery files when candidate shutdown fails during recovery",
+    );
+    NodeAssert.equal(
+      NodeFS.existsSync(
+        NodePath.join(stateDir, "previous", preservedRecoveryDirs[0], "runtime", "t3"),
+      ),
+      true,
+    );
+    NodeAssert.equal(
+      NodeFS.existsSync(
+        NodePath.join(stateDir, "previous", preservedRecoveryDirs[0], "userdata", "statev2.sqlite"),
+      ),
+      true,
+    );
 
     // 6. Readiness timeout (is-active stays 0, but server-runtime.json never reports candidate version)
     //    triggers auto-recovery instead of committing activation.
@@ -640,6 +660,48 @@ exec /bin/cp "$@"
       NodeAssert.equal(readDbMarker(liveDb), "wal-uncheckpointed-row");
     } finally {
       walDb.close();
+    }
+
+    // Symlinked statev2.sqlite: SQLite stores -wal beside the resolved target, and smoke-mac-app must follow it.
+    const symlinkHome = NodePath.join(root, "symlink-live-t3");
+    const realDbDir = NodePath.join(root, "real-db-target");
+    const realDbPath = NodePath.join(realDbDir, "actual.sqlite");
+    const symlinkDbPath = NodePath.join(symlinkHome, "userdata", "statev2.sqlite");
+    NodeFS.mkdirSync(NodePath.dirname(symlinkDbPath), { recursive: true });
+    createMigrationDb(realDbPath, 5, "symlink-base");
+    NodeFS.symlinkSync(realDbPath, symlinkDbPath);
+    const symWalDb = new NodeSqlite.DatabaseSync(symlinkDbPath);
+    try {
+      symWalDb.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;");
+      symWalDb.prepare("UPDATE test_marker SET val = ? WHERE id = 1").run("symlink-wal-row");
+      NodeAssert.equal(
+        NodeFS.existsSync(`${realDbPath}-wal`),
+        true,
+        "WAL sits beside symlink target",
+      );
+      const symRes = runCmd(
+        process.execPath,
+        [
+          SMOKE_MAC,
+          "--app",
+          okApp,
+          "--expect-version",
+          "0.1.14-copilot.20261202.1",
+          "--live-t3-home",
+          symlinkHome,
+          "--state-dir",
+          stateDir,
+          "--fixture-db",
+          fixtureDb,
+          "--timeout-ms",
+          "15000",
+          "--skip-acp-turn",
+        ],
+        env,
+      );
+      NodeAssert.equal(symRes.status, 0, symRes.stderr + symRes.stdout);
+    } finally {
+      symWalDb.close();
     }
 
     // Failing turn writes diagnostics into stateDir/smoke-last and exits 1.

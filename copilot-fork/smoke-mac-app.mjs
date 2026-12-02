@@ -185,11 +185,7 @@ function killProcessGroup(pid, signal) {
   if (!pid) return;
   try {
     process.kill(-pid, signal);
-  } catch {
-    try {
-      process.kill(pid, signal);
-    } catch {}
-  }
+  } catch {}
 }
 
 function buildSmokeSettings() {
@@ -223,9 +219,11 @@ function normalizeVersion(raw) {
 
 function seedMigrationClone(migrateUserdataDir) {
   NodeFS.mkdirSync(migrateUserdataDir, { recursive: true });
-  const liveDb = NodePath.join(liveT3Home, "userdata", "statev2.sqlite");
+  const liveDbPath = NodePath.join(liveT3Home, "userdata", "statev2.sqlite");
   const targetDb = NodePath.join(migrateUserdataDir, "statev2.sqlite");
-  if (NodeFS.existsSync(liveDb)) {
+  if (NodeFS.existsSync(liveDbPath)) {
+    // SQLite stores -wal beside the resolved target of a symlinked DB.
+    const liveDb = NodeFS.realpathSync(liveDbPath);
     const roDb = new NodeSqlite.DatabaseSync(liveDb, { readOnly: true });
     try {
       // Pin the WAL read-mark while cloning db + wal so live checkpoints cannot tear the copy.
@@ -454,7 +452,6 @@ async function main() {
 
       let serverExited = null;
       serverProc.once("exit", (code, signal) => {
-        if (serverProc?.pid) activeChildPids.delete(serverProc.pid);
         serverExited = { code, signal };
       });
 
