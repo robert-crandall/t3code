@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "43cd52fc3f818b3175f421f6b42349400b3a9979",
+  "lastUpstreamMainSha": "b61af8a5d2af5e514674bd85fe5a62e4ea8f9918",
   "patches": [
     {
       "pr": 36617,
@@ -485,7 +485,7 @@
       "url": "https://github.com/pingdotgg/t3code/pull/43400",
       "title": "fix(acp): isolate session/load replays and scope tool item IDs per turn",
       "status": "skipped",
-      "reviewedHeadSha": "7c6bfea6a4f1b46d81a4e4ffb518f5dc9974bbfc",
+      "reviewedHeadSha": "85e8e76f46c251999ce2b225a395a6179dc78aff",
       "skipReason": "Unvouched XXL multi-package refactor (+3073/-517, takeover:blocked) across contracts, server, and web."
     },
     {
@@ -508,9 +508,9 @@
       "pr": 44206,
       "title": "fix(server): a cancelled ACP turn start no longer breaks a thread",
       "url": "https://github.com/pingdotgg/t3code/pull/44206",
-      "reviewedHeadSha": "e891c670d250ed64ba680a168c308c75c201a477",
+      "reviewedHeadSha": "75f873af9de13c3abd8cb276608d11d98b38b656",
       "status": "skipped",
-      "skipReason": "Large (+871/-53, size:L, vouch:unvouched, CONFLICTING) ACP turn-start cancellation refactor touching adapter.ts and OrchestrationEngine.ts."
+      "skipReason": "Unvouched contributor PR (vouch:unvouched, +371/-22) conflicting with main and failing 12 CI checks (Lint, Build and Typecheck, Test, Check, Test Server 1..8)."
     },
     {
       "pr": 43675,
@@ -685,7 +685,7 @@
       "pr": 44649,
       "title": "fix(acp): preserve model group names across registry probe and picker",
       "url": "https://github.com/pingdotgg/t3code/pull/44649",
-      "reviewedHeadSha": "9a485a17d56fd26d1d77d69f2d2aea5f27252bcf",
+      "reviewedHeadSha": "bf9f313e4907ca9b63b431110be861d9647a71e6",
       "status": "skipped",
       "skipReason": "Unvouched <1-day-old PR (takeover:needs-julius) based on <7-day-old upstream commits; Copilot CLI does not emit SessionConfigSelectOptionGroup model sub-providers."
     },
@@ -793,8 +793,8 @@
       "url": "https://github.com/pingdotgg/t3code/pull/46108",
       "reviewedHeadSha": "72d3a827e34557a3250822ccf3111a56f22514fa",
       "forkCommits": ["4eb6d21e60"],
-      "status": "integrated",
-      "notes": "Scopes ACP elicitation item/request IDs to context.nativeTurnId in packages/provider-acp/src/server/adapter.ts so resumed sessions after a server/adapter restart do not collide on nextElicitationOrdinal=0, and expires orphaned message-mode user_input requests missing a turnItem card in ProviderRuntimeRecoveryService.ts."
+      "status": "merged_upstream",
+      "notes": "Scopes ACP elicitation item/request IDs to context.nativeTurnId in packages/provider-acp/src/server/adapter.ts so resumed sessions after a server/adapter restart do not collide on nextElicitationOrdinal=0, and expires orphaned message-mode user_input requests missing a turnItem card in ProviderRuntimeRecoveryService.ts. Merged upstream on 2026-11-30T15:06:44Z in a88fe7e5e0; fork commit 4eb6d21e60 remains active until a88fe7e5e0 ages >= 7 days."
     },
     {
       "pr": 45934,
@@ -835,7 +835,73 @@
       "reviewedHeadSha": "47d792e1a277b1e2ac77361192db82210032bfcd",
       "status": "skipped",
       "skipReason": "Unvouched Antigravity toolOutlivesPrompt soft-interrupt fix (+156/-8); Copilot ACP does not set toolOutlivesPrompt."
+    },
+    {
+      "pr": 47127,
+      "title": "fix(acp): clip long agent option names without leaving a broken character",
+      "url": "https://github.com/pingdotgg/t3code/pull/47127",
+      "reviewedHeadSha": "050a034d5cdcffe73689c98a4deffa6615936278",
+      "forkCommits": ["c827db5e68"],
+      "status": "integrated",
+      "notes": "Strips any trailing lone UTF-16 high surrogate ([\\uD800-\\uDBFF]) after .slice(0, maximumLength) in packages/provider-acp/src/server/sessionConfig.ts so clipping ACP option names/values/descriptions at code-unit boundaries never emits broken replacement characters."
+    },
+    {
+      "pr": 46783,
+      "title": "fix(acp): SIGKILL an agent that ignores SIGTERM when its runtime closes",
+      "url": "https://github.com/pingdotgg/t3code/pull/46783",
+      "reviewedHeadSha": "716ad64327247664ef4206191333cdf1bb37d508",
+      "forkCommits": ["62308c7fa5"],
+      "status": "integrated",
+      "notes": "Passes forceKillAfter (default 5s, matching snapshotProbe.ts, clientTerminals.ts, and OpenCodeRuntime.ts) to ChildProcess.make in packages/provider-acp/src/server/AcpSessionRuntime.ts so hung ACP agent processes that ignore SIGTERM on session teardown receive SIGKILL instead of leaking."
+    },
+    {
+      "pr": 46397,
+      "title": "feat(effect-acp): update ACP v1 bindings to schema-v1.35.0",
+      "url": "https://github.com/pingdotgg/t3code/pull/46397",
+      "reviewedHeadSha": "0e8135e49648c0d1a36582f46c6de6451e7f6d8f",
+      "status": "skipped",
+      "skipReason": "XXL (+7251/-6042) generated schema-v1.gen.ts regeneration (<2 days old) with open review items and no consumer behavior change yet; wait for upstream merge + 7-day age to avoid 13k-line generated-file conflict churn."
+    },
+    {
+      "pr": 46926,
+      "title": "fix(acp): record prompt usage for every agent",
+      "url": "https://github.com/pingdotgg/t3code/pull/46926",
+      "reviewedHeadSha": "f0e84ff7710fb297b7b22b795273c39b6a9b2c26",
+      "status": "skipped",
+      "skipReason": "Unvouched contributor PR (vouch:unvouched, <1 day old, Macroscope Needs Human Approval) removing reportsPerTurnPromptUsage globally across ACP drivers without live Copilot CLI cumulative-vs-per-turn PromptResponse.usage verification."
+    },
+    {
+      "pr": 46516,
+      "title": "fix(acp): keep tabs and control characters inside filenames in tool diffs",
+      "url": "https://github.com/pingdotgg/t3code/pull/46516",
+      "reviewedHeadSha": "8e10809fc8d1be0a423ddd4f6eb3e1adeffcd2ab",
+      "status": "skipped",
+      "skipReason": "Unvouched contributor PR (vouch:unvouched, <2 days old, takeover:blocked) touching AntigravityEditLocation.ts and adapter.ts for niche ASCII control-character filename diff headers."
+    },
+    {
+      "pr": 46935,
+      "title": "fix(antigravity): route swarm worker tool calls off the coordinator timeline",
+      "url": "https://github.com/pingdotgg/t3code/pull/46935",
+      "reviewedHeadSha": "0d2e28b8e486a1f8a0e787738c845b6938d249d5",
+      "status": "skipped",
+      "skipReason": "Antigravity-specific swarm worker timeline routing (+1016/-19, factory:stopped-no-bug-on-base); does not affect Copilot or generic ACP Registry behavior."
+    },
+    {
+      "pr": 46824,
+      "title": "fix(antigravity): keep silent turns open while native swarm workers are active",
+      "url": "https://github.com/pingdotgg/t3code/pull/46824",
+      "reviewedHeadSha": "be1d8985ad79cf094aab700764d4c55a73f9e377",
+      "status": "skipped",
+      "skipReason": "Antigravity-specific native swarm worker silence keepalive (+621/-6, factory:stopped-no-bug-on-base); unrelated to Copilot/ACP."
+    },
+    {
+      "pr": 47350,
+      "title": "fix(server): restart and resume Antigravity turns after 401 token-refresh errors",
+      "url": "https://github.com/pingdotgg/t3code/pull/47350",
+      "reviewedHeadSha": "6bed0cb00f92bfe204a737ed48cf685ad862dc85",
+      "status": "skipped",
+      "skipReason": "Antigravity-specific 401 token-refresh turn restart (+1179/-19, <1 day old); unrelated to Copilot/ACP."
     }
   ],
-  "lastAuditedAt": "2026-11-30T15:16:34Z"
+  "lastAuditedAt": "2026-12-02T16:00:23Z"
 }
