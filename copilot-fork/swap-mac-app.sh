@@ -15,6 +15,10 @@ while (($# > 0)); do
       MODE="restart"
       shift
       ;;
+    --force-quit)
+      MODE="force-quit"
+      shift
+      ;;
     --*)
       echo "[swap-mac-app] Unknown option: $1" >&2
       exit 1
@@ -67,6 +71,12 @@ IDLE_CONFIRM_CHECKS=2
 IDLE_TIMEOUT_SECONDS="${T3CODE_MAC_IDLE_TIMEOUT_SECONDS:-900}"
 QUIT_TIMEOUT_SECONDS="${T3CODE_MAC_QUIT_TIMEOUT_SECONDS:-25}"
 EXIT_SETTLE_SECONDS="${T3CODE_MAC_EXIT_SETTLE_SECONDS:-2}"
+RESTORE_DB_FROM="${T3CODE_MAC_RESTORE_DB_FROM:-}"
+if [[ -n "$RESTORE_DB_FROM" ]]; then
+  RESTORE_DB_FROM="$(resolve_abs_path "$RESTORE_DB_FROM")"
+  RESTORE_DB_FROM="${RESTORE_DB_FROM%/}"
+fi
+SKIP_RETAIN_PREVIOUS="${T3CODE_MAC_SKIP_RETAIN_PREVIOUS:-0}"
 
 mkdir -p "$STATE_DIR"
 
@@ -138,9 +148,14 @@ xml_escape() (
 )
 
 spawn_launchd_restart() {
-  local uid_num plist_tmp
+  local uid_num plist_tmp mode_flag
   uid_num="$(id -u)"
   plist_tmp="${PLIST_PATH}.tmp.$$"
+  if [[ "$MODE" == "force-quit" ]]; then
+    mode_flag="--force-quit"
+  else
+    mode_flag="--restart-when-idle"
+  fi
 
   {
     printf '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -152,7 +167,7 @@ spawn_launchd_restart() {
     printf '    <string>%s</string>\n' "$(xml_escape "$SCRIPT_PATH")"
     printf '    <string>%s</string>\n' "$(xml_escape "$STAGED_APP")"
     printf '    <string>%s</string>\n' "$(xml_escape "$VERSION")"
-    printf '    <string>--restart-when-idle</string>\n'
+    printf '    <string>%s</string>\n' "$(xml_escape "$mode_flag")"
     printf '  </array>\n'
     printf '  <key>EnvironmentVariables</key>\n  <dict>\n'
     printf '    <key>T3CODE_MAC_SWAP_SUPERVISED</key>\n    <string>1</string>\n'
@@ -170,6 +185,12 @@ spawn_launchd_restart() {
     printf '    <key>T3CODE_MAC_IDLE_TIMEOUT_SECONDS</key>\n    <string>%s</string>\n' "$(xml_escape "$IDLE_TIMEOUT_SECONDS")"
     printf '    <key>T3CODE_MAC_QUIT_TIMEOUT_SECONDS</key>\n    <string>%s</string>\n' "$(xml_escape "$QUIT_TIMEOUT_SECONDS")"
     printf '    <key>T3CODE_MAC_EXIT_SETTLE_SECONDS</key>\n    <string>%s</string>\n' "$(xml_escape "$EXIT_SETTLE_SECONDS")"
+    if [[ -n "$RESTORE_DB_FROM" ]]; then
+      printf '    <key>T3CODE_MAC_RESTORE_DB_FROM</key>\n    <string>%s</string>\n' "$(xml_escape "$RESTORE_DB_FROM")"
+    fi
+    if [[ "$SKIP_RETAIN_PREVIOUS" == "1" ]]; then
+      printf '    <key>T3CODE_MAC_SKIP_RETAIN_PREVIOUS</key>\n    <string>1</string>\n'
+    fi
     printf '  </dict>\n'
     printf '  <key>RunAtLoad</key>\n  <true/>\n'
     printf '  <key>LaunchOnlyOnce</key>\n  <true/>\n'
@@ -181,7 +202,7 @@ spawn_launchd_restart() {
 
   launchctl bootout "gui/${uid_num}/${LAUNCHD_LABEL}" 2>/dev/null || true
   launchctl bootstrap "gui/${uid_num}" "$PLIST_PATH"
-  echo "[swap-mac-app] Scheduled launchd idle-restart worker (${LAUNCHD_LABEL}) for ${VERSION:-unknown}; log: $LOG_FILE"
+  echo "[swap-mac-app] Scheduled launchd worker (${LAUNCHD_LABEL}, ${mode_flag}) for ${VERSION:-unknown}; log: $LOG_FILE"
 }
 
 count_active_work() {
@@ -240,7 +261,7 @@ if [[ "$MODE" == "immediate" ]] && is_target_running; then
   exit 2
 fi
 
-if [[ "$MODE" == "restart" && "${T3CODE_MAC_SWAP_SUPERVISED:-0}" != "1" ]]; then
+if [[ ( "$MODE" == "restart" || "$MODE" == "force-quit" ) && "${T3CODE_MAC_SWAP_SUPERVISED:-0}" != "1" ]]; then
   if is_target_running; then
     if ! acquire_lock; then
       echo "[swap-mac-app] Another swapper is already waiting/running."
@@ -251,16 +272,16 @@ if [[ "$MODE" == "restart" && "${T3CODE_MAC_SWAP_SUPERVISED:-0}" != "1" ]]; then
   fi
 fi
 
-if [[ "$MODE" == "restart" ]]; then
+if [[ "$MODE" == "restart" || "$MODE" == "force-quit" ]]; then
   # Detach stdio from any parent pipe so quitting the app never sends SIGHUP/SIGPIPE
   # before the swap and relaunch complete.
   trap '' HUP PIPE
   exec </dev/null >>"$LOG_FILE" 2>&1
-  echo "[swap-mac-app] $(date -u '+%Y-%m-%dT%H:%M:%SZ') Starting --restart-when-idle (${VERSION:-unknown})."
+  echo "[swap-mac-app] $(date -u '+%Y-%m-%dT%H:%M:%SZ') Starting --${MODE} (${VERSION:-unknown})."
 fi
 
 LOCK_WAIT_SECONDS=0
-if [[ "$MODE" == "restart" && "${T3CODE_MAC_SWAP_SUPERVISED:-0}" == "1" ]]; then
+if [[ ( "$MODE" == "restart" || "$MODE" == "force-quit" ) && "${T3CODE_MAC_SWAP_SUPERVISED:-0}" == "1" ]]; then
   # Allow the parent invocation to finish launchctl bootstrap and exit before acquiring fd 9.
   LOCK_WAIT_SECONDS=5
 fi
@@ -270,15 +291,152 @@ if ! acquire_lock "$LOCK_WAIT_SECONDS"; then
   exit 0
 fi
 
+# Clean up orphaned temp dirs from killed swaps or smoke runs while holding swap.flock.
+cleanup_stale_state_dirs() {
+  local entry pid
+  for entry in "$STATE_DIR"/.previous.tmp.* "$STATE_DIR"/.smoke.*; do
+    [[ -e "$entry" ]] || continue
+    pid="${entry##*.}"
+    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+      continue
+    fi
+    rm -rf "$entry" 2>/dev/null || true
+  done
+}
+cleanup_stale_state_dirs
+
 TARGET_PARENT="$(dirname "$TARGET_APP")"
 TARGET_NAME="$(basename "$TARGET_APP")"
 NEXT_APP="$TARGET_PARENT/.${TARGET_NAME}.next"
 PREV_APP="$TARGET_PARENT/.${TARGET_NAME}.prev"
+PREV_STAGE_TMP="$STATE_DIR/.previous.tmp.$$"
+PREV_SLOT="$STATE_DIR/previous"
+PREV_SLOT_OLD="$STATE_DIR/previous.old"
 
 SHOULD_RELAUNCH=0
 NEXT_PREPARED=0
 UPDATE_MARKERS_WRITTEN=0
 PREPARED_VERSION="$VERSION"
+OLD_VERSION=""
+PRE_ROLLBACK_DB_DIR=""
+HAS_DB_SNAPSHOT="false"
+
+read_installed_version() {
+  if [[ -f "$STATE_DIR/installed-mac-version" ]]; then
+    tr -d '\r\n' < "$STATE_DIR/installed-mac-version"
+    return 0
+  fi
+  if [[ -f "$TARGET_APP/Contents/Info.plist" ]] && command -v /usr/libexec/PlistBuddy >/dev/null 2>&1; then
+    /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$TARGET_APP/Contents/Info.plist" 2>/dev/null || true
+    return 0
+  fi
+  return 0
+}
+
+clone_file() {
+  local src="$1" dst="$2"
+  cp -c "$src" "$dst" 2>/dev/null || cp -p "$src" "$dst"
+}
+
+json_escape() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  s="${s//$'\n'/\\n}"
+  s="${s//$'\r'/\\r}"
+  printf '%s' "$s"
+}
+
+capture_previous_db_snapshot() {
+  [[ "$SKIP_RETAIN_PREVIOUS" == "1" ]] && return 0
+  [[ -d "$TARGET_APP" ]] || return 0
+  rm -rf "$PREV_STAGE_TMP"
+  mkdir -p "$PREV_STAGE_TMP"
+  if [[ -f "$STATE_DB" ]]; then
+    mkdir -p "$PREV_STAGE_TMP/userdata"
+    clone_file "$STATE_DB" "$PREV_STAGE_TMP/userdata/statev2.sqlite"
+    if [[ -f "${STATE_DB}-wal" ]]; then
+      clone_file "${STATE_DB}-wal" "$PREV_STAGE_TMP/userdata/statev2.sqlite-wal"
+    fi
+    HAS_DB_SNAPSHOT="true"
+  fi
+}
+
+restore_db_from_snapshot() {
+  [[ -n "$RESTORE_DB_FROM" ]] || return 0
+  if [[ ! -f "$RESTORE_DB_FROM/statev2.sqlite" ]]; then
+    echo "[swap-mac-app] Requested DB snapshot missing at $RESTORE_DB_FROM/statev2.sqlite" >&2
+    exit 1
+  fi
+  mkdir -p "$(dirname "$STATE_DB")"
+  if [[ -f "$STATE_DB" ]]; then
+    PRE_ROLLBACK_DB_DIR="$STATE_DIR/pre-rollback-db.$(date -u '+%Y%m%dT%H%M%SZ').$$"
+    mkdir -p "$PRE_ROLLBACK_DB_DIR"
+    clone_file "$STATE_DB" "$PRE_ROLLBACK_DB_DIR/statev2.sqlite"
+    if [[ -f "${STATE_DB}-wal" ]]; then
+      clone_file "${STATE_DB}-wal" "$PRE_ROLLBACK_DB_DIR/statev2.sqlite-wal"
+    fi
+    # Keep only the 2 newest pre-rollback DB backups.
+    local old_backups=()
+    while IFS= read -r b; do
+      [[ -n "$b" ]] && old_backups+=("$b")
+    done < <(ls -1dt "$STATE_DIR"/pre-rollback-db.* 2>/dev/null | tail -n +3)
+    if ((${#old_backups[@]} > 0)); then
+      rm -rf "${old_backups[@]}"
+    fi
+  fi
+  rm -f "${STATE_DB}-wal" "${STATE_DB}-shm"
+  clone_file "$RESTORE_DB_FROM/statev2.sqlite" "$STATE_DB"
+  if [[ -f "$RESTORE_DB_FROM/statev2.sqlite-wal" ]]; then
+    clone_file "$RESTORE_DB_FROM/statev2.sqlite-wal" "${STATE_DB}-wal"
+  fi
+  echo "[swap-mac-app] Restored statev2.sqlite from $RESTORE_DB_FROM (pre-rollback backup: ${PRE_ROLLBACK_DB_DIR:-none})."
+}
+
+revert_restored_db() {
+  [[ -n "$PRE_ROLLBACK_DB_DIR" && -f "$PRE_ROLLBACK_DB_DIR/statev2.sqlite" ]] || return 0
+  rm -f "${STATE_DB}-wal" "${STATE_DB}-shm"
+  clone_file "$PRE_ROLLBACK_DB_DIR/statev2.sqlite" "$STATE_DB" || true
+  if [[ -f "$PRE_ROLLBACK_DB_DIR/statev2.sqlite-wal" ]]; then
+    clone_file "$PRE_ROLLBACK_DB_DIR/statev2.sqlite-wal" "${STATE_DB}-wal" || true
+  fi
+  echo "[swap-mac-app] Restored pre-rollback DB from $PRE_ROLLBACK_DB_DIR after swap failure." >&2
+}
+
+retain_previous_slot() {
+  if [[ "$SKIP_RETAIN_PREVIOUS" == "1" || ! -d "$PREV_APP" ]]; then
+    rm -rf "$PREV_APP" "$PREV_STAGE_TMP"
+    return 0
+  fi
+  mkdir -p "$PREV_STAGE_TMP"
+  if ! mv "$PREV_APP" "$PREV_STAGE_TMP/$TARGET_NAME" 2>/dev/null; then
+    ditto "$PREV_APP" "$PREV_STAGE_TMP/$TARGET_NAME"
+    rm -rf "$PREV_APP"
+  fi
+  local prev_ver swapped_at
+  prev_ver="${OLD_VERSION:-unknown}"
+  swapped_at="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  printf '%s\n' "$prev_ver" > "$PREV_STAGE_TMP/version"
+  printf '{"previousVersion":"%s","replacedByVersion":"%s","swappedAt":"%s","hasDbSnapshot":%s}\n' \
+    "$(json_escape "$prev_ver")" \
+    "$(json_escape "${PREPARED_VERSION:-unknown}")" \
+    "$(json_escape "$swapped_at")" \
+    "$HAS_DB_SNAPSHOT" > "$PREV_STAGE_TMP/metadata.json"
+
+  rm -rf "$PREV_SLOT_OLD"
+  if [[ -d "$PREV_SLOT" ]]; then
+    mv "$PREV_SLOT" "$PREV_SLOT_OLD"
+  fi
+  if mv "$PREV_STAGE_TMP" "$PREV_SLOT"; then
+    rm -rf "$PREV_SLOT_OLD"
+  else
+    if [[ -d "$PREV_SLOT_OLD" && ! -d "$PREV_SLOT" ]]; then
+      mv "$PREV_SLOT_OLD" "$PREV_SLOT" || true
+    fi
+    rm -rf "$PREV_STAGE_TMP"
+    echo "[swap-mac-app] Warning: failed to rotate previous slot into $PREV_SLOT." >&2
+  fi
+}
 
 write_update_markers() {
   UPDATE_MARKERS_WRITTEN=1
@@ -303,7 +461,7 @@ clear_update_markers() {
 }
 
 cleanup_artifacts_and_unlock() {
-  rm -rf "$NEXT_APP"
+  rm -rf "$NEXT_APP" "$PREV_STAGE_TMP"
   if [[ -d "$PREV_APP" && ! -d "$TARGET_APP" ]]; then
     mv "$PREV_APP" "$TARGET_APP" || true
   fi
@@ -315,10 +473,26 @@ cleanup_artifacts_and_unlock() {
 }
 
 relaunch_target_app() {
+  local -a env_clean=(
+    env
+    -u T3CODE_MAC_SWAP_SUPERVISED
+    -u T3CODE_MAC_STATE_DIR
+    -u T3CODE_MAC_TARGET_APP
+    -u T3CODE_MAC_STATE_DB
+    -u T3CODE_MAC_SWAP_LOG
+    -u T3CODE_MAC_LAUNCHD_LABEL
+    -u T3CODE_MAC_RESTART_GRACE_SECONDS
+    -u T3CODE_MAC_IDLE_POLL_SECONDS
+    -u T3CODE_MAC_IDLE_TIMEOUT_SECONDS
+    -u T3CODE_MAC_QUIT_TIMEOUT_SECONDS
+    -u T3CODE_MAC_EXIT_SETTLE_SECONDS
+    -u T3CODE_MAC_RESTORE_DB_FROM
+    -u T3CODE_MAC_SKIP_RETAIN_PREVIOUS
+  )
   if [[ -n "${T3CODE_HOME:-}" ]]; then
-    open -g --env "T3CODE_HOME=$T3CODE_HOME_DIR" -a "$TARGET_APP" 9>&-
+    "${env_clean[@]}" open -g --env "T3CODE_HOME=$T3CODE_HOME_DIR" -a "$TARGET_APP" 9>&-
   else
-    open -g -a "$TARGET_APP" 9>&-
+    "${env_clean[@]}" open -g -a "$TARGET_APP" 9>&-
   fi
 }
 
@@ -450,12 +624,52 @@ if is_target_running; then
         sleep "$IDLE_POLL_SECONDS"
       done
       ;;
+    force-quit)
+      prepare_next_app
+      NEXT_PREPARED=1
+      if ! is_target_running; then
+        echo "[swap-mac-app] $TARGET_APP exited during staging; swapping without relaunch."
+        sleep "$EXIT_SETTLE_SECONDS"
+      else
+        main_pids=()
+        while IFS= read -r pid; do
+          [[ -n "$pid" ]] && main_pids+=("$pid")
+        done < <(find_main_pids)
+
+        if ((${#main_pids[@]} == 0)); then
+          echo "[swap-mac-app] Could not identify main process for $TARGET_APP; leaving staged." >&2
+          exit 2
+        fi
+
+        echo "[swap-mac-app] Force-quitting T3 Code; sending SIGTERM to PID(s): ${main_pids[*]}."
+        write_update_markers
+        SHOULD_RELAUNCH=1
+        kill -TERM "${main_pids[@]}" 2>/dev/null || true
+
+        quit_deadline=$((SECONDS + QUIT_TIMEOUT_SECONDS))
+        while is_target_running; do
+          if ((SECONDS >= quit_deadline)); then
+            echo "[swap-mac-app] $TARGET_APP did not exit within ${QUIT_TIMEOUT_SECONDS}s; abandoning swap and waiting for desktop shutdown before relaunch." >&2
+            rm -rf "$NEXT_APP"
+            while has_desktop_processes; do sleep 1; done
+            sleep "$EXIT_SETTLE_SECONDS"
+            exit 2
+          fi
+          sleep 1
+        done
+        sleep "$EXIT_SETTLE_SECONDS"
+      fi
+      ;;
   esac
 fi
 
 if ((NEXT_PREPARED == 0)); then
   prepare_next_app
 fi
+
+OLD_VERSION="$(read_installed_version)"
+capture_previous_db_snapshot
+restore_db_from_snapshot
 
 rm -rf "$PREV_APP"
 if [[ -d "$TARGET_APP" ]]; then
@@ -489,7 +703,7 @@ if mv "$NEXT_APP" "$TARGET_APP"; then
     if relaunch_target_app; then
       clear_update_markers 1
       finalize_install_metadata
-      rm -rf "$PREV_APP"
+      retain_previous_slot
       SHOULD_RELAUNCH=0
       trap - EXIT
       cleanup_artifacts_and_unlock
@@ -499,6 +713,7 @@ if mv "$NEXT_APP" "$TARGET_APP"; then
       if [[ -d "$PREV_APP" ]]; then
         mv "$PREV_APP" "$TARGET_APP"
       fi
+      revert_restored_db
       SHOULD_RELAUNCH=0
       trap - EXIT
       cleanup_artifacts_and_unlock
@@ -511,7 +726,7 @@ if mv "$NEXT_APP" "$TARGET_APP"; then
     fi
   else
     finalize_install_metadata
-    rm -rf "$PREV_APP"
+    retain_previous_slot
     echo "[swap-mac-app] Installed $TARGET_APP (${PREPARED_VERSION:-unknown})."
     trap - EXIT
     cleanup_artifacts_and_unlock
@@ -520,6 +735,7 @@ else
   if [[ -d "$PREV_APP" && ! -d "$TARGET_APP" ]]; then
     mv "$PREV_APP" "$TARGET_APP"
   fi
+  revert_restored_db
   echo "[swap-mac-app] Failed to move $NEXT_APP into $TARGET_APP; restored previous app." >&2
   exit 1
 fi

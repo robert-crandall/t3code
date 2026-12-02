@@ -7,6 +7,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 
 STAGE_FROM=""
+SKIP_RETAIN_PREVIOUS=0
 POSITIONAL=()
 while (($# > 0)); do
   case "$1" in
@@ -17,6 +18,10 @@ while (($# > 0)); do
       fi
       STAGE_FROM="$2"
       shift 2
+      ;;
+    --skip-retain-previous)
+      SKIP_RETAIN_PREVIOUS=1
+      shift
       ;;
     *)
       POSITIONAL+=("$1")
@@ -149,16 +154,44 @@ fi
 
 NEXT_DIR="$INSTALL_PARENT/.t3code.next"
 PREV_DIR="$INSTALL_PARENT/.t3code.prev"
+PREV_SLOT_DIR="$STATE_DIR/previous"
+PREV_LINUX_DIR="$PREV_SLOT_DIR/linux-unpacked"
+PREV_LINUX_OLD="$PREV_SLOT_DIR/linux-unpacked.old"
+PREV_LINUX_TMP="$PREV_SLOT_DIR/.linux-unpacked.tmp.$$"
+OLD_VERSION=""
+if [[ -f "$STATE_DIR/installed-linux-desktop-version" ]]; then
+  OLD_VERSION="$(tr -d '\r\n' < "$STATE_DIR/installed-linux-desktop-version")"
+fi
 
-mkdir -p "$INSTALL_PARENT"
-rm -rf "$NEXT_DIR" "$PREV_DIR"
+mkdir -p "$INSTALL_PARENT" "$PREV_SLOT_DIR"
+rm -rf "$NEXT_DIR" "$PREV_DIR" "$PREV_LINUX_TMP"
 mv "$STAGED_APP" "$NEXT_DIR"
 
 if [[ -d "$TARGET_DIR" ]]; then
   mv "$TARGET_DIR" "$PREV_DIR"
 fi
 if mv "$NEXT_DIR" "$TARGET_DIR"; then
-  rm -rf "$PREV_DIR"
+  if [[ "$SKIP_RETAIN_PREVIOUS" != "1" && -d "$PREV_DIR" ]]; then
+    if ! mv "$PREV_DIR" "$PREV_LINUX_TMP" 2>/dev/null; then
+      cp -a "$PREV_DIR" "$PREV_LINUX_TMP"
+      rm -rf "$PREV_DIR"
+    fi
+    rm -rf "$PREV_LINUX_OLD"
+    if [[ -d "$PREV_LINUX_DIR" ]]; then
+      mv "$PREV_LINUX_DIR" "$PREV_LINUX_OLD"
+    fi
+    if mv "$PREV_LINUX_TMP" "$PREV_LINUX_DIR"; then
+      rm -rf "$PREV_LINUX_OLD"
+      printf '%s\n' "${OLD_VERSION:-unknown}" > "$PREV_SLOT_DIR/linux-desktop-version"
+    else
+      if [[ -d "$PREV_LINUX_OLD" && ! -d "$PREV_LINUX_DIR" ]]; then
+        mv "$PREV_LINUX_OLD" "$PREV_LINUX_DIR" || true
+      fi
+      rm -rf "$PREV_LINUX_TMP"
+    fi
+  else
+    rm -rf "$PREV_DIR"
+  fi
   rm -f "$STATE_DIR/staged-linux-desktop-version"
   if [[ -n "$VERSION" ]]; then
     printf '%s\n' "$VERSION" > "$STATE_DIR/installed-linux-desktop-version"
@@ -171,6 +204,7 @@ else
   if [[ -d "$PREV_DIR" && ! -d "$TARGET_DIR" ]]; then
     mv "$PREV_DIR" "$TARGET_DIR"
   fi
+  rm -rf "$PREV_LINUX_TMP"
   echo "[swap-linux-app] Failed to move $NEXT_DIR into $TARGET_DIR; restored previous app." >&2
   exit 1
 fi

@@ -223,22 +223,26 @@ setInterval(() => {}, 1000);
 
   function runSwap(args, extraEnv = {}) {
     return new Promise((resolve) => {
+      const env = {
+        ...process.env,
+        PATH: `${stubBin}:${process.env.PATH}`,
+        T3CODE_HOME: t3Home,
+        T3CODE_MAC_STATE_DIR: stateDir,
+        T3CODE_MAC_STATE_DB: stateDb,
+        T3CODE_MAC_TARGET_APP: targetApp,
+        T3CODE_MAC_SWAP_LOG: swapLog,
+        T3CODE_MAC_SWAP_SUPERVISED: "1",
+        T3CODE_MAC_RESTART_GRACE_SECONDS: "0",
+        T3CODE_MAC_IDLE_POLL_SECONDS: "1",
+        T3CODE_MAC_IDLE_TIMEOUT_SECONDS: "5",
+        T3CODE_MAC_QUIT_TIMEOUT_SECONDS: "5",
+        T3CODE_MAC_EXIT_SETTLE_SECONDS: "0",
+        T3CODE_MAC_RESTORE_DB_FROM: "",
+        T3CODE_MAC_SKIP_RETAIN_PREVIOUS: "0",
+        ...extraEnv,
+      };
       const child = NodeChildProcess.spawn("/bin/bash", [SCRIPT_PATH, ...args], {
-        env: {
-          ...process.env,
-          PATH: `${stubBin}:${process.env.PATH}`,
-          T3CODE_HOME: t3Home,
-          T3CODE_MAC_STATE_DIR: stateDir,
-          T3CODE_MAC_TARGET_APP: targetApp,
-          T3CODE_MAC_SWAP_LOG: swapLog,
-          T3CODE_MAC_SWAP_SUPERVISED: "1",
-          T3CODE_MAC_RESTART_GRACE_SECONDS: "0",
-          T3CODE_MAC_IDLE_POLL_SECONDS: "1",
-          T3CODE_MAC_IDLE_TIMEOUT_SECONDS: "5",
-          T3CODE_MAC_QUIT_TIMEOUT_SECONDS: "5",
-          T3CODE_MAC_EXIT_SETTLE_SECONDS: "0",
-          ...extraEnv,
-        },
+        env,
         stdio: ["ignore", "pipe", "pipe"],
       });
       let stdout = "";
@@ -838,7 +842,10 @@ setInterval(() => {}, 1000);
 
     NodeFS.mkdirSync(NodePath.join(h.stagedApp, "Contents", "MacOS"), { recursive: true });
     NodeFS.writeFileSync(NodePath.join(h.stagedApp, "version.txt"), "v3-version\n");
-    NodeFS.writeFileSync(NodePath.join(h.stateDir, "staged-version"), "0.1.12-copilot.20261130.11\n");
+    NodeFS.writeFileSync(
+      NodePath.join(h.stateDir, "staged-version"),
+      "0.1.12-copilot.20261130.11\n",
+    );
     await spawnProbe();
     const failResult = await h.runSwap(["--restart-when-idle"], {
       FAKE_OPEN_FAIL_ALL: "1",
@@ -853,50 +860,181 @@ setInterval(() => {}, 1000);
   },
 );
 
+NodeTest.test("defers restart while an independent bundled CLI process is running", async (t) => {
+  const h = createHarness(t);
+  const app = await h.spawnFakeApp();
+  const mainBin = NodePath.join(h.targetApp, "Contents", "MacOS", "T3 Code (Beta)");
+  const cliScript = NodePath.join(h.root, "fake-cli.mjs");
+  NodeFS.writeFileSync(
+    cliScript,
+    "process.stdout.write('ready\\n'); setInterval(() => {}, 1000);\n",
+  );
+  const cliProc = NodeChildProcess.spawn(
+    "/bin/bash",
+    [
+      "-c",
+      'exec -a "$0" "$1" "$2" /Contents/Resources/app.asar/apps/server/dist/bin.mjs serve',
+      mainBin,
+      process.execPath,
+      cliScript,
+    ],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  t.after(() => {
+    try {
+      cliProc.kill("SIGKILL");
+    } catch {}
+  });
+  await new Promise((resolve) => cliProc.stdout.once("data", resolve));
+
+  const deferred = await h.runSwap(["--restart-when-idle"], {
+    T3CODE_MAC_IDLE_TIMEOUT_SECONDS: "2",
+  });
+  NodeAssert.equal(deferred.code, 2, "independent bundled CLI must defer restart");
+  NodeAssert.equal(app.proc.exitCode, null, "desktop must not be stopped while bundled CLI runs");
+  NodeAssert.equal(cliProc.exitCode, null, "independent bundled CLI must not be killed");
+  NodeAssert.equal(NodeFS.existsSync(h.openLog), false);
+
+  cliProc.kill("SIGKILL");
+  await new Promise((r) => cliProc.once("exit", r));
+
+  const okResult = await h.runSwap(["--restart-when-idle"], {
+    T3CODE_MAC_IDLE_TIMEOUT_SECONDS: "5",
+  });
+  NodeAssert.equal(okResult.code, 0, NodeFS.readFileSync(h.swapLog, "utf8"));
+  NodeAssert.equal(
+    NodeFS.readFileSync(NodePath.join(h.targetApp, "version.txt"), "utf8"),
+    "new-version\n",
+  );
+});
+
 NodeTest.test(
-  "defers restart while an independent bundled CLI process is running",
+  "retains previous bundle, metadata, and DB snapshot (without -shm) on swap and scrubs relaunch env",
   async (t) => {
     const h = createHarness(t);
-    const app = await h.spawnFakeApp();
-    const mainBin = NodePath.join(h.targetApp, "Contents", "MacOS", "T3 Code (Beta)");
-    const cliScript = NodePath.join(h.root, "fake-cli.mjs");
-    NodeFS.writeFileSync(cliScript, "process.stdout.write('ready\\n'); setInterval(() => {}, 1000);\n");
-    const cliProc = NodeChildProcess.spawn(
-      "/bin/bash",
-      [
-        "-c",
-        'exec -a "$0" "$1" "$2" /Contents/Resources/app.asar/apps/server/dist/bin.mjs serve',
-        mainBin,
-        process.execPath,
-        cliScript,
-      ],
-      { stdio: ["ignore", "pipe", "ignore"] },
+    NodeFS.writeFileSync(
+      NodePath.join(h.stateDir, "installed-mac-version"),
+      "0.1.12-copilot.20261129.1\n",
     );
-    t.after(() => {
-      try {
-        cliProc.kill("SIGKILL");
-      } catch {}
-    });
-    await new Promise((resolve) => cliProc.stdout.once("data", resolve));
+    NodeFS.writeFileSync(`${h.stateDb}-wal`, "wal-bytes");
+    NodeFS.writeFileSync(`${h.stateDb}-shm`, "shm-bytes");
+    const envCapture = NodePath.join(h.stateDir, "relaunch-env.txt");
+    writeExecutable(
+      NodePath.join(h.root, "bin", "open"),
+      `#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "${h.openLog}"
+env | grep '^T3CODE_MAC_' > "${envCapture}" || true
+`,
+    );
 
-    const deferred = await h.runSwap(["--restart-when-idle"], {
-      T3CODE_MAC_IDLE_TIMEOUT_SECONDS: "2",
-    });
-    NodeAssert.equal(deferred.code, 2, "independent bundled CLI must defer restart");
-    NodeAssert.equal(app.proc.exitCode, null, "desktop must not be stopped while bundled CLI runs");
-    NodeAssert.equal(cliProc.exitCode, null, "independent bundled CLI must not be killed");
-    NodeAssert.equal(NodeFS.existsSync(h.openLog), false);
+    const app = await h.spawnFakeApp();
+    const res = await h.runSwap(["--restart-when-idle"]);
+    NodeAssert.equal(res.code, 0, NodeFS.readFileSync(h.swapLog, "utf8"));
+    NodeAssert.notEqual(app.proc.exitCode, null);
 
-    cliProc.kill("SIGKILL");
-    await new Promise((r) => cliProc.once("exit", r));
-
-    const okResult = await h.runSwap(["--restart-when-idle"], {
-      T3CODE_MAC_IDLE_TIMEOUT_SECONDS: "5",
-    });
-    NodeAssert.equal(okResult.code, 0, NodeFS.readFileSync(h.swapLog, "utf8"));
+    const prevSlot = NodePath.join(h.stateDir, "previous");
     NodeAssert.equal(
-      NodeFS.readFileSync(NodePath.join(h.targetApp, "version.txt"), "utf8"),
-      "new-version\n",
+      NodeFS.readFileSync(NodePath.join(prevSlot, "T3 Code (Beta).app", "version.txt"), "utf8"),
+      "old-version\n",
+    );
+    NodeAssert.equal(
+      NodeFS.readFileSync(NodePath.join(prevSlot, "version"), "utf8").trim(),
+      "0.1.12-copilot.20261129.1",
+    );
+    const meta = JSON.parse(NodeFS.readFileSync(NodePath.join(prevSlot, "metadata.json"), "utf8"));
+    NodeAssert.equal(meta.previousVersion, "0.1.12-copilot.20261129.1");
+    NodeAssert.equal(meta.replacedByVersion, "0.1.12-copilot.20261130.9");
+    NodeAssert.equal(meta.hasDbSnapshot, true);
+    NodeAssert.equal(
+      NodeFS.existsSync(NodePath.join(prevSlot, "userdata", "statev2.sqlite")),
+      true,
+    );
+    NodeAssert.equal(
+      NodeFS.readFileSync(NodePath.join(prevSlot, "userdata", "statev2.sqlite-wal"), "utf8"),
+      "wal-bytes",
+    );
+    NodeAssert.equal(
+      NodeFS.existsSync(NodePath.join(prevSlot, "userdata", "statev2.sqlite-shm")),
+      false,
+      "-shm must never be persisted in rollback snapshots",
+    );
+    NodeAssert.equal(
+      NodeFS.existsSync(NodePath.join(NodePath.dirname(h.targetApp), ".T3 Code (Beta).app.prev")),
+      false,
+    );
+    NodeAssert.equal(
+      NodeFS.readFileSync(envCapture, "utf8").trim(),
+      "",
+      "relaunched app must not inherit T3CODE_MAC_* swapper env vars",
+    );
+  },
+);
+
+NodeTest.test("failed relaunch preserves existing previous rollback slot untouched", async (t) => {
+  const h = createHarness(t);
+  const prevSlot = NodePath.join(h.stateDir, "previous");
+  NodeFS.mkdirSync(NodePath.join(prevSlot, "T3 Code (Beta).app"), { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(prevSlot, "version"), "0.1.11-copilot.20261128.1\n");
+  NodeFS.writeFileSync(
+    NodePath.join(prevSlot, "T3 Code (Beta).app", "version.txt"),
+    "known-good-previous\n",
+  );
+
+  await h.spawnFakeApp();
+  const res = await h.runSwap(["--restart-when-idle"], { FAKE_OPEN_FAIL_ONCE: "1" });
+  NodeAssert.equal(res.code, 1);
+  NodeAssert.equal(
+    NodeFS.readFileSync(NodePath.join(prevSlot, "version"), "utf8").trim(),
+    "0.1.11-copilot.20261128.1",
+  );
+  NodeAssert.equal(
+    NodeFS.readFileSync(NodePath.join(prevSlot, "T3 Code (Beta).app", "version.txt"), "utf8"),
+    "known-good-previous\n",
+  );
+});
+
+NodeTest.test(
+  "--force-quit ignores active work, restores DB snapshot cleanly, and preserves previous slot when requested",
+  async (t) => {
+    const h = createHarness(t);
+    sqlExec(
+      h.stateDb,
+      "INSERT INTO orchestration_v2_projection_runs (run_id, status) VALUES ('stuck-run', 'running');",
+    );
+    NodeFS.writeFileSync(`${h.stateDb}-wal`, "stale-new-wal");
+    NodeFS.writeFileSync(`${h.stateDb}-shm`, "stale-new-shm");
+
+    const prevSlot = NodePath.join(h.stateDir, "previous");
+    const snapDir = NodePath.join(prevSlot, "userdata");
+    NodeFS.mkdirSync(snapDir, { recursive: true });
+    createSqliteDb(NodePath.join(snapDir, "statev2.sqlite"));
+    NodeFS.writeFileSync(NodePath.join(prevSlot, "version"), "0.1.12-copilot.20261129.1\n");
+
+    const app = await h.spawnFakeApp();
+    const res = await h.runSwap(["--force-quit"], {
+      T3CODE_MAC_RESTORE_DB_FROM: snapDir,
+      T3CODE_MAC_SKIP_RETAIN_PREVIOUS: "1",
+    });
+    NodeAssert.equal(res.code, 0, NodeFS.readFileSync(h.swapLog, "utf8"));
+    NodeAssert.notEqual(app.proc.exitCode, null);
+
+    const remainingRuns = NodeChildProcess.execFileSync(
+      REAL_SQLITE3,
+      [h.stateDb, "SELECT COUNT(*) FROM orchestration_v2_projection_runs;"],
+      { encoding: "utf8" },
+    ).trim();
+    NodeAssert.equal(remainingRuns, "0", "restored DB snapshot must replace newer live DB");
+    NodeAssert.equal(NodeFS.existsSync(`${h.stateDb}-wal`), false, "stale -wal must be removed");
+    NodeAssert.equal(NodeFS.existsSync(`${h.stateDb}-shm`), false, "stale -shm must be removed");
+    const preBackups = NodeFS.readdirSync(h.stateDir).filter((d) =>
+      d.startsWith("pre-rollback-db."),
+    );
+    NodeAssert.equal(preBackups.length, 1, "live DB must be backed up before restore");
+    NodeAssert.equal(
+      NodeFS.readFileSync(NodePath.join(prevSlot, "version"), "utf8").trim(),
+      "0.1.12-copilot.20261129.1",
+      "previous slot must stay intact when T3CODE_MAC_SKIP_RETAIN_PREVIOUS=1",
     );
   },
 );
