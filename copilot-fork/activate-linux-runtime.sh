@@ -186,14 +186,19 @@ fi
 
 OLD_VERSION="$(read_active_version)"
 
+PREV_UBUNTU_SOURCE="$PREV_UBUNTU_DIR"
+if [[ ! -d "$PREV_UBUNTU_SOURCE" && -d "$PREV_UBUNTU_OLD" ]]; then
+  PREV_UBUNTU_SOURCE="$PREV_UBUNTU_OLD"
+fi
+
 if [[ "$ROLLBACK" == "1" && "$RESTORE_DB" != "1" && -f "$STATE_DB" ]]; then
   preflight_line="$(run_preflight "$DEST_DIR/t3" "$STATE_DB")"
   preflight_status="${preflight_line%%$'\t'*}"
   preflight_reason="${preflight_line#*$'\t'}"
   if [[ "$preflight_status" == "blocked" ]]; then
     swapped_at="unknown"
-    if [[ -f "$PREV_UBUNTU_DIR/metadata.json" ]]; then
-      swapped_at="$(node -e 'try{process.stdout.write(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).swappedAt||"unknown")}catch{process.stdout.write("unknown")}' "$PREV_UBUNTU_DIR/metadata.json")"
+    if [[ -f "$PREV_UBUNTU_SOURCE/metadata.json" ]]; then
+      swapped_at="$(node -e 'try{process.stdout.write(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).swappedAt||"unknown")}catch{process.stdout.write("unknown")}' "$PREV_UBUNTU_SOURCE/metadata.json")"
     fi
     echo "[activate-linux-runtime] Refusing rollback to $VERSION without --restore-db: $preflight_reason" >&2
     echo "[activate-linux-runtime] Snapshot timestamp: $swapped_at. Re-run with --restore-db to restore the pre-upgrade DB." >&2
@@ -205,9 +210,31 @@ if [[ "$ROLLBACK" == "1" && "$RESTORE_DB" != "1" && -f "$STATE_DB" ]]; then
 fi
 
 SERVICE_PRESENT=0
+SERVICE_STOPPED=0
+ACTIVATION_DONE=0
+cleanup_on_failure() {
+  rm -rf "$PREV_UBUNTU_TMP" 2>/dev/null || true
+  if ((ACTIVATION_DONE == 0 && SERVICE_STOPPED == 1 && SERVICE_PRESENT == 1)); then
+    echo "[activate-linux-runtime] Activation interrupted after stopping $SERVICE_NAME; attempting recovery..." >&2
+    if [[ -n "$OLD_VERSION" && -f "$VERSIONS_DIR/$OLD_VERSION/.install-complete" && -x "$VERSIONS_DIR/$OLD_VERSION/t3" ]]; then
+      write_runtime_pointers "$OLD_VERSION" || true
+    fi
+    systemctl --user daemon-reload || true
+    systemctl --user reset-failed "$SERVICE_NAME" || true
+    systemctl --user restart "$SERVICE_NAME" || true
+  fi
+}
+trap cleanup_on_failure EXIT
+
 if [[ -f "$SERVICE_UNIT" ]]; then
   SERVICE_PRESENT=1
-  systemctl --user stop "$SERVICE_NAME" 2>/dev/null || true
+  if systemctl --user is-active --quiet "$SERVICE_NAME"; then
+    if ! systemctl --user stop "$SERVICE_NAME"; then
+      echo "[activate-linux-runtime] Failed to stop $SERVICE_NAME cleanly; refusing to touch DB or runtime pointers." >&2
+      exit 1
+    fi
+    SERVICE_STOPPED=1
+  fi
 fi
 
 if [[ "$ROLLBACK" != "1" && -n "$OLD_VERSION" && "$OLD_VERSION" != "$VERSION" ]]; then
@@ -235,6 +262,7 @@ fs.writeFileSync(process.argv[1], JSON.stringify({
   fi
   if mv "$PREV_UBUNTU_TMP" "$PREV_UBUNTU_DIR"; then
     rm -rf "$PREV_UBUNTU_OLD"
+    PREV_UBUNTU_SOURCE="$PREV_UBUNTU_DIR"
   else
     [[ -d "$PREV_UBUNTU_OLD" && ! -d "$PREV_UBUNTU_DIR" ]] && mv "$PREV_UBUNTU_OLD" "$PREV_UBUNTU_DIR" || true
     rm -rf "$PREV_UBUNTU_TMP"
@@ -242,7 +270,7 @@ fs.writeFileSync(process.argv[1], JSON.stringify({
 fi
 
 if [[ "$RESTORE_DB" == "1" ]]; then
-  restore_db_from "$PREV_UBUNTU_DIR/userdata"
+  restore_db_from "$PREV_UBUNTU_SOURCE/userdata"
 fi
 
 write_runtime_pointers "$VERSION"
@@ -251,24 +279,27 @@ if ((SERVICE_PRESENT == 1)); then
   systemctl --user daemon-reload
   systemctl --user reset-failed "$SERVICE_NAME" || true
   if systemctl --user restart "$SERVICE_NAME" && sleep "$RESTART_SETTLE_SECONDS" && systemctl --user is-active --quiet "$SERVICE_NAME"; then
-    :
+    ACTIVATION_DONE=1
   else
     echo "[activate-linux-runtime] $SERVICE_NAME failed to start on $VERSION!" >&2
     if [[ "$ROLLBACK" != "1" && -n "$OLD_VERSION" && "$OLD_VERSION" != "$VERSION" && -f "$VERSIONS_DIR/$OLD_VERSION/.install-complete" && -x "$VERSIONS_DIR/$OLD_VERSION/t3" ]]; then
       echo "[activate-linux-runtime] Auto-recovering Ubuntu runtime back to $OLD_VERSION..." >&2
       systemctl --user stop "$SERVICE_NAME" 2>/dev/null || true
       recover_preflight="$(run_preflight "$VERSIONS_DIR/$OLD_VERSION/t3" "$STATE_DB")"
-      if [[ "${recover_preflight%%$'\t'*}" == "blocked" && -f "$PREV_UBUNTU_DIR/userdata/statev2.sqlite" ]]; then
+      if [[ "${recover_preflight%%$'\t'*}" == "blocked" && -f "$PREV_UBUNTU_SOURCE/userdata/statev2.sqlite" ]]; then
         echo "[activate-linux-runtime] New build migrated DB forward; restoring pre-activation snapshot before restarting $OLD_VERSION." >&2
-        restore_db_from "$PREV_UBUNTU_DIR/userdata" || true
+        restore_db_from "$PREV_UBUNTU_SOURCE/userdata" || true
       fi
       write_runtime_pointers "$OLD_VERSION"
       systemctl --user daemon-reload || true
       systemctl --user reset-failed "$SERVICE_NAME" || true
       systemctl --user restart "$SERVICE_NAME" || true
+      SERVICE_STOPPED=0
     fi
     exit 1
   fi
+else
+  ACTIVATION_DONE=1
 fi
 
 echo "[activate-linux-runtime] Active t3 version: $("$BIN_DIR/t3" --version)"

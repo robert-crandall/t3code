@@ -297,6 +297,7 @@ cleanup_stale_state_dirs() {
   for entry in "$STATE_DIR"/.previous.tmp.* "$STATE_DIR"/.smoke.*; do
     [[ -e "$entry" ]] || continue
     pid="${entry##*.}"
+    pid="${pid%%-*}"
     if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
       continue
     fi
@@ -319,6 +320,8 @@ UPDATE_MARKERS_WRITTEN=0
 PREPARED_VERSION="$VERSION"
 OLD_VERSION=""
 PRE_ROLLBACK_DB_DIR=""
+DB_RESTORED=0
+SWAP_COMMITTED=0
 HAS_DB_SNAPSHOT="false"
 
 read_installed_version() {
@@ -386,6 +389,7 @@ restore_db_from_snapshot() {
     fi
   fi
   rm -f "${STATE_DB}-wal" "${STATE_DB}-shm"
+  DB_RESTORED=1
   clone_file "$RESTORE_DB_FROM/statev2.sqlite" "$STATE_DB"
   if [[ -f "$RESTORE_DB_FROM/statev2.sqlite-wal" ]]; then
     clone_file "$RESTORE_DB_FROM/statev2.sqlite-wal" "${STATE_DB}-wal"
@@ -394,6 +398,8 @@ restore_db_from_snapshot() {
 }
 
 revert_restored_db() {
+  ((DB_RESTORED == 1)) || return 0
+  DB_RESTORED=0
   [[ -n "$PRE_ROLLBACK_DB_DIR" && -f "$PRE_ROLLBACK_DB_DIR/statev2.sqlite" ]] || return 0
   rm -f "${STATE_DB}-wal" "${STATE_DB}-shm"
   clone_file "$PRE_ROLLBACK_DB_DIR/statev2.sqlite" "$STATE_DB" || true
@@ -465,11 +471,51 @@ cleanup_artifacts_and_unlock() {
   if [[ -d "$PREV_APP" && ! -d "$TARGET_APP" ]]; then
     mv "$PREV_APP" "$TARGET_APP" || true
   fi
+  if ((SWAP_COMMITTED == 0 && DB_RESTORED == 1)); then
+    revert_restored_db
+  fi
   if [[ "${T3CODE_MAC_SWAP_SUPERVISED:-0}" == "1" ]]; then
     rm -f "$PLIST_PATH"
   fi
   release_stage_lock
   release_lock
+}
+
+stop_running_app() {
+  local reason="$1" include_cli="$2"
+  local -a pids=()
+  local pid
+  while IFS= read -r pid; do
+    [[ -n "$pid" ]] && pids+=("$pid")
+  done < <(find_main_pids)
+  if ((include_cli == 1)); then
+    while IFS= read -r pid; do
+      [[ -n "$pid" ]] && pids+=("$pid")
+    done < <(list_bundle_pids cli)
+  fi
+
+  if ((${#pids[@]} == 0)); then
+    echo "[swap-mac-app] Could not identify process to stop for $TARGET_APP; leaving staged." >&2
+    exit 2
+  fi
+
+  echo "[swap-mac-app] ${reason}; sending SIGTERM to PID(s): ${pids[*]}."
+  write_update_markers
+  SHOULD_RELAUNCH=1
+  kill -TERM "${pids[@]}" 2>/dev/null || true
+
+  local quit_deadline=$((SECONDS + QUIT_TIMEOUT_SECONDS))
+  while is_target_running; do
+    if ((SECONDS >= quit_deadline)); then
+      echo "[swap-mac-app] $TARGET_APP did not exit within ${QUIT_TIMEOUT_SECONDS}s; abandoning swap and waiting for desktop shutdown before relaunch." >&2
+      rm -rf "$NEXT_APP"
+      while has_desktop_processes; do sleep 1; done
+      sleep "$EXIT_SETTLE_SECONDS"
+      exit 2
+    fi
+    sleep 1
+  done
+  sleep "$EXIT_SETTLE_SECONDS"
 }
 
 relaunch_target_app() {
@@ -586,33 +632,7 @@ if is_target_running; then
             NEXT_PREPARED=0
             idle_streak=0
           else
-            main_pids=()
-            while IFS= read -r pid; do
-              [[ -n "$pid" ]] && main_pids+=("$pid")
-            done < <(find_main_pids)
-
-            if ((${#main_pids[@]} == 0)); then
-              echo "[swap-mac-app] Could not identify main process for $TARGET_APP; leaving staged." >&2
-              exit 2
-            fi
-
-            echo "[swap-mac-app] T3 Code is idle; sending SIGTERM to PID(s): ${main_pids[*]}."
-            write_update_markers
-            SHOULD_RELAUNCH=1
-            kill -TERM "${main_pids[@]}" 2>/dev/null || true
-
-            quit_deadline=$((SECONDS + QUIT_TIMEOUT_SECONDS))
-            while is_target_running; do
-              if ((SECONDS >= quit_deadline)); then
-                echo "[swap-mac-app] $TARGET_APP did not exit within ${QUIT_TIMEOUT_SECONDS}s; abandoning swap and waiting for desktop shutdown before relaunch." >&2
-                rm -rf "$NEXT_APP"
-                while has_desktop_processes; do sleep 1; done
-                sleep "$EXIT_SETTLE_SECONDS"
-                exit 2
-              fi
-              sleep 1
-            done
-            sleep "$EXIT_SETTLE_SECONDS"
+            stop_running_app "T3 Code is idle" 0
             break
           fi
         fi
@@ -631,33 +651,7 @@ if is_target_running; then
         echo "[swap-mac-app] $TARGET_APP exited during staging; swapping without relaunch."
         sleep "$EXIT_SETTLE_SECONDS"
       else
-        main_pids=()
-        while IFS= read -r pid; do
-          [[ -n "$pid" ]] && main_pids+=("$pid")
-        done < <(find_main_pids)
-
-        if ((${#main_pids[@]} == 0)); then
-          echo "[swap-mac-app] Could not identify main process for $TARGET_APP; leaving staged." >&2
-          exit 2
-        fi
-
-        echo "[swap-mac-app] Force-quitting T3 Code; sending SIGTERM to PID(s): ${main_pids[*]}."
-        write_update_markers
-        SHOULD_RELAUNCH=1
-        kill -TERM "${main_pids[@]}" 2>/dev/null || true
-
-        quit_deadline=$((SECONDS + QUIT_TIMEOUT_SECONDS))
-        while is_target_running; do
-          if ((SECONDS >= quit_deadline)); then
-            echo "[swap-mac-app] $TARGET_APP did not exit within ${QUIT_TIMEOUT_SECONDS}s; abandoning swap and waiting for desktop shutdown before relaunch." >&2
-            rm -rf "$NEXT_APP"
-            while has_desktop_processes; do sleep 1; done
-            sleep "$EXIT_SETTLE_SECONDS"
-            exit 2
-          fi
-          sleep 1
-        done
-        sleep "$EXIT_SETTLE_SECONDS"
+        stop_running_app "Force-quitting T3 Code" 1
       fi
       ;;
   esac
@@ -701,6 +695,7 @@ if mv "$NEXT_APP" "$TARGET_APP"; then
     echo "[swap-mac-app] Installed $TARGET_APP (${PREPARED_VERSION:-unknown}); relaunching..."
     # Keep PREV_APP and staged metadata until relaunch succeeds so rollback stays intact.
     if relaunch_target_app; then
+      SWAP_COMMITTED=1
       clear_update_markers 1
       finalize_install_metadata
       retain_previous_slot
@@ -725,6 +720,7 @@ if mv "$NEXT_APP" "$TARGET_APP"; then
       exit 1
     fi
   else
+    SWAP_COMMITTED=1
     finalize_install_metadata
     retain_previous_slot
     echo "[swap-mac-app] Installed $TARGET_APP (${PREPARED_VERSION:-unknown})."

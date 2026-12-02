@@ -131,6 +131,8 @@ function getFreePort() {
   });
 }
 
+const activeChildPids = new Set();
+
 function runBundledCli(args, { t3Home, env, timeoutMs }) {
   return new Promise((resolve, reject) => {
     const child = NodeChildProcess.spawn(appBinary, [serverEntry, ...args], {
@@ -144,6 +146,7 @@ function runBundledCli(args, { t3Home, env, timeoutMs }) {
       stdio: ["ignore", "pipe", "pipe"],
       detached: true,
     });
+    if (child.pid) activeChildPids.add(child.pid);
     let stdout = "";
     let stderr = "";
     let timedOut = false;
@@ -160,10 +163,12 @@ function runBundledCli(args, { t3Home, env, timeoutMs }) {
     }, timeoutMs);
     timer.unref();
     child.on("error", (err) => {
+      if (child.pid) activeChildPids.delete(child.pid);
       clearTimeout(timer);
       reject(err);
     });
     child.on("close", (code, signal) => {
+      if (child.pid) activeChildPids.delete(child.pid);
       clearTimeout(timer);
       resolve({ code, signal, stdout, stderr, timedOut });
     });
@@ -181,38 +186,22 @@ function killProcessGroup(pid, signal) {
   }
 }
 
-function readLiveSettings() {
-  const settingsPath = NodePath.join(liveT3Home, "userdata", "settings.json");
-  if (!NodeFS.existsSync(settingsPath)) return null;
-  try {
-    const raw = NodeFS.readFileSync(settingsPath, "utf8");
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function buildSmokeSettings(liveSettings) {
-  const liveCopilot = liveSettings?.providerInstances?.acpRegistry_github_copilot;
-  const copilotInstance =
-    liveCopilot && typeof liveCopilot === "object"
-      ? { ...liveCopilot, enabled: true }
-      : {
-          driver: "acpRegistry",
-          displayName: "GitHub Copilot",
-          enabled: true,
-          config: {
-            source: "registry",
-            agentId: "github-copilot-cli",
-            distribution: "auto",
-            enabled: true,
-          },
-        };
-
+function buildSmokeSettings() {
+  // Always enforce canonical registry mode without local/commandPath overrides so cold
+  // ACP Registry resolution on Mac's network is exercised rather than bypassed.
   return {
     providerInstances: {
-      acpRegistry_github_copilot: copilotInstance,
+      acpRegistry_github_copilot: {
+        driver: "acpRegistry",
+        displayName: "GitHub Copilot",
+        enabled: true,
+        config: {
+          source: "registry",
+          agentId: "github-copilot-cli",
+          distribution: "auto",
+          enabled: true,
+        },
+      },
       codex: { driver: "codex", enabled: false },
       claudeAgent: { driver: "claudeAgent", enabled: false },
     },
@@ -333,6 +322,30 @@ async function main() {
   let currentStep = "init";
   const extraLogs = {};
 
+  let cleanedUp = false;
+  const cleanupSync = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    for (const pid of activeChildPids) {
+      killProcessGroup(pid, "SIGTERM");
+      killProcessGroup(pid, "SIGKILL");
+    }
+    activeChildPids.clear();
+    if (serverLogFd !== null) {
+      try {
+        NodeFS.closeSync(serverLogFd);
+      } catch {}
+      serverLogFd = null;
+    }
+    NodeFS.rmSync(scratchRoot, { recursive: true, force: true });
+  };
+  const onSignal = (sig) => {
+    cleanupSync();
+    process.exit(sig === "SIGINT" ? 130 : 143);
+  };
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
+
   try {
     // Step 1: Version check.
     currentStep = "version";
@@ -388,7 +401,7 @@ async function main() {
       if (NodeFS.existsSync(fixtureDb)) {
         cloneFile(fixtureDb, NodePath.join(acpUserdata, "statev2.sqlite"));
       }
-      const smokeSettings = buildSmokeSettings(readLiveSettings());
+      const smokeSettings = buildSmokeSettings();
       NodeFS.writeFileSync(
         NodePath.join(acpUserdata, "settings.json"),
         `${JSON.stringify(smokeSettings, null, 2)}\n`,
@@ -431,9 +444,11 @@ async function main() {
           detached: true,
         },
       );
+      if (serverProc.pid) activeChildPids.add(serverProc.pid);
 
       let serverExited = null;
       serverProc.once("exit", (code, signal) => {
+        if (serverProc?.pid) activeChildPids.delete(serverProc.pid);
         serverExited = { code, signal };
       });
 
@@ -563,17 +578,15 @@ async function main() {
     saveFailureDiagnostics(scratchRoot, currentStep, message, extraLogs);
     process.exitCode = 1;
   } finally {
-    if (serverProc?.pid) {
-      killProcessGroup(serverProc.pid, "SIGTERM");
+    process.removeListener("SIGINT", onSignal);
+    process.removeListener("SIGTERM", onSignal);
+    for (const pid of activeChildPids) {
+      killProcessGroup(pid, "SIGTERM");
+    }
+    if (activeChildPids.size > 0) {
       await NodeTimersPromises.setTimeout(500);
-      killProcessGroup(serverProc.pid, "SIGKILL");
     }
-    if (serverLogFd !== null) {
-      try {
-        NodeFS.closeSync(serverLogFd);
-      } catch {}
-    }
-    NodeFS.rmSync(scratchRoot, { recursive: true, force: true });
+    cleanupSync();
   }
 }
 

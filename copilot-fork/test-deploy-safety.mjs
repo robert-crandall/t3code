@@ -583,6 +583,19 @@ NodeTest.test(
       "// stub\n",
     );
     NodeFS.writeFileSync(NodePath.join(repo, "copilot-fork", "sign-mac-app.mjs"), "// stub\n");
+    NodeFS.writeFileSync(
+      NodePath.join(repo, "copilot-fork", "smoke-mac-app.mjs"),
+      `import * as fs from "node:fs";
+import * as path from "node:path";
+const idx = process.argv.indexOf("--state-dir");
+const sd = idx !== -1 ? process.argv[idx + 1] : "";
+if (sd) {
+  fs.mkdirSync(path.join(sd, "smoke-last"), { recursive: true });
+  fs.writeFileSync(path.join(sd, "smoke-last", "error.txt"), "step=acp-copilot-turn\\ncopilot timed out\\n");
+}
+process.exit(1);
+`,
+    );
     NodeChildProcess.execFileSync("git", ["init", "-q", repo]);
     NodeChildProcess.execFileSync("git", ["-C", repo, "config", "user.email", "test@example.com"]);
     NodeChildProcess.execFileSync("git", ["-C", repo, "config", "user.name", "Test"]);
@@ -644,16 +657,6 @@ fi
 exit 0
 `,
     );
-    const failSmoke = NodePath.join(root, "fail-smoke.sh");
-    writeExecutable(
-      failSmoke,
-      `#!/bin/sh
-mkdir -p "${stateDir}/smoke-last"
-printf 'step=acp-copilot-turn\\ncopilot timed out\\n' > "${stateDir}/smoke-last/error.txt"
-exit 1
-`,
-    );
-
     const fakeHome = NodePath.join(root, "home");
     NodeFS.mkdirSync(fakeHome, { recursive: true });
     const abortRes = runCmd("/bin/bash", [DEPLOY_ALL, "0.1.14-copilot.20261202.9"], {
@@ -664,7 +667,6 @@ exit 1
       T3CODE_MAC_STATE_DIR: stateDir,
       T3CODE_MAC_PNPM_CACHE: macCache,
       T3CODE_NTFY_SCRIPT: fakeNtfy,
-      T3CODE_SMOKE_CMD: failSmoke,
     });
     NodeAssert.equal(abortRes.status, 1);
     NodeAssert.match(abortRes.stderr, /ABORTED: Mac pre-swap smoke gate failed/);

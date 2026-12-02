@@ -127,10 +127,18 @@ if [[ -n "$STAGE_FROM" ]]; then
   if [[ -n "$VERSION" ]]; then
     printf '%s\n' "$VERSION" > "$STATE_DIR/staged-linux-desktop-version"
   fi
+  if [[ "$SKIP_RETAIN_PREVIOUS" == "1" ]]; then
+    : > "$STATE_DIR/staged-linux-desktop-skip-retain"
+  else
+    rm -f "$STATE_DIR/staged-linux-desktop-skip-retain"
+  fi
 fi
 
 if [[ -z "$VERSION" && -f "$STATE_DIR/staged-linux-desktop-version" ]]; then
   VERSION="$(cat "$STATE_DIR/staged-linux-desktop-version")"
+fi
+if [[ "$SKIP_RETAIN_PREVIOUS" != "1" && -f "$STATE_DIR/staged-linux-desktop-skip-retain" ]]; then
+  SKIP_RETAIN_PREVIOUS=1
 fi
 
 if [[ ! -d "$STAGED_APP" ]]; then
@@ -192,7 +200,7 @@ if mv "$NEXT_DIR" "$TARGET_DIR"; then
   else
     rm -rf "$PREV_DIR"
   fi
-  rm -f "$STATE_DIR/staged-linux-desktop-version"
+  rm -f "$STATE_DIR/staged-linux-desktop-version" "$STATE_DIR/staged-linux-desktop-skip-retain"
   if [[ -n "$VERSION" ]]; then
     printf '%s\n' "$VERSION" > "$STATE_DIR/installed-linux-desktop-version"
   fi

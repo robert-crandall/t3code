@@ -928,10 +928,27 @@ env | grep '^T3CODE_MAC_' > "${envCapture}" || true
 `,
     );
 
+    // Ensure cleanup_stale_state_dirs preserves an active .smoke.<live-pid>-<rand> dir
+    // while removing a dead-PID smoke dir.
+    const liveSmokeDir = NodePath.join(h.stateDir, `.smoke.${process.pid}-abc123`);
+    const deadSmokeDir = NodePath.join(h.stateDir, ".smoke.999999-dead");
+    NodeFS.mkdirSync(liveSmokeDir, { recursive: true });
+    NodeFS.mkdirSync(deadSmokeDir, { recursive: true });
+
     const app = await h.spawnFakeApp();
     const res = await h.runSwap(["--restart-when-idle"]);
     NodeAssert.equal(res.code, 0, NodeFS.readFileSync(h.swapLog, "utf8"));
     NodeAssert.notEqual(app.proc.exitCode, null);
+    NodeAssert.equal(
+      NodeFS.existsSync(liveSmokeDir),
+      true,
+      "active .smoke.<live-pid>-<rand> dir must not be deleted during swap",
+    );
+    NodeAssert.equal(
+      NodeFS.existsSync(deadSmokeDir),
+      false,
+      "stale dead-PID .smoke dir must be cleaned up",
+    );
 
     const prevSlot = NodePath.join(h.stateDir, "previous");
     NodeAssert.equal(

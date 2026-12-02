@@ -120,6 +120,17 @@ try {
 ' "$out"
 }
 
+# Serialize with deploy-all.sh BEFORE pre-validating slots so a concurrent deploy
+# cannot rotate previous/ between preflight and rollback.
+if ((DRY_RUN == 0)); then
+  mkdir -p "$STATE_DIR"
+  exec 7>>"$STATE_DIR/deploy.flock"
+  if ! /usr/bin/perl -MFcntl=:flock -e 'open(my $fh, "+<&=", 7) or exit 1; flock($fh, LOCK_EX | LOCK_NB) or exit 1;' 2>/dev/null; then
+    echo "[rollback-t3code] Another deploy or rollback is currently in progress ($STATE_DIR/deploy.flock)." >&2
+    exit 1
+  fi
+fi
+
 # --- Phase 1: Pre-validate both hosts before mutating either ---
 
 MAC_PREV_SLOT=""
@@ -229,14 +240,6 @@ fi
 if ((DRY_RUN == 1)); then
   echo "[rollback-t3code] Dry run complete; no changes made."
   exit 0
-fi
-
-# Serialize with deploy-all.sh so a rollback and deploy can never race.
-mkdir -p "$STATE_DIR"
-exec 7>>"$STATE_DIR/deploy.flock"
-if ! /usr/bin/perl -MFcntl=:flock -e 'open(my $fh, "+<&=", 7) or exit 1; flock($fh, LOCK_EX | LOCK_NB) or exit 1;' 2>/dev/null; then
-  echo "[rollback-t3code] Another deploy or rollback is currently in progress ($STATE_DIR/deploy.flock)." >&2
-  exit 1
 fi
 
 # --- Phase 2: Write deploy-hold so scheduled auto-deploys won't reinstall the broken build ---

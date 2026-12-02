@@ -275,18 +275,7 @@ node copilot-fork/sign-mac-app.mjs "$BUILT_APP"
 git -C "$MAC_WORKTREE" checkout -- .
 
 echo "[deploy-all] Step 4/5: Running Mac pre-swap smoke gate against signed candidate..."
-SMOKE_OK=0
-if [[ -n "${T3CODE_SMOKE_CMD:-}" ]]; then
-  if "$T3CODE_SMOKE_CMD" --app "$BUILT_APP" --expect-version "$VERSION" --state-dir "$STATE_DIR"; then
-    SMOKE_OK=1
-  fi
-else
-  if node "$MAC_WORKTREE/copilot-fork/smoke-mac-app.mjs" --app "$BUILT_APP" --expect-version "$VERSION" --state-dir "$STATE_DIR"; then
-    SMOKE_OK=1
-  fi
-fi
-
-if ((SMOKE_OK != 1)); then
+if ! node "$MAC_WORKTREE/copilot-fork/smoke-mac-app.mjs" --app "$BUILT_APP" --expect-version "$VERSION" --state-dir "$STATE_DIR"; then
   err_detail="see $STATE_DIR/smoke-last/error.txt"
   if [[ -f "$STATE_DIR/smoke-last/error.txt" ]]; then
     err_detail="$(tr '\n' ' ' < "$STATE_DIR/smoke-last/error.txt" | cut -c1-240)"
@@ -305,7 +294,7 @@ EOF_UBUNTU_CLEANUP
 fi
 
 echo "[deploy-all] Step 5/5: Smoke passed! Promoting Ubuntu and staging Mac..."
-ssh "$UBUNTU_HOST" bash -s -- "$UBUNTU_REPO" "$VERSION" <<'EOF_UBUNTU_PROMOTE'
+if ! ssh "$UBUNTU_HOST" bash -s -- "$UBUNTU_REPO" "$VERSION" <<'EOF_UBUNTU_PROMOTE'
 set -euo pipefail
 export PATH="$HOME/.vite-plus/bin:$HOME/.local/share/vite-plus/fallback-bin:$HOME/.local/share/mise/shims:$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 
@@ -329,6 +318,16 @@ fi
 
 rm -rf "$BUILD_STAGE_DIR"
 EOF_UBUNTU_PROMOTE
+then
+  echo "[deploy-all] ABORTED: Ubuntu promotion failed for $VERSION; Mac was not staged." >&2
+  send_ntfy_alert \
+    urgent \
+    "T3 Code Ubuntu promote failed ($VERSION)" \
+    "Ubuntu promotion failed after Mac smoke passed. Mac was not staged; check Ubuntu t3code.service status." \
+    "t3code-deploy:${VERSION}" \
+    "ubuntu-promote-failed"
+  exit 1
+fi
 
 STAGED_DIR="$STATE_DIR/staged"
 STAGED_APP="$STAGED_DIR/T3 Code (Beta).app"
