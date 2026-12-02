@@ -187,6 +187,20 @@ cleanup_mac() {
 }
 trap cleanup_mac EXIT
 
+MAC_ENGINE_NODE="$(node -p 'require("./package.json").engines.node')"
+export VP_NODE_VERSION="$MAC_ENGINE_NODE"
+MAC_ENGINE_PNPM="$(node -p 'const pm = require("./package.json").packageManager || ""; pm.startsWith("pnpm@") ? pm.slice(5).split("+")[0] : ""')"
+if [[ -n "$MAC_ENGINE_PNPM" ]]; then
+  for pnpm_dir in \
+    "$HOME/.local/share/vite-plus/package_manager/pnpm/$MAC_ENGINE_PNPM/pnpm/bin" \
+    "$HOME/.vite-plus/package_manager/pnpm/$MAC_ENGINE_PNPM/pnpm/bin"; do
+    if [[ -x "$pnpm_dir/pnpm" ]]; then
+      export PATH="$pnpm_dir:$PATH"
+      break
+    fi
+  done
+fi
+
 export pnpm_config_cache_dir="$MAC_PNPM_CACHE/cache"
 export pnpm_config_store_dir="$MAC_PNPM_CACHE/store"
 export pnpm_config_offline="true"
