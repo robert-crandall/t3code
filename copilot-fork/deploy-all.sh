@@ -64,6 +64,9 @@ git checkout -- .
 git fetch origin --prune
 git checkout -B main "$TARGET_SHA"
 
+ENGINE_NODE="$(node -p 'require("./package.json").engines.node')"
+export VP_NODE_VERSION="$ENGINE_NODE"
+
 cleanup() {
   git -C "$REPO_DIR" checkout -- . >/dev/null 2>&1 || true
   if [[ -n "${TMP_STAGE:-}" && -d "${TMP_STAGE:-}" ]]; then
@@ -164,9 +167,9 @@ fi
 EOF_UBUNTU
 
 echo "[deploy-all] Step 2/4: Syncing prebuilt JS bundle + darwin-arm64 pnpm cache from $UBUNTU_HOST to Mac..."
-rsync -az --delete "${UBUNTU_HOST}:${UBUNTU_REPO}/apps/server/dist/" "$MAC_WORKTREE/apps/server/dist/"
-rsync -az --delete "${UBUNTU_HOST}:${UBUNTU_REPO}/apps/desktop/dist-electron/" "$MAC_WORKTREE/apps/desktop/dist-electron/"
-rsync -az --exclude='_tmp' "${UBUNTU_HOST}:${UBUNTU_MAC_PNPM_CACHE}/" "$MAC_PNPM_CACHE/"
+rsync -a --whole-file --timeout=120 --delete "${UBUNTU_HOST}:${UBUNTU_REPO}/apps/server/dist/" "$MAC_WORKTREE/apps/server/dist/"
+rsync -a --whole-file --timeout=120 --delete "${UBUNTU_HOST}:${UBUNTU_REPO}/apps/desktop/dist-electron/" "$MAC_WORKTREE/apps/desktop/dist-electron/"
+rsync -a --whole-file --timeout=120 --exclude='_tmp' "${UBUNTU_HOST}:${UBUNTU_MAC_PNPM_CACHE}/" "$MAC_PNPM_CACHE/"
 mkdir -p "$HOME/Library/Caches/pnpm"
 if [[ -f "$MAC_PNPM_CACHE/cache/lockfile-verified.jsonl" ]]; then
   cp "$MAC_PNPM_CACHE/cache/lockfile-verified.jsonl" "$HOME/Library/Caches/pnpm/lockfile-verified.jsonl"
@@ -198,8 +201,8 @@ if [[ -d "$MAC_WORKTREE/apps/mobile/node_modules/react-native-enriched-markdown"
   UBUNTU_ENRICHED_MD="${UBUNTU_REPO}/apps/mobile/node_modules/react-native-enriched-markdown"
   echo "[deploy-all] Syncing react-native-enriched-markdown vendored native assets from $UBUNTU_HOST..."
   if mkdir -p "$MAC_ENRICHED_MD/ios/vendor" "$MAC_ENRICHED_MD/cpp/highlight/vendor"; then
-    rsync -az --delete "${UBUNTU_HOST}:${UBUNTU_ENRICHED_MD}/ios/vendor/" "$MAC_ENRICHED_MD/ios/vendor/" || rm -f "$MAC_ENRICHED_MD/ios/vendor/.stamp" || true
-    rsync -az --delete "${UBUNTU_HOST}:${UBUNTU_ENRICHED_MD}/cpp/highlight/vendor/" "$MAC_ENRICHED_MD/cpp/highlight/vendor/" || rm -f "$MAC_ENRICHED_MD/cpp/highlight/vendor/grammars/.stamp" || true
+    rsync -a --whole-file --timeout=120 --delete "${UBUNTU_HOST}:${UBUNTU_ENRICHED_MD}/ios/vendor/" "$MAC_ENRICHED_MD/ios/vendor/" || rm -f "$MAC_ENRICHED_MD/ios/vendor/.stamp" || true
+    rsync -a --whole-file --timeout=120 --delete "${UBUNTU_HOST}:${UBUNTU_ENRICHED_MD}/cpp/highlight/vendor/" "$MAC_ENRICHED_MD/cpp/highlight/vendor/" || rm -f "$MAC_ENRICHED_MD/cpp/highlight/vendor/grammars/.stamp" || true
   fi
   if [[ ! -f "$MAC_ENRICHED_MD/ios/vendor/.stamp" || ! -f "$MAC_ENRICHED_MD/cpp/highlight/vendor/grammars/.stamp" ]]; then
     echo "[deploy-all] WARNING: react-native-enriched-markdown vendor assets are incomplete; copilot-fork/build-ios-app.sh may fail or omit syntax highlighting." >&2
