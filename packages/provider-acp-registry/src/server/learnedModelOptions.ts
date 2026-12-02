@@ -31,6 +31,7 @@ const decodeStored = Schema.decodeUnknownEffect(
     Schema.Struct({
       binding: Schema.String,
       version: Schema.NullOr(Schema.String),
+      launchIdentity: Schema.optional(Schema.NullOr(Schema.String)),
       models: Schema.Record(Schema.String, Schema.Array(ProviderOptionDescriptor)),
     }),
   ),
@@ -47,9 +48,14 @@ const hash = Effect.fn("AcpRegistryLearnedModelOptions.hash")(function* (value: 
 
 interface LearnedState {
   readonly version: string | null;
+  readonly launchIdentity: string | null;
   readonly models: AcpRegistryLearnedModelOptions;
   readonly saved:
-    | { readonly version: string | null; readonly models: AcpRegistryLearnedModelOptions }
+    | {
+        readonly version: string | null;
+        readonly launchIdentity: string | null;
+        readonly models: AcpRegistryLearnedModelOptions;
+      }
     | undefined;
 }
 
@@ -83,19 +89,26 @@ export const makeAcpRegistryLearnedModelOptionsStore = Effect.fn(
   );
   const state = yield* Ref.make<LearnedState>({
     version: null,
+    launchIdentity: null,
     models: new Map(),
     saved:
       saved?.binding === binding
-        ? { version: saved.version, models: new Map(Object.entries(saved.models)) }
+        ? {
+            version: saved.version,
+            launchIdentity: saved.launchIdentity ?? null,
+            models: new Map(Object.entries(saved.models)),
+          }
         : undefined,
   });
   const lock = yield* Semaphore.make(1);
+  const liveModelRevisions = new Map<string, number>();
   const persist = (current: LearnedState) =>
     writeFileStringAtomically({
       filePath,
       contents: JSON.stringify({
         binding,
         version: current.version,
+        ...(current.launchIdentity === null ? {} : { launchIdentity: current.launchIdentity }),
         models: Object.fromEntries(current.models),
       }),
     }).pipe(
@@ -116,21 +129,63 @@ export const makeAcpRegistryLearnedModelOptionsStore = Effect.fn(
 
   return {
     get: Ref.get(state).pipe(Effect.map((current) => current.models)),
-    setVersion: (version: string | null) =>
+    setVersion: (
+      version: string | null,
+      options?: {
+        readonly launchIdentity?: string;
+        readonly forceClear?: boolean;
+        readonly preserveLiveAfter?: number;
+        readonly initialOnly?: boolean;
+      },
+    ) =>
       update((current) => {
-        if (version === null || version === current.version) return current;
-        // Options learned before the version was known came from this same binary.
-        const learnedThisRun = current.version === null ? current.models : new Map();
+        if (options?.initialOnly === true && current.version !== null) return current;
+        const launchIdentity = options?.launchIdentity ?? null;
+        const preserveLiveAfter = options?.preserveLiveAfter;
+        const runtimeChanged =
+          options?.forceClear === true ||
+          (version !== null &&
+            (version !== current.version || launchIdentity !== current.launchIdentity));
+        if (!runtimeChanged) return current;
+        const preserve = (modelId: string) =>
+          preserveLiveAfter !== undefined &&
+          (options?.forceClear === true || current.version !== null)
+            ? (liveModelRevisions.get(modelId) ?? 0) > preserveLiveAfter
+            : current.version === null &&
+              (current.launchIdentity === null || current.launchIdentity === launchIdentity);
+        const kept = new Map(
+          [...current.models.entries()].filter(([modelId]) => preserve(modelId)),
+        );
+        for (const modelId of liveModelRevisions.keys()) {
+          if (!kept.has(modelId)) liveModelRevisions.delete(modelId);
+        }
         const stored =
-          current.saved?.version === version ? current.saved.models : new Map<string, never>();
-        return { version, models: new Map([...stored, ...learnedThisRun]), saved: undefined };
+          options?.forceClear !== true &&
+          version !== null &&
+          current.saved?.version === version &&
+          current.saved.launchIdentity === launchIdentity
+            ? current.saved.models
+            : new Map<string, ReadonlyArray<ProviderOptionDescriptor>>();
+        return {
+          version,
+          launchIdentity,
+          models: new Map([...stored, ...kept]),
+          saved: undefined,
+        };
       }),
     learn: (
       modelId: string,
       options: ReadonlyArray<ProviderOptionDescriptor>,
       source: "live" | "discovered",
+      liveRevision?: number,
     ) =>
       update((current) => {
+        if (source === "live" && liveRevision !== undefined) {
+          liveModelRevisions.set(
+            modelId,
+            Math.max(liveModelRevisions.get(modelId) ?? 0, liveRevision),
+          );
+        }
         const existing = current.models.get(modelId);
         if (
           existing !== undefined &&
@@ -140,7 +195,10 @@ export const makeAcpRegistryLearnedModelOptionsStore = Effect.fn(
         }
         return { ...current, models: new Map(current.models).set(modelId, options) };
       }),
-    clear: update(() => ({ version: null, models: new Map(), saved: undefined })),
+    clear: update(() => {
+      liveModelRevisions.clear();
+      return { version: null, launchIdentity: null, models: new Map(), saved: undefined };
+    }),
   };
 });
 
