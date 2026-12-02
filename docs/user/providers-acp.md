@@ -51,6 +51,10 @@ version published by the Registry. Their commands are available in a new server 
 sign-in and direct use. Removing an agent's last provider instance removes T3-managed binary files
 but keeps package installs. To use an existing local binary, set **Executable override** explicitly.
 
+T3 Code checks the Registry for new versions in the background and installs them for T3-managed
+agents on the next provider check; a check is skipped while that agent is starting a session.
+Refreshing providers in Settings checks the Registry right away.
+
 ## Signing in
 
 Open the agent's account section in **Settings → Providers** on web or desktop. Choose
@@ -134,20 +138,7 @@ Checkpoint rollback restores your files as usual. ACP agents cannot rewind their
 so the next turn after a rollback starts a fresh agent session and T3 Code sends it the kept
 conversation, without the turns you rolled back.
 
-## Text generation
-
-GitHub Copilot can write T3's thread titles, commit messages, branch names, and pull request
-descriptions. Choose a Copilot model in **Settings → Threads → Text generation**. If
-**Settings → Source control → Source control writer model** is turned on, that model writes commit
-messages, branch names, and pull request text instead, so choose Copilot there too or turn it off.
-T3 Code never switches to Copilot on its own, because each request counts against your Copilot plan,
-so a low-cost model is a good choice. These requests run without tools, user-configured Copilot
-hooks, MCP servers, plugins, or custom instructions. Administrator-managed Copilot policy hooks still run.
-A `userPromptSubmitted` policy hook receives the text-generation prompt. These requests stay out
-of your Copilot session history. Copilot cannot write review guides, which need to read the checkout.
-
-Other Registry agents are not used for text generation. Configure another provider for those
-actions.
+Each ACP Registry agent can also generate thread titles, commit messages, pull request drafts, branch names, review guides, and prompt suggestions in **Settings → Text generation**. Pick an instance and any model it reports, or enter a custom model slug when the agent accepts models it does not list. GitHub Copilot CLI instances run text generation through an isolated CLI invocation without tools, user hooks, MCP servers, plugins, custom instructions, or session history (review guides still require another provider). Other ACP Registry agents run in a throwaway session with a temporary working directory and tools turned off when the agent offers a read-only mode.
 
 ## Advanced configuration
 
