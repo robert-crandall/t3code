@@ -151,10 +151,10 @@ EOF_WRAPPER
 snapshot_live_db_to() {
   local dest_userdata="$1"
   [[ -f "$STATE_DB" ]] || return 0
-  mkdir -p "$dest_userdata"
-  clone_file "$STATE_DB" "$dest_userdata/statev2.sqlite"
+  mkdir -p "$dest_userdata" || return 1
+  clone_file "$STATE_DB" "$dest_userdata/statev2.sqlite" || return 1
   if [[ -f "${STATE_DB}-wal" ]]; then
-    clone_file "${STATE_DB}-wal" "$dest_userdata/statev2.sqlite-wal"
+    clone_file "${STATE_DB}-wal" "$dest_userdata/statev2.sqlite-wal" || return 1
   fi
 }
 
@@ -206,10 +206,15 @@ restore_db_from() {
     echo "[activate-linux-runtime] Requested DB snapshot missing at $src_userdata/statev2.sqlite" >&2
     return 1
   fi
-  mkdir -p "$(dirname "$STATE_DB")"
+  mkdir -p "$(dirname "$STATE_DB")" || return 1
   if [[ -f "$STATE_DB" ]]; then
     PRE_ROLLBACK_DB_DIR="$STATE_DIR/pre-rollback-db.$(date -u '+%Y%m%dT%H%M%SZ').$$"
-    snapshot_live_db_to "$PRE_ROLLBACK_DB_DIR"
+    if ! snapshot_live_db_to "$PRE_ROLLBACK_DB_DIR"; then
+      echo "[activate-linux-runtime] Failed to back up live DB to $PRE_ROLLBACK_DB_DIR; refusing to overwrite DB." >&2
+      rm -rf "$PRE_ROLLBACK_DB_DIR" 2>/dev/null || true
+      PRE_ROLLBACK_DB_DIR=""
+      return 1
+    fi
     local old_backups=()
     while IFS= read -r b; do
       [[ -n "$b" ]] && old_backups+=("$b")
@@ -240,20 +245,25 @@ commit_previous_slot() {
   fi
 }
 
+OLD_VERSION="$(read_active_version)"
+
 if [[ -n "$ARCHIVE" ]]; then
+  if [[ "$OLD_VERSION" == "$VERSION" ]]; then
+    echo "[activate-linux-runtime] Refusing to overwrite currently active runtime $VERSION with --archive; bump the version number." >&2
+    exit 1
+  fi
   if [[ ! -f "$ARCHIVE" ]]; then
     echo "[activate-linux-runtime] Archive not found: $ARCHIVE" >&2
     exit 1
   fi
   TMP_INSTALL="$VERSIONS_DIR/.tmp-${VERSION}-$$"
-  rm -rf "$TMP_INSTALL" "$DEST_DIR"
+  rm -rf "$TMP_INSTALL"
   mkdir -p "$TMP_INSTALL"
   tar -xzf "$ARCHIVE" -C "$TMP_INSTALL" --strip-components=1
   printf '%s\n' "$VERSION" > "$TMP_INSTALL/.install-complete"
+  rm -rf "$DEST_DIR"
   mv "$TMP_INSTALL" "$DEST_DIR"
 fi
-
-OLD_VERSION="$(read_active_version)"
 
 PREV_UBUNTU_SOURCE="$PREV_UBUNTU_DIR"
 if [[ ! -d "$PREV_UBUNTU_SOURCE" && -d "$PREV_UBUNTU_OLD" ]]; then

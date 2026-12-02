@@ -442,6 +442,23 @@ exit 0
       "b-ready-db-state",
       "readiness timeout must restore pre-activation DB when blocked",
     );
+
+    // 7. Rejects --archive targeting the currently active version before deleting or stopping it.
+    const sameVerRes = runCmd(
+      "/bin/bash",
+      [ACTIVATE_LINUX, "0.1.2-new", "--archive", newArchive],
+      baseEnv,
+    );
+    NodeAssert.equal(sameVerRes.status, 1);
+    NodeAssert.match(
+      sameVerRes.stderr,
+      /Refusing to overwrite currently active runtime 0\.1\.2-new/,
+    );
+    NodeAssert.equal(
+      NodeFS.existsSync(NodePath.join(t3Home, "runtime", "versions", "0.1.2-new", "t3")),
+      true,
+      "currently active runtime must remain intact when rejected",
+    );
   },
 );
 
@@ -949,7 +966,8 @@ exit 0
       /notify --tier urgent --title T3 Code deploy aborted \(0\.1\.14-copilot\.20261202\.9\) --message .* --scope-id t3code-deploy:0\.1\.14-copilot\.20261202\.9 --alert-key mac-smoke-failed/,
     );
 
-    // 3. When Linux Desktop promotion fails in Ubuntu promote, CLI runtime activation does not run and Mac is not staged.
+    // 3. When Linux Desktop promotion fails after swapping (e.g. install_desktop_integration failure),
+    //    CLI runtime activation does not run, the swapped bundle is compensated back to B, and prior slot A is restored.
     NodeFS.writeFileSync(
       NodePath.join(repo, "copilot-fork", "smoke-mac-app.mjs"),
       "process.exit(0);\n",
@@ -959,9 +977,36 @@ exit 0
 
     const fakeUbuntuRepo = NodePath.join(root, "ubuntu-repo");
     const runtimeActivatedMarker = NodePath.join(root, "runtime-activated");
+    const desktopSwapLog = NodePath.join(root, "desktop-swap.log");
+    const ubuntuStateDir = NodePath.join(fakeHome, ".local", "state", "t3code-custom");
+    NodeFS.mkdirSync(NodePath.join(ubuntuStateDir, "previous", "linux-unpacked"), {
+      recursive: true,
+    });
+    NodeFS.writeFileSync(
+      NodePath.join(ubuntuStateDir, "previous", "linux-unpacked", "tag.txt"),
+      "slot-A\n",
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(ubuntuStateDir, "previous", "linux-desktop-version"),
+      "0.1.12-A\n",
+    );
+    writeExecutable(NodePath.join(stubBin, "flock"), "#!/bin/sh\nexit 0\n");
     writeExecutable(
       NodePath.join(fakeUbuntuRepo, "copilot-fork", "swap-linux-app.sh"),
-      "#!/bin/sh\necho 'simulated desktop swap failure' >&2\nexit 1\n",
+      `#!/bin/sh
+echo "$*" >> "${desktopSwapLog}"
+if [ "$1" = "--skip-retain-previous" ]; then
+  printf '0.1.13-B\n' > "${ubuntuStateDir}/installed-linux-desktop-version"
+  exit 0
+fi
+# Simulate swap-linux-app.sh swapping B -> C into previous/linux-unpacked and then failing in install_desktop_integration.
+mkdir -p "${ubuntuStateDir}/previous/linux-unpacked"
+printf 'bundle-B\n' > "${ubuntuStateDir}/previous/linux-unpacked/tag.txt"
+printf '0.1.13-B\n' > "${ubuntuStateDir}/previous/linux-desktop-version"
+printf '0.1.14-copilot.20261202.9\n' > "${ubuntuStateDir}/installed-linux-desktop-version"
+echo 'simulated post-swap desktop integration failure' >&2
+exit 1
+`,
     );
     writeExecutable(
       NodePath.join(fakeUbuntuRepo, "copilot-fork", "activate-linux-runtime.sh"),
@@ -995,6 +1040,30 @@ exit 0
       NodeFS.existsSync(runtimeActivatedMarker),
       false,
       "CLI runtime must not activate if Linux Desktop promotion fails",
+    );
+    NodeAssert.equal(
+      NodeFS.readFileSync(
+        NodePath.join(ubuntuStateDir, "installed-linux-desktop-version"),
+        "utf8",
+      ).trim(),
+      "0.1.13-B",
+      "post-swap Desktop failure must compensate back to bundle B",
+    );
+    NodeAssert.equal(
+      NodeFS.readFileSync(
+        NodePath.join(ubuntuStateDir, "previous", "linux-unpacked", "tag.txt"),
+        "utf8",
+      ),
+      "slot-A\n",
+      "post-swap Desktop compensation must restore prior slot A",
+    );
+    NodeAssert.equal(
+      NodeFS.readFileSync(
+        NodePath.join(ubuntuStateDir, "previous", "linux-desktop-version"),
+        "utf8",
+      ).trim(),
+      "0.1.12-A",
+      "post-swap Desktop compensation must keep slot A version in sync",
     );
     NodeAssert.equal(
       NodeFS.existsSync(NodePath.join(stateDir, "staged")),
