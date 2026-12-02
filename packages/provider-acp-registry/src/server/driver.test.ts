@@ -13,6 +13,7 @@ import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { toCustomModelSetting } from "@t3tools/shared/model";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -130,7 +131,7 @@ describe("acpRegistrySnapshotReadiness", () => {
     expect(model?.capabilities?.optionDescriptors).toEqual([fastMode]);
   });
 
-  it("shows the version reported by a local ACP agent", () => {
+  it("shows the version reported by a local or host-backed ACP agent", () => {
     const probe = acpRegistryProbeResult(identity.instanceId, {
       sessionId: "test-session",
       initializeResult: {
@@ -148,6 +149,34 @@ describe("acpRegistrySnapshotReadiness", () => {
       probe: { probe, slashCommands: [], skills: [] },
     });
     expect(snapshot.version).toBe("1.5.9");
+    expect(
+      buildCheckedAcpRegistrySnapshot({
+        ...identity,
+        settings: decodeSettings({ agentId: "github-copilot-cli" }),
+        checkedAt: "2026-08-13T10:00:00.000Z",
+        inspection: {
+          status: "ready",
+          agentId: "github-copilot-cli",
+          version: null,
+          distribution: "npx",
+        },
+        probe: { probe, slashCommands: [], skills: [] },
+      }).version,
+    ).toBe("1.5.9");
+    expect(
+      buildCheckedAcpRegistrySnapshot({
+        ...identity,
+        settings: decodeSettings({ agentId: "github-copilot-cli" }),
+        checkedAt: "2026-08-13T10:00:00.000Z",
+        inspection: {
+          status: "ready",
+          agentId: "github-copilot-cli",
+          version: "1.0.0",
+          distribution: "npx",
+        },
+        probe: { probe, slashCommands: [], skills: [] },
+      }).version,
+    ).toBe("1.0.0");
     const withoutVersion = acpRegistryProbeResult(identity.instanceId, {
       sessionId: "test-session",
       initializeResult: { protocolVersion: 1 },
@@ -988,7 +1017,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 const perModelEffortAgentSource = `
 import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-const [logPath, modelsPath] = process.argv.slice(2);
+const [logPath, modelsPath, versionPath, probesPath] = process.argv.slice(2);
 const levels = JSON.parse(readFileSync(modelsPath, "utf8"));
 const modelIds = Object.keys(levels);
 let current = modelIds[0];
@@ -1019,8 +1048,18 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, params } = JSON.parse(line);
   if (id === undefined) return;
   if (method === "initialize") {
-    send({ id, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] } });
+    const version = versionPath ? readFileSync(versionPath, "utf8").trim() : "";
+    send({
+      id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: {},
+        authMethods: [],
+        ...(version ? { agentInfo: { name: "fake", version } } : {}),
+      },
+    });
   } else if (method === "session/new") {
+    if (probesPath) appendFileSync(probesPath, "probe\\n");
     send({ id, result: { sessionId: "probe-session", configOptions: configOptions() } });
     send({
       method: "session/update",
@@ -1281,6 +1320,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
 
   const makePerModelEffortAgent = Effect.fn("makePerModelEffortAgent")(function* (
     levels: Readonly<Record<string, ReadonlyArray<string> | null>>,
+    reportedVersion = "",
   ) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -1288,20 +1328,38 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     const agentPath = path.join(directory, "agent.mjs");
     const logPath = path.join(directory, "switches.log");
     const modelsPath = path.join(directory, "models.json");
+    const versionPath = path.join(directory, "version.txt");
+    const probesPath = path.join(directory, "probes.log");
     yield* fileSystem.writeFileString(agentPath, perModelEffortAgentSource);
     yield* fileSystem.writeFileString(logPath, "");
     yield* fileSystem.writeFileString(modelsPath, JSON.stringify(levels));
+    yield* fileSystem.writeFileString(versionPath, reportedVersion);
+    yield* fileSystem.writeFileString(probesPath, "");
     return {
-      spawn: { command: process.execPath, args: [agentPath, logPath, modelsPath] },
-      modelSwitches: fileSystem
-        .readFileString(logPath)
-        .pipe(Effect.map((log) => log.split("\n").filter((line) => line.length > 0))),
+      spawn: {
+        command: process.execPath,
+        args: [agentPath, logPath, modelsPath, versionPath, probesPath],
+      },
+      setReportedVersion: (version: string) =>
+        fileSystem.writeFileString(versionPath, version).pipe(Effect.orDie),
+      probeCount: fileSystem.readFileString(probesPath).pipe(
+        Effect.orDie,
+        Effect.map((log) => log.split("\n").filter((line) => line.length > 0).length),
+      ),
+      modelSwitches: fileSystem.readFileString(logPath).pipe(
+        Effect.orDie,
+        Effect.map((log) => log.split("\n").filter((line) => line.length > 0)),
+      ),
     };
   });
   const createRegistryInstance = (
     instanceId: ProviderInstanceId,
     spawn: { readonly command: string; readonly args: ReadonlyArray<string> },
-    version: string,
+    version: string | null,
+    options?: {
+      readonly launchIdentity?: string;
+      readonly onResolve?: () => Effect.Effect<void>;
+    },
   ) =>
     AcpRegistryDriver.create({
       instanceId,
@@ -1316,8 +1374,12 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           agentId: "test-agent",
           version,
           distribution: "npx",
+          launchIdentity: options?.launchIdentity ?? "host-launch-id",
         }),
-        resolve: () => Effect.succeed({ distribution: "npx" as const, spawn }),
+        resolve: () =>
+          (options?.onResolve ? options.onResolve() : Effect.void).pipe(
+            Effect.as({ distribution: "npx" as const, spawn }),
+          ),
       }),
     );
   const effortLevels = (snapshot: ServerProvider) =>
@@ -1336,7 +1398,9 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
   ) =>
     Effect.gen(function* () {
       const reached = yield* instance.snapshot.streamChanges.pipe(
-        Stream.filter((snapshot) => effortLevels(snapshot) === expected),
+        Stream.filter(
+          (snapshot) => snapshot.message === undefined && effortLevels(snapshot) === expected,
+        ),
         Stream.runHead,
         Effect.forkScoped({ startImmediately: true }),
       );
@@ -1496,7 +1560,274 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       // An agent update makes every stored level stale.
       yield* runInstance("2.0.0", "default:medium+high,other:low+high");
       expect(yield* agent.modelSwitches).toEqual(["other", "default", "other", "default"]);
+
+      const clock = yield* Clock.Clock;
+      let nowOffsetMs = 0;
+      const hostInstanceId = ProviderInstanceId.make("acpRegistry_host_persisted");
+      const hostAgent = yield* makePerModelEffortAgent(
+        {
+          default: ["medium", "high"],
+          other: ["low", "high"],
+        },
+        "1.0.0",
+      );
+      const runHostInstance = (
+        expected: string,
+        expectedVersion: string,
+        then: (
+          instance: Effect.Success<ReturnType<typeof createRegistryInstance>>,
+        ) => Effect.Effect<void, never, Scope.Scope> = () => Effect.void,
+        launchIdentity?: string,
+      ) =>
+        Effect.scoped(
+          createRegistryInstance(
+            hostInstanceId,
+            hostAgent.spawn,
+            null,
+            launchIdentity === undefined ? undefined : { launchIdentity },
+          ).pipe(
+            Effect.tap((instance) => refreshUntilEffortLevels(instance, expected)),
+            Effect.tap((instance) =>
+              instance.snapshot.getSnapshot.pipe(
+                Effect.tap((snapshot) =>
+                  Effect.sync(() => expect(snapshot.version).toBe(expectedVersion)),
+                ),
+              ),
+            ),
+            Effect.flatMap(then),
+            Effect.provideService(
+              Clock.Clock,
+              Object.assign(Object.create(clock), {
+                currentTimeMillis: clock.currentTimeMillis.pipe(
+                  Effect.map((now) => now + nowOffsetMs),
+                ),
+              }),
+            ),
+          ),
+        );
+
+      yield* runHostInstance("default:medium+high,other:low+high", "1.0.0");
+      expect(yield* hostAgent.modelSwitches).toEqual(["other", "default"]);
+
+      yield* runHostInstance("default:medium+high,other:low+high", "1.0.0", (instance) =>
+        Effect.gen(function* () {
+          const probesBeforeWarm = yield* hostAgent.probeCount;
+          yield* hostAgent.setReportedVersion("1.5.0");
+          const warmEnriched = yield* instance.snapshot.streamChanges.pipe(
+            Stream.filter(
+              (snapshot) =>
+                snapshot.message === undefined &&
+                effortLevels(snapshot) === "default:medium+high,other:low+high",
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          yield* instance.snapshot.refresh;
+          yield* Fiber.join(warmEnriched);
+          expect(yield* hostAgent.probeCount).toBe(probesBeforeWarm);
+          expect((yield* instance.snapshot.getSnapshot).version).toBe("1.0.0");
+          expect(yield* hostAgent.modelSwitches).toEqual(["other", "default"]);
+
+          const liveUpdated = yield* instance.snapshot.streamChanges.pipe(
+            Stream.filter(
+              (snapshot) => effortLevels(snapshot) === "default:medium+high,other:xhigh",
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          yield* coordinator.publishLiveConfiguration(
+            hostInstanceId,
+            liveSession(["default", "other"], "other", ["xhigh"]),
+          );
+          yield* Fiber.join(liveUpdated);
+
+          yield* hostAgent.setReportedVersion("2.0.0");
+          nowOffsetMs += 16 * 60_000;
+          yield* refreshUntilEffortLevels(instance, "default:medium+high,other:low+high");
+          expect(yield* hostAgent.probeCount).toBe(probesBeforeWarm + 1);
+          expect((yield* instance.snapshot.getSnapshot).version).toBe("2.0.0");
+
+          yield* hostAgent.setReportedVersion("");
+          nowOffsetMs += 16 * 60_000;
+          const clearedVersion = yield* instance.snapshot.streamChanges.pipe(
+            Stream.filter(
+              (snapshot) =>
+                snapshot.version === null &&
+                effortLevels(snapshot) === "default:medium+high,other:low+high",
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          yield* instance.snapshot.refresh;
+          yield* Fiber.join(clearedVersion);
+          expect(yield* hostAgent.probeCount).toBe(probesBeforeWarm + 2);
+
+          yield* hostAgent.setReportedVersion("3.0.0");
+          nowOffsetMs += 16 * 60_000;
+          const versionedAgain = yield* instance.snapshot.streamChanges.pipe(
+            Stream.filter(
+              (snapshot) =>
+                snapshot.version === "3.0.0" &&
+                effortLevels(snapshot) === "default:medium+high,other:low+high",
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          yield* instance.snapshot.refresh;
+          yield* Fiber.join(versionedAgain);
+          expect(yield* hostAgent.probeCount).toBe(probesBeforeWarm + 3);
+        }),
+      );
+      expect(yield* hostAgent.modelSwitches).toEqual([
+        "other",
+        "default",
+        "other",
+        "default",
+        "other",
+        "default",
+        "other",
+        "default",
+      ]);
+
+      // A cold restart that resolves a different host binary at the same version re-discovers options.
+      yield* runHostInstance(
+        "default:medium+high,other:low+high",
+        "3.0.0",
+        () => Effect.void,
+        "host-launch-id-alternate",
+      );
+      expect(yield* hostAgent.modelSwitches).toEqual([
+        "other",
+        "default",
+        "other",
+        "default",
+        "other",
+        "default",
+        "other",
+        "default",
+        "other",
+        "default",
+      ]);
     }),
+  );
+
+  it.effect(
+    "preserves multi-model live options learned while a runtime-changing probe is in flight",
+    () =>
+      Effect.gen(function* () {
+        const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+        const clock = yield* Clock.Clock;
+        let nowOffsetMs = 0;
+        let resolveGate:
+          | {
+              readonly entered: Deferred.Deferred<void>;
+              readonly release: Deferred.Deferred<void>;
+            }
+          | undefined;
+        const instanceId = ProviderInstanceId.make("acpRegistry_mid_probe_live");
+        const agent = yield* makePerModelEffortAgent(
+          {
+            default: ["medium", "high"],
+            other: ["low", "high"],
+            third: ["low", "high"],
+            fourth: ["low", "high"],
+          },
+          "1.0.0",
+        );
+
+        yield* Effect.scoped(
+          createRegistryInstance(instanceId, agent.spawn, null, {
+            onResolve: () =>
+              Effect.gen(function* () {
+                if (resolveGate === undefined) return;
+                yield* Deferred.succeed(resolveGate.entered, undefined);
+                yield* Deferred.await(resolveGate.release);
+              }),
+          }).pipe(
+            Effect.flatMap((instance) =>
+              Effect.gen(function* () {
+                const initialLevels =
+                  "default:medium+high,other:low+high,third:low+high,fourth:low+high";
+                yield* refreshUntilEffortLevels(instance, initialLevels);
+                expect((yield* instance.snapshot.getSnapshot).version).toBe("1.0.0");
+
+                yield* agent.setReportedVersion("2.0.0");
+                nowOffsetMs += 16 * 60_000;
+                resolveGate = {
+                  entered: yield* Deferred.make<void>(),
+                  release: yield* Deferred.make<void>(),
+                };
+                yield* instance.snapshot.refresh;
+                yield* Deferred.await(resolveGate.entered);
+
+                const allModels = ["default", "other", "third", "fourth"];
+                const otherLive = yield* instance.snapshot.streamChanges.pipe(
+                  Stream.filter(
+                    (snapshot) =>
+                      effortLevels(snapshot) ===
+                      "default:medium+high,other:xhigh,third:low+high,fourth:low+high",
+                  ),
+                  Stream.runHead,
+                  Effect.forkScoped({ startImmediately: true }),
+                );
+                yield* coordinator.publishLiveConfiguration(
+                  instanceId,
+                  liveSession(allModels, "other", ["xhigh"]),
+                );
+                yield* Fiber.join(otherLive);
+
+                const thirdLive = yield* instance.snapshot.streamChanges.pipe(
+                  Stream.filter(
+                    (snapshot) =>
+                      effortLevels(snapshot) ===
+                      "default:medium+high,other:xhigh,third:max,fourth:low+high",
+                  ),
+                  Stream.runHead,
+                  Effect.forkScoped({ startImmediately: true }),
+                );
+                yield* coordinator.publishLiveConfiguration(
+                  instanceId,
+                  liveSession(allModels, "third", ["max"]),
+                );
+                yield* Fiber.join(thirdLive);
+
+                const upgraded = yield* instance.snapshot.streamChanges.pipe(
+                  Stream.filter(
+                    (snapshot) =>
+                      snapshot.version === "2.0.0" &&
+                      effortLevels(snapshot) ===
+                        "default:medium+high,other:xhigh,third:max,fourth:low+high",
+                  ),
+                  Stream.runHead,
+                  Effect.forkScoped({ startImmediately: true }),
+                );
+                yield* Deferred.succeed(resolveGate.release, undefined);
+                yield* Fiber.join(upgraded);
+                expect(effortLevels(yield* instance.snapshot.getSnapshot)).toBe(
+                  "default:medium+high,other:xhigh,third:max,fourth:low+high",
+                );
+                // Discovery ran for untouched `fourth` without re-probing live-updated `other` or `third`.
+                expect(yield* agent.modelSwitches).toEqual([
+                  "other",
+                  "third",
+                  "fourth",
+                  "default",
+                  "fourth",
+                  "default",
+                ]);
+              }),
+            ),
+            Effect.provideService(
+              Clock.Clock,
+              Object.assign(Object.create(clock), {
+                currentTimeMillis: clock.currentTimeMillis.pipe(
+                  Effect.map((now) => now + nowOffsetMs),
+                ),
+              }),
+            ),
+          ),
+        );
+      }),
   );
 
   it.effect(

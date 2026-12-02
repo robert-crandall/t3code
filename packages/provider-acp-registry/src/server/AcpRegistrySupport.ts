@@ -593,15 +593,20 @@ function registryLaunchIdentity(input: {
   return JSON.stringify({
     version: input.version,
     kind: input.distribution.kind,
-    ...(input.commandOverride ? { commandOverride: input.commandOverride } : {}),
-    ...(input.distribution.packageName ? { packageName: input.distribution.packageName } : {}),
-    ...(input.distribution.binaryTarget
-      ? {
-          archive: input.distribution.binaryTarget.archive,
-          cmd: input.distribution.binaryTarget.cmd,
-          sha256: input.distribution.binaryTarget.sha256 ?? null,
-        }
-      : {}),
+    ...(input.commandOverride
+      ? { commandOverride: input.commandOverride }
+      : {
+          ...(input.distribution.packageName
+            ? { packageName: input.distribution.packageName }
+            : {}),
+          ...(input.distribution.binaryTarget
+            ? {
+                archive: input.distribution.binaryTarget.archive,
+                cmd: input.distribution.binaryTarget.cmd,
+                sha256: input.distribution.binaryTarget.sha256 ?? null,
+              }
+            : {}),
+        }),
     args: input.distribution.args,
     env: envEntries,
   });
@@ -1272,6 +1277,66 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         path.join(packageReceiptsDirectory, `${agentId}-${digest.slice(0, 16)}.json`),
       ),
     );
+
+  const toAbsoluteExecutablePath = (command: string): string => {
+    const root = path.parse(command).root;
+    return path.isAbsolute(command)
+      ? command
+      : `${path.resolve(root)}${path.sep}${command.slice(root.length)}`;
+  };
+
+  const isSubpath = (parent: string, child: string): boolean => {
+    const relative = path.relative(path.resolve(parent), path.resolve(child));
+    return relative.length === 0 || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  };
+
+  const isWithinInstallsDirectory = Effect.fn("AcpRegistryCatalog.isWithinInstallsDirectory")(
+    function* (candidatePath: string) {
+      if (isSubpath(installsDirectory, candidatePath)) return true;
+      const [installsRealPath, candidateRealPath] = yield* Effect.all([
+        fileSystem.realPath(installsDirectory).pipe(Effect.option),
+        fileSystem.realPath(candidatePath).pipe(Effect.option),
+      ]);
+      return (
+        Option.isSome(installsRealPath) &&
+        Option.isSome(candidateRealPath) &&
+        isSubpath(installsRealPath.value, candidateRealPath.value)
+      );
+    },
+  );
+
+  const resolveHostCopilotExecutable = Effect.fn("AcpRegistryCatalog.resolveHostCopilotExecutable")(
+    function* (agent: AcpRegistryAgent, environment: NodeJS.ProcessEnv) {
+      if (agent.id !== "github-copilot-cli") return Option.none<string>();
+      const rawPath = readEnvironmentPath(environment, platform);
+      if (rawPath === undefined) return Option.none<string>();
+      const delimiter = platform === "win32" ? ";" : ":";
+      const rest =
+        platform === "win32"
+          ? Object.fromEntries(
+              Object.entries(environment).filter(([key]) => key.toLowerCase() !== "path"),
+            )
+          : environment;
+      const entries = rawPath
+        .split(delimiter)
+        .map((entry) =>
+          entry.length === 0 && rawPath.length > 0 && platform !== "win32" ? "." : entry,
+        )
+        .filter((entry) => entry.length > 0);
+      for (const candidate of ["copilot", "github-copilot-cli"] as const) {
+        for (const entry of entries) {
+          if (yield* isWithinInstallsDirectory(entry)) continue;
+          const resolved = yield* resolveExecutable(candidate, { ...rest, PATH: entry });
+          if (resolved === undefined) continue;
+          const absoluteResolved = toAbsoluteExecutablePath(resolved);
+          if (!(yield* isWithinInstallsDirectory(absoluteResolved))) {
+            return Option.some(absoluteResolved);
+          }
+        }
+      }
+      return Option.none<string>();
+    },
+  );
 
   const readPackageReceipt = Effect.fn("AcpRegistryCatalog.readPackageReceipt")(function* (
     agent: AcpRegistryAgent,
@@ -1974,9 +2039,17 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           ),
         );
       } else {
-        yield* withInstallPermit(agent.id)(
-          ensureGlobalPackage(agent, distribution.kind, distribution.packageName!, hostEnvironment),
-        );
+        const hostCopilotExecutable = yield* resolveHostCopilotExecutable(agent, hostEnvironment);
+        if (Option.isNone(hostCopilotExecutable)) {
+          yield* withInstallPermit(agent.id)(
+            ensureGlobalPackage(
+              agent,
+              distribution.kind,
+              distribution.packageName!,
+              hostEnvironment,
+            ),
+          );
+        }
       }
       return {
         agentId: agent.id,
@@ -2101,15 +2174,24 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       }
 
       const runner = packageManagerFor(distribution.kind)!;
+      const effectiveEnvironment = environment ?? hostEnvironment;
+      const hostExecutable = yield* resolveHostCopilotExecutable(agent, effectiveEnvironment);
       const available =
-        (yield* resolveExecutable(runner, environment ?? hostEnvironment)) !== undefined;
+        Option.isSome(hostExecutable) ||
+        (yield* resolveExecutable(runner, effectiveEnvironment)) !== undefined;
       return available
         ? ({
             status: "ready",
             agentId,
-            version: agent.version,
+            version: Option.isSome(hostExecutable) ? null : agent.version,
             distribution: distribution.kind,
-            launchIdentity,
+            launchIdentity: Option.isSome(hostExecutable)
+              ? registryLaunchIdentity({
+                  version: null,
+                  distribution,
+                  commandOverride: hostExecutable.value,
+                })
+              : launchIdentity,
             ...(documentationUrl ? { documentationUrl } : {}),
           } as const)
         : ({
@@ -2154,17 +2236,26 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       command = resolvedOverride;
       args = distribution.args;
     } else if (distribution.kind === "npx" || distribution.kind === "uvx") {
-      const installed = yield* withInstallPermit(agent.id)(
-        ensureGlobalPackage(
-          agent,
-          distribution.kind,
-          distribution.packageName!,
-          effectiveEnvironment,
-        ),
+      const hostCopilotExecutable = yield* resolveHostCopilotExecutable(
+        agent,
+        effectiveEnvironment,
       );
-      command = installed.executablePath;
-      args = distribution.args;
-      commandBinDirectory = installed.binDirectory;
+      if (Option.isSome(hostCopilotExecutable)) {
+        command = hostCopilotExecutable.value;
+        args = distribution.args;
+      } else {
+        const installed = yield* withInstallPermit(agent.id)(
+          ensureGlobalPackage(
+            agent,
+            distribution.kind,
+            distribution.packageName!,
+            effectiveEnvironment,
+          ),
+        );
+        command = installed.executablePath;
+        args = distribution.args;
+        commandBinDirectory = installed.binDirectory;
+      }
     } else {
       const target = distribution.binaryTarget!;
       command = yield* withInstallPermit(agent.id)(
@@ -2220,11 +2311,8 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           });
         }
         yield* validateLocalExecutable(command);
-        const root = path.parse(command).root;
         // Resolve only the base so symlink/.. segments keep filesystem semantics.
-        const absoluteCommand = path.isAbsolute(command)
-          ? command
-          : `${path.resolve(root)}${path.sep}${command.slice(root.length)}`;
+        const absoluteCommand = toAbsoluteExecutablePath(command);
         return {
           distribution: "local",
           spawn: {

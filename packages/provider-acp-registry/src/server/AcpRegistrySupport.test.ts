@@ -705,6 +705,155 @@ describe("AcpRegistrySupport", () => {
     );
   });
 
+  it.effect(
+    "resolves github-copilot-cli from a host PATH executable without running npm install",
+    () => {
+      const copilotAgent = {
+        ...makeAgent({
+          npx: { package: "@github/copilot@1.0.118", args: ["--acp", "--stdio"] },
+        }),
+        id: "github-copilot-cli",
+        name: "GitHub Copilot CLI",
+        version: "1.0.118",
+      };
+      let currentAgent = copilotAgent;
+      return Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-acp-registry-host-copilot-",
+        });
+        const managedBin = path.join(cacheDir, "tools", "installs", "github-copilot-cli", "bin");
+        const managedCopilot = path.join(managedBin, "copilot");
+        const symlinkBin = path.join(cacheDir, "symlink-bin");
+        const symlinkCopilot = path.join(symlinkBin, "copilot");
+        const hostBin = path.join(cacheDir, "host-bin");
+        const hostCopilot = path.join(hostBin, "copilot");
+        yield* fileSystem.makeDirectory(managedBin, { recursive: true });
+        yield* fileSystem.writeFileString(managedCopilot, "#!/bin/sh\necho managed\n");
+        yield* fileSystem.chmod(managedCopilot, 0o755);
+        yield* fileSystem.makeDirectory(symlinkBin, { recursive: true });
+        yield* fileSystem.symlink(managedCopilot, symlinkCopilot);
+        yield* fileSystem.makeDirectory(hostBin, { recursive: true });
+        yield* fileSystem.writeFileString(hostCopilot, "#!/bin/sh\necho copilot\n");
+        yield* fileSystem.chmod(hostCopilot, 0o755);
+        const environment = { PATH: `${managedBin}:${symlinkBin}:${hostBin}` };
+        const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+          cacheDir,
+          toolsDir: `${cacheDir}/tools`,
+          registryUrl,
+        }).pipe(Effect.provideService(HostProcess.Environment, environment));
+        const copilotSettings = settings({ agentId: "github-copilot-cli" });
+
+        const prepared = yield* resolver.prepare({ agentId: "github-copilot-cli" });
+        const inspection = yield* resolver.inspect(copilotSettings, environment);
+        const resolved = yield* resolver.resolve(copilotSettings, "/workspace", environment);
+
+        expect(prepared).toEqual({
+          agentId: "github-copilot-cli",
+          version: "1.0.118",
+          distribution: "npx",
+          prepared: true,
+        });
+        expect(inspection).toMatchObject({
+          status: "ready",
+          agentId: "github-copilot-cli",
+          version: null,
+          distribution: "npx",
+        });
+        expect(resolved.spawn).toMatchObject({
+          command: hostCopilot,
+          args: ["--acp", "--stdio"],
+          env: { PATH: environment.PATH },
+        });
+
+        currentAgent = {
+          ...copilotAgent,
+          version: "1.0.119",
+          distribution: {
+            npx: { package: "@github/copilot@1.0.119", args: ["--acp", "--stdio"] },
+          },
+        };
+        yield* resolver.refreshIndex({ maxAgeMs: 0, failureBackoffMs: 0 });
+        const bumpedRegistryInspection = yield* resolver.inspect(copilotSettings, environment);
+        expect(bumpedRegistryInspection).toEqual(inspection);
+
+        const alternateHostBin = path.join(cacheDir, "alternate-host-bin");
+        const alternateHostCopilot = path.join(alternateHostBin, "copilot");
+        yield* fileSystem.makeDirectory(alternateHostBin, { recursive: true });
+        yield* fileSystem.writeFileString(alternateHostCopilot, "#!/bin/sh\necho alternate\n");
+        yield* fileSystem.chmod(alternateHostCopilot, 0o755);
+        const alternateInspection = yield* resolver.inspect(copilotSettings, {
+          PATH: `${alternateHostBin}:${hostBin}`,
+        });
+        expect(alternateInspection).toMatchObject({
+          status: "ready",
+          agentId: "github-copilot-cli",
+          version: null,
+          distribution: "npx",
+        });
+        if (inspection.status === "ready" && alternateInspection.status === "ready") {
+          expect(alternateInspection.launchIdentity).not.toBe(inspection.launchIdentity);
+        }
+
+        const windowsManagedDir = path.join(
+          cacheDir,
+          "tools",
+          "installs",
+          "github-copilot-cli",
+          "win",
+        );
+        const windowsHostDir = path.join(cacheDir, "win-host");
+        const windowsHostCopilot = path.join(windowsHostDir, "copilot.cmd");
+        const windowsEnv = {
+          Path: `${windowsManagedDir};${windowsHostDir}`,
+          PATH: `${windowsManagedDir};${windowsHostDir}`,
+        };
+        const windowsResolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+          cacheDir,
+          toolsDir: `${cacheDir}/tools`,
+          registryUrl,
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(HostProcess.Environment, windowsEnv),
+          Effect.provideService(SpawnExecutableResolution, (command, _platform, env) => {
+            if (command !== "copilot") return undefined;
+            if (env.PATH === windowsManagedDir) return path.join(windowsManagedDir, "copilot.cmd");
+            if (env.PATH === windowsHostDir) return windowsHostCopilot;
+            return undefined;
+          }),
+        );
+        const windowsInspection = yield* windowsResolver.inspect(copilotSettings, windowsEnv);
+        const windowsResolved = yield* windowsResolver.resolve(
+          copilotSettings,
+          "C:\\workspace",
+          windowsEnv,
+        );
+
+        expect(windowsInspection).toMatchObject({
+          status: "ready",
+          agentId: "github-copilot-cli",
+          version: null,
+          distribution: "npx",
+        });
+        expect(windowsResolved.spawn).toMatchObject({
+          command: windowsHostCopilot,
+          args: ["--acp", "--stdio"],
+          env: windowsEnv,
+        });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerResolver((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response(makeRegistry(currentAgent))),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+
   it.effect("launches the managed uv command over a PATH command named after the agent", () => {
     const agent = makeAgent({
       uvx: { package: "fast-agent-acp==0.10.1", args: ["--acp"] },
