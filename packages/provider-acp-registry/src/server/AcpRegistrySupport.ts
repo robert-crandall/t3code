@@ -593,15 +593,20 @@ function registryLaunchIdentity(input: {
   return JSON.stringify({
     version: input.version,
     kind: input.distribution.kind,
-    ...(input.commandOverride ? { commandOverride: input.commandOverride } : {}),
-    ...(input.distribution.packageName ? { packageName: input.distribution.packageName } : {}),
-    ...(input.distribution.binaryTarget
-      ? {
-          archive: input.distribution.binaryTarget.archive,
-          cmd: input.distribution.binaryTarget.cmd,
-          sha256: input.distribution.binaryTarget.sha256 ?? null,
-        }
-      : {}),
+    ...(input.commandOverride
+      ? { commandOverride: input.commandOverride }
+      : {
+          ...(input.distribution.packageName
+            ? { packageName: input.distribution.packageName }
+            : {}),
+          ...(input.distribution.binaryTarget
+            ? {
+                archive: input.distribution.binaryTarget.archive,
+                cmd: input.distribution.binaryTarget.cmd,
+                sha256: input.distribution.binaryTarget.sha256 ?? null,
+              }
+            : {}),
+        }),
     args: input.distribution.args,
     env: envEntries,
   });

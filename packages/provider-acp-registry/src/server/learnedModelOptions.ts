@@ -140,7 +140,7 @@ export const makeAcpRegistryLearnedModelOptionsStore = Effect.fn(
         }
         return { ...current, models: new Map(current.models).set(modelId, options) };
       }),
-    clear: update((current) => ({ ...current, models: new Map(), saved: undefined })),
+    clear: update(() => ({ version: null, models: new Map(), saved: undefined })),
   };
 });
 

@@ -473,10 +473,7 @@ export function buildCheckedAcpRegistrySnapshot(
       ? { documentationUrl: input.inspection.documentationUrl }
       : {}),
     installed: readiness.installed,
-    version:
-      input.settings.source === "local"
-        ? (input.probe?.probe.agentVersion ?? readiness.version)
-        : readiness.version,
+    version: readiness.version ?? input.probe?.probe.agentVersion ?? null,
     // Failed discovery is a warning: an installed agent may still run real turns.
     status: probeFailed ? "warning" : readiness.status,
     auth: input.probe
@@ -812,8 +809,16 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         provider: ServerProvider,
         modelsFromModelSelect: boolean,
       ) => Effect.Effect<void>,
+      shouldClearLearnedModels?: (provider: ServerProvider) => boolean,
     ) {
       const modelsFromSelectRef = yield* Ref.make(false);
+      let clearedLearnedForProbe = false;
+      const clearStaleLearnedModels = (provider: ServerProvider) =>
+        Effect.suspend(() => {
+          if (clearedLearnedForProbe || !shouldClearLearnedModels?.(provider)) return Effect.void;
+          clearedLearnedForProbe = true;
+          return clearLearnedModels;
+        });
       const provider = yield* checkAcpRegistryProviderStatus(
         {
           ...readinessInput,
@@ -821,7 +826,8 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           modelDiscovery: {
             // Publish what the probe found first; discovery only adds options to it.
             onProbed: (provider) =>
-              modelsToDiscover(provider).pipe(
+              clearStaleLearnedModels(provider).pipe(
+                Effect.andThen(modelsToDiscover(provider)),
                 Effect.tap((modelIds) =>
                   modelIds.length === 0
                     ? Effect.void
@@ -851,19 +857,23 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         Effect.provideService(Path.Path, path),
         Effect.provideService(SecureRandom.SecureRandom, random),
       );
+      if (provider.status === "ready") {
+        yield* clearStaleLearnedModels(provider);
+      }
       return { provider, modelsFromModelSelect: yield* Ref.get(modelsFromSelectRef) };
     });
     const hasRegistryAgent =
       effectiveConfig.enabled &&
       effectiveConfig.source !== "local" &&
       effectiveConfig.agentId.trim().length > 0;
-    const clearLiveState = (
+    const clearLiveSessionState = (
       Option.isSome(runtimeCoordinator)
         ? runtimeCoordinator.value
             .clearLiveConfiguration(instanceId)
             .pipe(Effect.andThen(runtimeCoordinator.value.clearAvailableCommands(instanceId)))
         : Effect.void
-    ).pipe(Effect.andThen(clearLearnedModels), Effect.andThen(Ref.set(lastAcceptedCatalog, null)));
+    ).pipe(Effect.andThen(Ref.set(lastAcceptedCatalog, null)));
+    const clearLiveState = clearLiveSessionState.pipe(Effect.andThen(clearLearnedModels));
     const enrichmentCache = yield* Ref.make<AcpRegistryEnrichmentCache>({
       generation: 0,
       entry: null,
@@ -903,6 +913,11 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         Option.isSome(currentInspection) && currentInspection.value.status === "ready"
           ? currentInspection.value.launchIdentity
           : undefined;
+      const hasLocalExecutable =
+        effectiveConfig.source === "local" ||
+        (Option.isSome(currentInspection) &&
+          currentInspection.value.status === "ready" &&
+          currentInspection.value.version === null);
       const now = yield* Clock.currentTimeMillis;
       const cacheState = yield* Ref.get(enrichmentCache);
       const cached = cacheState.entry;
@@ -911,7 +926,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         isAcpRegistryCacheValid(
           cached,
           inspectedVersion,
-          effectiveConfig.source === "local",
+          hasLocalExecutable,
           now,
           inspectedLaunchIdentity,
         )
@@ -928,21 +943,19 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       const probeStartLiveRevision = Option.isSome(runtimeCoordinator)
         ? (yield* runtimeCoordinator.value.getLiveConfigurationWithRevision(instanceId)).revision
         : 0;
-      const runtimeChanged =
-        (cached !== null &&
-          (cached.provider.version !== inspectedVersion ||
-            (inspectedLaunchIdentity !== undefined &&
-              cached.launchIdentity !== inspectedLaunchIdentity))) ||
-        (inspectedVersion !== null &&
-          baseSnapshot.version !== null &&
-          inspectedVersion !== baseSnapshot.version);
+      const launchIdentityChanged =
+        cached !== null &&
+        inspectedLaunchIdentity !== undefined &&
+        cached.launchIdentity !== inspectedLaunchIdentity;
+      const didRuntimeChange = (probedVersion: string | null) =>
+        launchIdentityChanged ||
+        (cached !== null && cached.provider.version !== probedVersion) ||
+        (baseSnapshot.version !== null && probedVersion !== baseSnapshot.version);
       const remember = Effect.fn("AcpRegistryDriver.rememberEnrichment")(function* (
         enriched: ServerProvider,
       ) {
-        if (effectiveConfig.source === "local" && enriched.status === "ready") {
-          yield* Ref.set(reportedLocalVersion, enriched.version);
-        }
         if (enriched.status === "ready") {
+          yield* Ref.set(reportedLocalVersion, hasLocalExecutable ? enriched.version : null);
           const completedAt = yield* Clock.currentTimeMillis;
           yield* Ref.update(enrichmentCache, (current) =>
             current.generation === cacheState.generation
@@ -970,10 +983,14 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                 fresh: true,
                 probeStartLiveRevision,
                 modelsFromModelSelect: fromSelect,
-                runtimeChanged,
+                runtimeChanged: didRuntimeChange(provider.version),
               }),
             ),
           ),
+        (provider) =>
+          launchIdentityChanged ||
+          (cached !== null && cached.provider.version !== provider.version) ||
+          (provider.version === null && didRuntimeChange(provider.version)),
       );
       yield* remember(enriched);
       return {
@@ -982,7 +999,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         fresh: true,
         probeStartLiveRevision,
         modelsFromModelSelect,
-        runtimeChanged,
+        runtimeChanged: didRuntimeChange(enriched.version),
       };
     });
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
@@ -1055,7 +1072,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                     : true;
                   if (cleared) {
                     if (runtimeChanged) {
-                      yield* clearLiveState;
+                      yield* clearLiveSessionState;
                     }
                     if (authoritativeProbe) {
                       yield* Ref.set(lastAcceptedCatalog, probedBuiltIn);

@@ -716,6 +716,7 @@ describe("AcpRegistrySupport", () => {
         name: "GitHub Copilot CLI",
         version: "1.0.118",
       };
+      let currentAgent = copilotAgent;
       return Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -765,6 +766,35 @@ describe("AcpRegistrySupport", () => {
           args: ["--acp", "--stdio"],
           env: { PATH: environment.PATH },
         });
+
+        currentAgent = {
+          ...copilotAgent,
+          version: "1.0.119",
+          distribution: {
+            npx: { package: "@github/copilot@1.0.119", args: ["--acp", "--stdio"] },
+          },
+        };
+        yield* resolver.refreshIndex({ maxAgeMs: 0, failureBackoffMs: 0 });
+        const bumpedRegistryInspection = yield* resolver.inspect(copilotSettings, environment);
+        expect(bumpedRegistryInspection).toEqual(inspection);
+
+        const alternateHostBin = path.join(cacheDir, "alternate-host-bin");
+        const alternateHostCopilot = path.join(alternateHostBin, "copilot");
+        yield* fileSystem.makeDirectory(alternateHostBin, { recursive: true });
+        yield* fileSystem.writeFileString(alternateHostCopilot, "#!/bin/sh\necho alternate\n");
+        yield* fileSystem.chmod(alternateHostCopilot, 0o755);
+        const alternateInspection = yield* resolver.inspect(copilotSettings, {
+          PATH: `${alternateHostBin}:${hostBin}`,
+        });
+        expect(alternateInspection).toMatchObject({
+          status: "ready",
+          agentId: "github-copilot-cli",
+          version: null,
+          distribution: "npx",
+        });
+        if (inspection.status === "ready" && alternateInspection.status === "ready") {
+          expect(alternateInspection.launchIdentity).not.toBe(inspection.launchIdentity);
+        }
 
         const windowsManagedDir = path.join(
           cacheDir,
@@ -816,7 +846,7 @@ describe("AcpRegistrySupport", () => {
         Effect.provide(
           layerResolver((request) =>
             Effect.succeed(
-              HttpClientResponse.fromWeb(request, new Response(makeRegistry(copilotAgent))),
+              HttpClientResponse.fromWeb(request, new Response(makeRegistry(currentAgent))),
             ),
           ),
         ),
