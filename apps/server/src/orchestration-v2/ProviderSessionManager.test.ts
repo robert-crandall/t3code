@@ -6801,3 +6801,330 @@ it.effect(
       );
     }),
 );
+
+it.effect(
+  "ProviderSessionManagerV2 clears task rosters, interrupts root tools, and queues background_stall wake on pin expiry when backgroundTasksEndWithProcess is true",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const effect = Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const { threadId, providerSessionId, providerThreads, seededToolCalls } =
+          yield* openSessionWithBackgroundCommand("provider-session-manager-pin-expiry-full");
+        const now = yield* DateTime.now;
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const rootNodeId = idAllocator.derive.rootNode({ runId });
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId,
+              nodeId: rootNodeId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: runId,
+                threadId,
+                ordinal: 1,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                providerThreadId: providerThreads[0]!.id,
+                userMessageId: MessageId.make("message:pin-expiry-full"),
+                rootNodeId,
+                activeAttemptId: null,
+                status: "completed",
+                requestedAt: now,
+                startedAt: now,
+                completedAt: now,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+          ],
+        });
+
+        yield* TestClock.adjust("5 seconds");
+        yield* Effect.yieldNow;
+        assert.isTrue(Option.isNone(yield* manager.get(providerSessionId)));
+
+        const projection = yield* projectionStore.getThreadProjection(threadId);
+        assert.deepStrictEqual(
+          projection.providerThreads.find((t) => t.id === providerThreads[0]!.id)
+            ?.pendingBackgroundTasks ?? [],
+          [],
+          "full process scope must clear pendingBackgroundTasks on pin expiry",
+        );
+        assert.equal(
+          projection.turnItems.find((item) => item.id === seededToolCalls.cutOff.id)?.status,
+          "interrupted",
+          "full process scope must interrupt cut-off root tool calls on pin expiry",
+        );
+        const continuation = Option.getOrUndefined(
+          yield* outbox.get(`effect:restart-continuation:${runId}`),
+        );
+        assert.deepStrictEqual(continuation?.request, {
+          type: "provider-runtime.continue",
+          sourceRunId: runId,
+          cause: "background_stall",
+        });
+        assert.deepStrictEqual(
+          projection.runs.find((run) => run.id === runId)?.restartCancelledBackgroundWork,
+          [
+            {
+              kind: "shell",
+              label: "python3 -m http.server (id dev-server)",
+              id: "dev-server",
+            },
+            {
+              kind: "task",
+              label: "mcp__t3-code__t3_worktree_handoff",
+              id: seededToolCalls.cutOff.id,
+            },
+          ],
+        );
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            maxIdlePinMs: 3_000,
+            hasPendingBackgroundWork: Effect.succeed(true),
+            backgroundTasksEndWithProcess: true,
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 preserves a session past pin expiry for a pending live human request on a native child thread",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const effect = Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const parentThreadId = ThreadId.make("thread-pin-expiry-native-child-parent");
+        const childThreadId = ThreadId.make("thread:subagent:pin-expiry-native-child");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: parentThreadId,
+        });
+        const runId = idAllocator.derive.run({ threadId: parentThreadId, ordinal: 1 });
+        const rootNodeId = idAllocator.derive.rootNode({ runId });
+        const subagentId = NodeId.make("node:native-child-request-subagent");
+        const parentProviderThread = makeProviderThread({
+          idAllocator,
+          threadId: parentThreadId,
+          providerSessionId,
+          now,
+        });
+        const childProviderThread = makeProviderThread({
+          idAllocator,
+          threadId: childThreadId,
+          providerSessionId,
+          now,
+        });
+        const childRequest = yield* makePendingRuntimeRequestEvents({
+          idAllocator,
+          threadId: childThreadId,
+          providerSessionId,
+          providerThread: childProviderThread,
+          now,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: parentThreadId, now }),
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: childThreadId,
+              now,
+              delegatedBy: parentThreadId,
+            }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId: parentThreadId }),
+              type: "provider-thread.updated",
+              threadId: parentThreadId,
+              driver: CODEX_DRIVER,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: parentProviderThread,
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId: parentThreadId }),
+              type: "subagent.updated",
+              threadId: parentThreadId,
+              runId,
+              nodeId: subagentId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: subagentId,
+                threadId: parentThreadId,
+                runId,
+                parentNodeId: rootNodeId,
+                origin: "provider_native",
+                createdBy: "agent",
+                driver: CODEX_DRIVER,
+                providerInstanceId: modelSelection.instanceId,
+                providerThreadId: childProviderThread.id,
+                childThreadId,
+                nativeTaskRef: {
+                  driver: CODEX_DRIVER,
+                  nativeId: "native-child-q",
+                  strength: "strong",
+                },
+                title: "Child question",
+                prompt: "Ask user",
+                model: null,
+                status: "running",
+                result: null,
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+              },
+            },
+            ...childRequest.events,
+          ],
+        });
+
+        yield* manager.open({
+          threadId: parentThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* TestClock.adjust("10 seconds");
+        yield* Effect.yieldNow;
+        assert.isTrue(
+          Option.isSome(yield* manager.get(providerSessionId)),
+          "native child pending human request must keep the parent session open",
+        );
+        const childProjection = yield* projectionStore.getThreadProjection(childThreadId);
+        assert.equal(
+          childProjection.runtimeRequests.find((r) => r.id === childRequest.requestId)
+            ?.responseCapability.type,
+          "live",
+        );
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            maxIdlePinMs: 3_000,
+            hasPendingBackgroundWork: Effect.succeed(true),
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 atomically vetoes idle release via keepIf when a live human request arrives mid-probe and releases once resolved",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const probeReached = yield* Deferred.make<void>();
+      const releaseProbe = yield* Deferred.make<void>();
+      let probedOnce = false;
+      const effect = Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-idle-keepif-veto");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+
+        // Advance to first idle check; initial waitingOnHuman sees no request, then probe pauses.
+        const firstTick = yield* TestClock.adjust("1 second").pipe(Effect.forkScoped);
+        yield* Deferred.await(probeReached);
+
+        // Persist a live human request AFTER waitingOnHuman ran, before removeLiveEntry's keepIf.
+        const pendingRequest = yield* makePendingRuntimeRequestEvents({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          providerThread: makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
+          now,
+        });
+        yield* eventSink.write({ events: pendingRequest.events });
+        yield* Deferred.succeed(releaseProbe, undefined);
+        yield* Fiber.join(firstTick);
+        yield* Effect.yieldNow;
+
+        assert.isTrue(
+          Option.isSome(yield* manager.get(providerSessionId)),
+          "keepIf must veto idle release for a live request persisted mid-probe",
+        );
+        const beforeResolve = yield* projectionStore.getThreadProjection(threadId);
+        const liveReq = beforeResolve.runtimeRequests.find(
+          (candidate) => candidate.id === pendingRequest.requestId,
+        );
+        assert.equal(liveReq?.responseCapability.type, "live");
+
+        // Resolve the human request; the re-armed idle retry loop must then release the session.
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "runtime-request.updated",
+              threadId,
+              nodeId: pendingRequest.nodeId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                ...liveReq!,
+                status: "resolved",
+                resolvedAt: now,
+              },
+            },
+          ],
+        });
+        yield* TestClock.adjust("2 seconds");
+        yield* Effect.yieldNow;
+        assert.isTrue(
+          Option.isNone(yield* manager.get(providerSessionId)),
+          "re-armed idle loop must release the session once the human request resolves",
+        );
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            maxIdlePinMs: 3_000,
+            hasPendingBackgroundWork: Effect.gen(function* () {
+              if (!probedOnce) {
+                probedOnce = true;
+                yield* Deferred.succeed(probeReached, undefined);
+                yield* Deferred.await(releaseProbe);
+              }
+              return false;
+            }),
+          }),
+        ),
+      );
+    }),
+);

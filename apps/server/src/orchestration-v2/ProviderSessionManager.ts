@@ -1663,26 +1663,66 @@ export const layerWithOptions = (
           ),
         );
 
-      const hasPendingLiveRuntimeRequest = (
-        attachedThreadIds: ReadonlySet<ThreadId>,
+      const isLiveHumanRuntimeRequest = (
+        request: OrchestrationV2RuntimeRequest,
         providerSessionId: ProviderSessionId,
       ) =>
-        Effect.forEach(attachedThreadIds, (threadId) =>
-          projectionStore.getThreadRecords(threadId, ["runtimeRequests"], {
-            runtimeRequestStatuses: ["pending"],
-          }),
-        ).pipe(
-          Effect.map((projections) =>
-            projections.some((projection) =>
-              projection.runtimeRequests.some(
-                (request) =>
-                  request.responseCapability.type === "live" &&
-                  request.responseCapability.providerSessionId === providerSessionId,
-              ),
-            ),
-          ),
-          Effect.orElseSucceed(() => true),
-        );
+        request.kind !== "dynamic_tool_call" &&
+        request.kind !== "auth_refresh" &&
+        request.responseCapability.type === "live" &&
+        request.responseCapability.providerSessionId === providerSessionId;
+
+      const hasPendingLiveRuntimeRequest = Effect.fn(
+        "ProviderSessionManager.hasPendingLiveRuntimeRequest",
+      )(
+        function* (attachedThreadIds: ReadonlySet<ThreadId>, providerSessionId: ProviderSessionId) {
+          const nativeChildThreadIds = new Set<ThreadId>();
+          for (const threadId of attachedThreadIds) {
+            const projection = yield* projectionStore.getThreadRecords(
+              threadId,
+              ["runtimeRequests", "subagents"],
+              { runtimeRequestStatuses: ["pending"], omitSettledSubagents: true },
+            );
+            if (
+              projection.runtimeRequests.some((request) =>
+                isLiveHumanRuntimeRequest(request, providerSessionId),
+              )
+            ) {
+              return true;
+            }
+            for (const subagent of projection.subagents) {
+              if (
+                subagent.origin === "provider_native" &&
+                subagent.childThreadId !== null &&
+                !attachedThreadIds.has(subagent.childThreadId)
+              ) {
+                nativeChildThreadIds.add(subagent.childThreadId);
+              }
+            }
+          }
+          for (const childThreadId of nativeChildThreadIds) {
+            const child = yield* projectionStore
+              .getThreadRecords(childThreadId, ["runtimeRequests"], {
+                runtimeRequestStatuses: ["pending"],
+              })
+              .pipe(
+                Effect.catchTags({
+                  ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+                }),
+              );
+            if (
+              child !== null &&
+              child.runtimeRequests.some((request) =>
+                isLiveHumanRuntimeRequest(request, providerSessionId),
+              )
+            ) {
+              return true;
+            }
+          }
+          return false;
+        },
+        Effect.orElseSucceed(() => false),
+      );
 
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
