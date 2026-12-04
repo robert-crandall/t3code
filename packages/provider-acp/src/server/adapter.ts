@@ -2106,6 +2106,8 @@ interface ActiveAcpSubagent {
   readonly childItemOrdinals: Map<string, number>;
   nextChildOrdinal: number;
   terminalStatusProjected: boolean;
+  /** The launching turn retained its subscriber, so late child updates can still project. */
+  projectsLateTerminals: boolean;
   readonly toolState: Pick<ActiveAcpTurn, "tools" | "toolUpdatesSkipped" | "toolStartedAt">;
   // ACP has no interrupted tool status; keep forced interruption across late updates.
   readonly interruptedToolIds: Set<string>;
@@ -2377,8 +2379,6 @@ function acpSubagentHasPendingBackgroundWork(subagent: ActiveAcpSubagent): boole
 
 type AcpCarryoverSubagents = {
   readonly sessionId: string;
-  /** The root's subscriber keeps ingesting, so late child terminals can still project. */
-  readonly projectsLateTerminals: boolean;
   readonly subagents: ReadonlyArray<ActiveAcpSubagent>;
 };
 
@@ -3376,7 +3376,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 if (context !== null) {
                   yield* terminalizeCarryoverSubagents({
                     sessionId: context.nativeThreadId,
-                    projectsLateTerminals: false,
                     subagents: [...context.subagents.values()],
                   });
                 }
@@ -4126,7 +4125,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const projectSubagentNotification = Effect.fnUntraced(function* (
           subagent: ActiveAcpSubagent,
           notification: EffectAcpSchema.SessionNotification,
-          owner: ActiveAcpTurn,
+          owner?: ActiveAcpTurn,
         ) {
           const update = notification.update;
           if (update.sessionUpdate === "agent_message_chunk") {
@@ -4786,6 +4785,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             childItemOrdinals: new Map(),
             nextChildOrdinal: 101,
             terminalStatusProjected: false,
+            projectsLateTerminals: false,
             toolState: {
               tools: new Map(),
               toolUpdatesSkipped: new Map(),
@@ -4895,6 +4895,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
 
           if (acpSubagentStatusIsTerminal(taskStatus)) {
+            yield* terminalizeSubagentTools(subagent);
             yield* stopSubagentTranscriptFollower(subagent);
             yield* drainSubagentTranscript(subagent, true);
             yield* startSubagentTrailingTranscriptDrain(subagent, taskStatus);
@@ -6925,13 +6926,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               return;
             }
             const bufferOutcome = yield* bufferPostSettleWake(notification);
-            // Completed roots retain subscribers and can project terminals now; interrupted roots may lack runId ownership.
             const carryover = yield* Ref.get(carryoverSubagents);
-            const rootTerminalCanStillProject =
-              carryover !== null &&
-              carryover.sessionId === (yield* Ref.get(activeSessionId)) &&
-              carryover.projectsLateTerminals;
-            const projectCarryover = rootTerminalCanStillProject;
             let carryoverTerminalized = false;
             if (
               flavor.extractSubagentUpdate !== undefined &&
@@ -6950,7 +6945,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     subagentUpdate.nativeTaskId,
                     subagentUpdate.status,
                     subagentUpdate.result,
-                    { project: projectCarryover },
                   )
                 ) {
                   carryoverTerminalized = true;
@@ -6961,7 +6955,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     subagentUpdate.childSessionId,
                     subagentUpdate.status,
                     subagentUpdate.result,
-                    { project: projectCarryover },
                   ))
                 ) {
                   carryoverTerminalized = true;
@@ -6976,14 +6969,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const notice = flavor.extractSubagentEndNotice(update.content.text);
               if (
                 notice !== undefined &&
-                (yield* updateCarryoverSubagentStatus(
-                  notice.childSessionId,
-                  notice.status,
-                  undefined,
-                  {
-                    project: projectCarryover,
-                  },
-                ))
+                (yield* updateCarryoverSubagentStatus(notice.childSessionId, notice.status))
               ) {
                 carryoverTerminalized = true;
               }
@@ -7005,6 +6991,41 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             if (wakeOutcome.stopProcessing) {
               return;
+            }
+            if (
+              carryover !== null &&
+              carryover.sessionId === (yield* Ref.get(activeSessionId)) &&
+              notification.sessionId !== carryover.sessionId
+            ) {
+              const subagent = carryover.subagents.find(
+                (candidate) => candidate.childSessionId === notification.sessionId,
+              );
+              if (
+                subagent !== undefined &&
+                subagent.projectsLateTerminals &&
+                acpSubagentStatusBlocksTurnSettlement(subagent.task.status)
+              ) {
+                if (
+                  update.sessionUpdate === "tool_call" ||
+                  update.sessionUpdate === "tool_call_update"
+                ) {
+                  for (const event of parseSessionUpdateEvent(notification).events) {
+                    if (event._tag !== "ToolCallUpdated") continue;
+                    const toolCall = flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall;
+                    if (extractSubagentUpdate(toolCall) !== undefined) continue;
+                    yield* projectSubagentTool(subagent, notification.sessionId, toolCall);
+                  }
+                  return;
+                }
+                if (
+                  update.sessionUpdate === "tool_call_content_chunk" ||
+                  update.sessionUpdate === "agent_message_chunk" ||
+                  update.sessionUpdate === "agent_message"
+                ) {
+                  yield* projectSubagentNotification(subagent, notification);
+                  return;
+                }
+              }
             }
             yield* recordLoadedHistory(notification, true);
             return;
@@ -7836,6 +7857,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           resultOverride?: string | null,
         ) {
           if (acpSubagentStatusIsTerminal(status)) {
+            yield* terminalizeSubagentTools(subagent);
             yield* stopSubagentTranscriptFollower(subagent);
             yield* drainSubagentTranscript(subagent, true);
             yield* startSubagentTrailingTranscriptDrain(subagent, status);
@@ -7852,7 +7874,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           nativeIdOrChildSessionId: string,
           status: OrchestrationV2Subagent["status"],
           result?: string | null,
-          options?: { readonly project?: boolean },
         ) {
           const carryover = yield* Ref.get(carryoverSubagents);
           if (carryover === null) return false;
@@ -7864,7 +7885,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
           });
           if (match === undefined) return false;
-          const shouldProject = options?.project !== false;
+          // Completed roots retain subscribers and can project terminals now; interrupted roots may lack runId ownership.
+          const shouldProject =
+            carryover.sessionId === (yield* Ref.get(activeSessionId)) &&
+            match.projectsLateTerminals;
           if (match.task.status === status) {
             if (!shouldProject || match.terminalStatusProjected) {
               return true;
@@ -7921,18 +7945,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* rearmDeferredFinalize(context);
             return;
           }
-          const carryover = yield* Ref.get(carryoverSubagents);
-          yield* updateCarryoverSubagentStatus(
-            notice.childSessionId,
-            notice.status,
-            notice.result,
-            {
-              project:
-                carryover !== null &&
-                carryover.sessionId === (yield* Ref.get(activeSessionId)) &&
-                carryover.projectsLateTerminals,
-            },
-          );
+          yield* updateCarryoverSubagentStatus(notice.childSessionId, notice.status, notice.result);
         });
 
         applyFinalizedActiveTurnSubagentTerminal = Effect.fnUntraced(function* (
@@ -9923,9 +9936,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (subagentsRequiringCarryover.length > 0 && !directStopQuarantine) {
             const sessionId = yield* Ref.get(activeSessionId);
             if (sessionId !== null) {
+              const turnProjectsLateTerminals = settledStatus === "completed" || childTurnsContinue;
+              for (const subagent of subagentsRequiringCarryover) {
+                if (subagent.task.runId === context.input.runId || turnProjectsLateTerminals) {
+                  subagent.projectsLateTerminals = turnProjectsLateTerminals;
+                }
+              }
               yield* Ref.set(carryoverSubagents, {
                 sessionId,
-                projectsLateTerminals: settledStatus === "completed" || childTurnsContinue,
                 subagents: subagentsRequiringCarryover,
               });
             }
