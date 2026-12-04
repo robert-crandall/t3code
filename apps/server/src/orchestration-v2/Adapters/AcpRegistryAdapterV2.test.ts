@@ -4629,7 +4629,7 @@ describe("AcpRegistryAdapterV2", () => {
           "github-copilot-cli",
         );
 
-        assert.equal(session.runtime.backgroundTasksEndWithProcess, "subagents");
+        assert.isTrue(session.runtime.backgroundTasksEndWithProcess);
         yield* session.runtime.startTurn(session.turnInput(1));
         const settled = yield* session.throughMarker("after root settle");
         assert.isTrue(

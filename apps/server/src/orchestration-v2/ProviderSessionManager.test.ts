@@ -490,7 +490,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     }) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
-    readonly backgroundTasksEndWithProcess?: boolean | "subagents";
+    readonly backgroundTasksEndWithProcess?: boolean;
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     readonly interruptTurn?: Effect.Effect<void>;
@@ -603,12 +603,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
               ),
           ...(options.backgroundTasksEndWithProcess === false
             ? {}
-            : {
-                backgroundTasksEndWithProcess:
-                  options.backgroundTasksEndWithProcess === "subagents"
-                    ? ("subagents" as const)
-                    : (true as const),
-              }),
+            : { backgroundTasksEndWithProcess: true as const }),
           ...(options.hasPendingBackgroundWork === undefined
             ? {}
             : { hasPendingBackgroundWork: options.hasPendingBackgroundWork }),
@@ -691,7 +686,7 @@ function layerTest(input: {
   };
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
-  readonly backgroundTasksEndWithProcess?: boolean | "subagents";
+  readonly backgroundTasksEndWithProcess?: boolean;
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly interruptTurn?: Effect.Effect<void>;
@@ -6566,7 +6561,7 @@ it.effect("ProviderSessionManagerV2 gives a delegated child its project's device
 );
 
 it.effect(
-  "ProviderSessionManagerV2 interrupts runtime-owned native subagents and queues background_stall wake on idle pin expiry without touching root commands",
+  "ProviderSessionManagerV2 interrupts runtime-owned native subagents and queues background_stall wake on idle pin expiry even with an empty task roster",
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
@@ -6577,7 +6572,7 @@ it.effect(
         const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
         const outbox = yield* EffectOutbox.EffectOutboxV2;
         const now = yield* DateTime.now;
-        const threadId = ThreadId.make("thread-pin-expiry-subagents-only");
+        const threadId = ThreadId.make("thread-pin-expiry-empty-roster-subagent");
         const childThreadId = ThreadId.make("thread:subagent:pin-expiry-child");
         const providerSessionId = yield* idAllocator.allocate.providerSession({
           providerInstanceId: modelSelection.instanceId,
@@ -6591,7 +6586,6 @@ it.effect(
         const rootNodeId = idAllocator.derive.rootNode({ runId });
         const subagentId = NodeId.make("node:native-subagent:pin-expiry");
         const subagentItemId = TurnItemId.make("turn-item:subagent:pin-expiry");
-        const rootCommandItemId = TurnItemId.make("turn-item:root-command:pin-expiry");
         const subagentRecord: OrchestrationV2Subagent = {
           id: subagentId,
           threadId,
@@ -6640,7 +6634,7 @@ it.effect(
                 providerInstanceId: modelSelection.instanceId,
                 modelSelection,
                 providerThreadId: providerThread.id,
-                userMessageId: MessageId.make("message:pin-expiry-subagents-only"),
+                userMessageId: MessageId.make("message:pin-expiry-empty-roster-subagent"),
                 rootNodeId,
                 activeAttemptId: null,
                 status: "completed",
@@ -6720,33 +6714,6 @@ it.effect(
                 result: null,
               },
             },
-            {
-              id: yield* idAllocator.allocate.event({ threadId }),
-              type: "turn-item.updated",
-              threadId,
-              runId,
-              driver: CODEX_DRIVER,
-              occurredAt: now,
-              payload: {
-                id: rootCommandItemId,
-                threadId,
-                runId,
-                nodeId: null,
-                providerThreadId: providerThread.id,
-                providerTurnId: null,
-                nativeItemRef: null,
-                parentItemId: null,
-                ordinal: 2,
-                status: "running",
-                title: "sleep 60",
-                startedAt: now,
-                completedAt: null,
-                updatedAt: now,
-                type: "command_execution",
-                input: "sleep 60",
-                output: "",
-              },
-            },
           ],
         });
 
@@ -6769,11 +6736,6 @@ it.effect(
           projection.turnItems.find((i) => i.id === subagentItemId)?.status,
           "interrupted",
         );
-        assert.equal(
-          projection.turnItems.find((i) => i.id === rootCommandItemId)?.status,
-          "running",
-          "subagents-only scope must leave root command items untouched",
-        );
         const continuation = Option.getOrUndefined(
           yield* outbox.get(`effect:restart-continuation:${runId}`),
         );
@@ -6795,7 +6757,7 @@ it.effect(
             idleTimeoutMs: 1_000,
             maxIdlePinMs: 3_000,
             hasPendingBackgroundWork: Effect.succeed(true),
-            backgroundTasksEndWithProcess: "subagents",
+            backgroundTasksEndWithProcess: true,
           }),
         ),
       );

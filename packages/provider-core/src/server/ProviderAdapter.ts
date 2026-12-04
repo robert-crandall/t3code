@@ -788,11 +788,11 @@ export interface ProviderAdapterV2SessionRuntime {
     options?: { readonly includeSubagents?: boolean },
   ) => Effect.Effect<boolean>;
   /**
-   * Set to `true` if all session background tasks and tool calls end with its process, or
-   * `"subagents"` if only runtime-owned native subagents end with the process (leaving root
-   * commands and task rosters alone). Otherwise threads must keep Waiting.
+   * Set only if all session background tasks and tool calls end with its process. Releasing the
+   * session then clears its task roster and interrupts its open tool calls; otherwise threads
+   * must keep Waiting.
    */
-  readonly backgroundTasksEndWithProcess?: true | "subagents";
+  readonly backgroundTasksEndWithProcess?: true;
   readonly getModelContextWindow?: (
     modelSelection: ModelSelection,
     cwd?: string | null,

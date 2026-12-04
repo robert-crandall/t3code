@@ -994,11 +994,12 @@ export const layerWithOptions = (
           readonly detachedProviderThreadId?: ProviderThreadId;
           readonly replacementProviderSessionId?: ProviderSessionId;
         }) {
-          const processEndScope = input.entry.runtime.backgroundTasksEndWithProcess;
-          if (input.reason === "server_shutdown" || processEndScope === undefined) {
+          if (
+            input.reason === "server_shutdown" ||
+            input.entry.runtime.backgroundTasksEndWithProcess !== true
+          ) {
             return [];
           }
-          const subagentsOnly = processEndScope === "subagents";
           const shouldNoteLostWork = input.reason === "runtime_error" || input.pinExpired === true;
           const lossCause =
             input.pinExpired === true ? ("background_stall" as const) : ("provider_exit" as const);
@@ -1020,7 +1021,7 @@ export const layerWithOptions = (
             const openItems =
               shouldNoteLostWork && sessionThreads.length > 0
                 ? (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
-                    turnItemTypes: subagentsOnly ? ["subagent"] : lostWorkItemTypes,
+                    turnItemTypes: lostWorkItemTypes,
                     turnItemStatuses: activeTurnItemStatuses,
                   })).turnItems
                 : [];
@@ -1031,17 +1032,11 @@ export const layerWithOptions = (
                 providerSessionId,
                 providerThreadId: providerThread.id,
                 driver: providerThread.driver,
-                subagentsOnly,
                 lossCause,
-                taskIds: subagentsOnly
-                  ? new Set<string>()
-                  : new Set(
-                      (providerThread.pendingBackgroundTasks ?? []).map((task) => task.taskId),
-                    ),
-                lostTasks:
-                  subagentsOnly || !noteLostWork
-                    ? []
-                    : (providerThread.pendingBackgroundTasks ?? []),
+                taskIds: new Set(
+                  (providerThread.pendingBackgroundTasks ?? []).map((task) => task.taskId),
+                ),
+                lostTasks: noteLostWork ? (providerThread.pendingBackgroundTasks ?? []) : [],
                 lostItems: noteLostWork
                   ? openItems.filter(
                       (item) =>
@@ -1355,12 +1350,8 @@ export const layerWithOptions = (
         Effect.forEach(
           released,
           (providerThread) =>
-            (providerThread.subagentsOnly
-              ? Effect.void
-              : writeReleasedRosterEvents(providerThread).pipe(
-                  Effect.andThen(writeReleasedToolCallEvents(providerThread, releasedAt)),
-                )
-            ).pipe(
+            writeReleasedRosterEvents(providerThread).pipe(
+              Effect.andThen(writeReleasedToolCallEvents(providerThread, releasedAt)),
               Effect.andThen(writeReleasedSubagentEvents(providerThread, releasedAt)),
               Effect.andThen(writeReleasedWorkNote(providerThread)),
             ),
@@ -1589,10 +1580,9 @@ export const layerWithOptions = (
                   const afterDrain = Effect.forEach(
                     releasedProviderThreads,
                     (thread) =>
-                      (thread.subagentsOnly
-                        ? Effect.void
-                        : writeReleasedToolCallEvents(thread, releasedAt)
-                      ).pipe(Effect.andThen(writeReleasedSubagentEvents(thread, releasedAt))),
+                      writeReleasedToolCallEvents(thread, releasedAt).pipe(
+                        Effect.andThen(writeReleasedSubagentEvents(thread, releasedAt)),
+                      ),
                     { discard: true },
                   ).pipe(logReleaseFailure(input.providerSessionId));
                   if (input.gracefulSubscribers === true) {
