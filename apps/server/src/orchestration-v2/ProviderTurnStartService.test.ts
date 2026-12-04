@@ -2959,6 +2959,60 @@ effectIt.effect("leaves delegated children to their own runs when the parent sta
   }),
 );
 
+effectIt.effect(
+  "routes a running native subagent from the same run on a steering restart, not from another run",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Steer",
+        previousTurn: { runStatus: "completed", turnStatus: "completed" },
+      });
+      const projection = harness.projection();
+      const startingRun = projection.runs.at(-1)!;
+      const child = (
+        idSuffix: string,
+        childRunId: RunId,
+        status: "running" | "interrupted" | "failed",
+      ) => ({
+        id: NodeId.make(`node:${idSuffix}`),
+        threadId: projection.thread.id,
+        runId: childRunId,
+        parentNodeId: NodeId.make(`node:${idSuffix}:parent`),
+        origin: "provider_native" as const,
+        createdBy: "agent" as const,
+        driver: ProviderDriverKind.make("acpRegistry"),
+        providerInstanceId: ProviderInstanceId.make("acpRegistry"),
+        providerThreadId: ProviderThreadId.make(`provider-thread:${idSuffix}`),
+        childThreadId: ThreadId.make(`thread:${idSuffix}`),
+        nativeTaskRef: null,
+        prompt: "work",
+        title: null,
+        model: null,
+        status,
+        result: null,
+        startedAt: null,
+        completedAt: null,
+        updatedAt: projection.updatedAt,
+      });
+      harness.setProjection({
+        ...projection,
+        subagents: [
+          child("same-run", startingRun.id, "running"),
+          child("same-run-interrupted", startingRun.id, "interrupted"),
+          child("same-run-failed", startingRun.id, "failed"),
+          child("other-run", RunId.make("run:other"), "running"),
+        ],
+      });
+
+      yield* harness.start;
+
+      expect(harness.startRootRun.mock.calls[0]?.[0]).toMatchObject({
+        relatedThreadIds: [ThreadId.make("thread:same-run")],
+        relatedProviderThreadIds: [ProviderThreadId.make("provider-thread:same-run")],
+      });
+    }),
+);
+
 effectIt.effect("does not start another turn when abandoned-turn cleanup fails", () =>
   Effect.gen(function* () {
     const harness = makeLocalCommandHarness({

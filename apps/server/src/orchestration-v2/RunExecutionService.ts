@@ -1294,6 +1294,7 @@ export const layer: Layer.Layer<
         );
         const rootTerminalSeen = yield* Ref.make(false);
         const rootRunFinalized = yield* Ref.make(false);
+        const rootAttemptSuperseded = yield* Ref.make(false);
         const providerThreadOwnerLost = yield* Ref.make(false);
         const pendingBackgroundProviderTurns = new Set<ProviderTurnId>();
         const activeChildProviderTurns = yield* Ref.make<ReadonlySet<ProviderTurnId>>(new Set());
@@ -1382,10 +1383,16 @@ export const layer: Layer.Layer<
           // as interrupted. The completed write refuses in the same transaction
           // as a stored Stop request, so a racing Stop stays authoritative.
           const handedOff = terminal.status === "interrupted" && (yield* workspaceHandedOff);
-          if (!handedOff || !(yield* writeTerminal({ ...terminal, status: "completed" }))) {
-            yield* writeTerminal(terminal);
+          const finalized =
+            (handedOff && (yield* writeTerminal({ ...terminal, status: "completed" }))) ||
+            (yield* writeTerminal(terminal));
+          if (!finalized) {
+            yield* Ref.set(rootAttemptSuperseded, true);
           }
-          if (isRunOwnedSubagentTerminalStatus(terminal.status) && !childTurnsContinue(terminal)) {
+          if (
+            !finalized ||
+            (isRunOwnedSubagentTerminalStatus(terminal.status) && !childTurnsContinue(terminal))
+          ) {
             yield* Ref.set(openRunOwnedSubagents, emptyOpenRunOwnedSubagentProjection());
             idleFlushClosed = true;
           }
@@ -1662,6 +1669,9 @@ export const layer: Layer.Layer<
           if (!(yield* Ref.get(rootTerminalSeen))) {
             return false;
           }
+          if (yield* Ref.get(rootAttemptSuperseded)) {
+            return true;
+          }
           const terminal = yield* Ref.get(terminalEvent);
           if (
             terminal !== null &&
@@ -1698,6 +1708,9 @@ export const layer: Layer.Layer<
         const shouldStopProviderEventIngestion = Effect.gen(function* () {
           if (!(yield* agentTurnsSettled)) {
             return false;
+          }
+          if (yield* Ref.get(rootAttemptSuperseded)) {
+            return true;
           }
           const terminal = yield* Ref.get(terminalEvent);
           if (

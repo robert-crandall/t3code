@@ -5587,11 +5587,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               INDEXED BY sqlite_autoindex_orchestration_v2_projection_nodes_1
               WHERE thread_id = ${threadId} AND node_id IN (SELECT json_extract(payload_json, '$.rootNodeId') FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId} AND run_id = ${runId}) ORDER BY node_id ASC
             `.pipe(Effect.flatMap(decodeRows(decodeNodePayload, threadId)));
-            // Only the completed provider-native ones are routed. A long thread holds thousands of delegated ones.
-            const subagents = yield* sql<PayloadRow>`
+            // Only completed provider-native subagents and active ones on this same run are routed.
+            // Keep the completed query separate so SQLite uses orchestration_v2_projection_subagents_routable_idx.
+            const completedSubagents = yield* sql<PayloadRow>`
               SELECT payload_json FROM orchestration_v2_projection_subagents
               WHERE thread_id = ${threadId} AND origin = 'provider_native' AND status = 'completed' ORDER BY subagent_id ASC
             `.pipe(Effect.flatMap(decodeRows(decodeSubagentPayload, threadId)));
+            const sameRunActiveSubagents = yield* sql<PayloadRow>`
+              SELECT payload_json FROM orchestration_v2_projection_subagents
+              WHERE thread_id = ${threadId} AND run_id = ${runId} AND origin = 'provider_native'
+                AND status IN ('pending', 'running', 'waiting')
+              ORDER BY subagent_id ASC
+            `.pipe(Effect.flatMap(decodeRows(decodeSubagentPayload, threadId)));
+            const subagents =
+              sameRunActiveSubagents.length === 0
+                ? completedSubagents
+                : [...completedSubagents, ...sameRunActiveSubagents].toSorted((left, right) =>
+                    left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
+                  );
             const providerThreads = yield* sql<PayloadRow>`
               SELECT payload_json FROM orchestration_v2_projection_provider_threads
               WHERE thread_id = ${threadId} ORDER BY COALESCE(first_run_ordinal, 0), provider_thread_id ASC

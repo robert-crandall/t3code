@@ -280,6 +280,8 @@ export interface ProviderSessionManagerV2Shape {
     readonly detail?: string;
     readonly revokeMcpCredential?: boolean;
     readonly handoffProviderThread?: OrchestrationV2ProviderThread;
+    readonly providerThreadId?: ProviderThreadId;
+    readonly replacementProviderSessionId?: ProviderSessionId;
   }) => Effect.Effect<void, ProviderSessionManagerV2Error>;
   /**
    * Releases the session unless, at the moment of removal, a turn is busy on it other than one
@@ -989,6 +991,8 @@ export const layerWithOptions = (
           readonly reason: ProviderSessionReleaseReason;
           readonly detachedThreadId?: ThreadId;
           readonly pinExpired?: boolean;
+          readonly detachedProviderThreadId?: ProviderThreadId;
+          readonly replacementProviderSessionId?: ProviderSessionId;
         }) {
           const processEndScope = input.entry.runtime.backgroundTasksEndWithProcess;
           if (input.reason === "server_shutdown" || processEndScope === undefined) {
@@ -1005,7 +1009,12 @@ export const layerWithOptions = (
               "providerThreads",
             ]);
             const sessionThreads = projection.providerThreads.filter(
-              (providerThread) => providerThread.providerSessionId === providerSessionId,
+              (providerThread) =>
+                providerThread.providerSessionId === providerSessionId ||
+                (input.detachedProviderThreadId !== undefined &&
+                  providerThread.id === input.detachedProviderThreadId &&
+                  input.replacementProviderSessionId !== undefined &&
+                  providerThread.providerSessionId === input.replacementProviderSessionId),
             );
             // Read before subscribers fail: a run's consumer may end this work first.
             const openItems =
@@ -1539,6 +1548,8 @@ export const layerWithOptions = (
         readonly reason: ProviderSessionReleaseReason;
         readonly detail?: string;
         readonly detachedThreadId?: ThreadId;
+        readonly detachedProviderThreadId?: ProviderThreadId;
+        readonly replacementProviderSessionId?: ProviderSessionId;
         readonly cancelIdleFiber?: boolean;
         readonly onlyIfIdleGeneration?: number;
         readonly keepIfBusyOtherThan?: OwnBusyTurns;
@@ -1554,10 +1565,17 @@ export const layerWithOptions = (
               onNone: () => Effect.void,
               onSome: (entry) =>
                 Effect.gen(function* () {
-                  const detachedThread =
-                    input.detachedThreadId === undefined
+                  const detachedThread = {
+                    ...(input.detachedThreadId === undefined
                       ? {}
-                      : { detachedThreadId: input.detachedThreadId };
+                      : { detachedThreadId: input.detachedThreadId }),
+                    ...(input.detachedProviderThreadId === undefined
+                      ? {}
+                      : { detachedProviderThreadId: input.detachedProviderThreadId }),
+                    ...(input.replacementProviderSessionId === undefined
+                      ? {}
+                      : { replacementProviderSessionId: input.replacementProviderSessionId }),
+                  };
                   const releasedProviderThreads = yield* readReleasedProviderThreads({
                     entry,
                     reason: input.reason,
@@ -3895,6 +3913,12 @@ export const layerWithOptions = (
                 reason: "manual_shutdown",
                 ...(input.detail === undefined ? {} : { detail: input.detail }),
                 detachedThreadId: input.threadId,
+                ...(input.providerThreadId === undefined
+                  ? {}
+                  : { detachedProviderThreadId: input.providerThreadId }),
+                ...(input.replacementProviderSessionId === undefined
+                  ? {}
+                  : { replacementProviderSessionId: input.replacementProviderSessionId }),
               });
               return;
             }

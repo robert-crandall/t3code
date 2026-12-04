@@ -7760,19 +7760,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           };
         });
 
-        const projectCarryoverSubagentStatus = Effect.fnUntraced(function* (
+        const emitCarryoverSubagentSnapshot = Effect.fnUntraced(function* (
           subagent: ActiveAcpSubagent,
-          status: OrchestrationV2Subagent["status"],
-          resultOverride?: string | null,
         ) {
-          if (acpSubagentStatusIsTerminal(status)) {
-            yield* terminalizeSubagentTools(subagent);
-            yield* stopSubagentTranscriptFollower(subagent);
-            yield* drainSubagentTranscript(subagent, true);
-            yield* startSubagentTrailingTranscriptDrain(subagent, status);
-          }
-          yield* flushSubagentAssistant(subagent);
-          yield* mutateCarryoverSubagentStatus(subagent, status, resultOverride);
+          const status = subagent.task.status;
           const now = subagent.task.updatedAt;
           const nativeTaskId = subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id;
           const nativeItemRef = {
@@ -7783,6 +7774,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const parentProviderThreadId = subagent.parentProviderThreadId;
           const result = subagent.task.result;
           const completedAt = subagent.task.completedAt;
+          yield* emitProviderEvent({
+            type: "subagent.updated",
+            driver,
+            subagent: subagent.task,
+          });
           yield* emitProviderEvent({
             type: "node.updated",
             driver,
@@ -7826,11 +7822,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             },
           });
           yield* emitProviderEvent({
-            type: "subagent.updated",
-            driver,
-            subagent: subagent.task,
-          });
-          yield* emitProviderEvent({
             type: "turn_item.updated",
             driver,
             turnItem: {
@@ -7858,6 +7849,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               result,
             },
           });
+        });
+
+        const projectCarryoverSubagentStatus = Effect.fnUntraced(function* (
+          subagent: ActiveAcpSubagent,
+          status: OrchestrationV2Subagent["status"],
+          resultOverride?: string | null,
+        ) {
+          if (acpSubagentStatusIsTerminal(status)) {
+            yield* terminalizeSubagentTools(subagent);
+            yield* stopSubagentTranscriptFollower(subagent);
+            yield* drainSubagentTranscript(subagent, true);
+            yield* startSubagentTrailingTranscriptDrain(subagent, status);
+          }
+          yield* flushSubagentAssistant(subagent);
+          yield* mutateCarryoverSubagentStatus(subagent, status, resultOverride);
+          yield* emitCarryoverSubagentSnapshot(subagent);
           if (acpSubagentStatusIsTerminal(status)) {
             subagent.terminalStatusProjected = true;
           }
@@ -10871,74 +10878,97 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               lastProgressAt: 0,
               inactivityWatchdog: undefined,
             };
-            const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
-            let rehydratedCarryoverSubagents: ReadonlyArray<ActiveAcpSubagent> = [];
-            if (carryover !== null && carryover.sessionId === requestedSessionId) {
-              rehydratedCarryoverSubagents = carryover.subagents;
-              for (const subagent of carryover.subagents) {
-                const nativeId = subagent.task.nativeTaskRef?.nativeId ?? null;
-                if (nativeId !== null) {
-                  context.subagents.set(nativeId, subagent);
+            yield* runtimeCallbackPermit.withPermit(
+              Effect.gen(function* () {
+                const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
+                let rehydratedCarryoverSubagents: ReadonlyArray<ActiveAcpSubagent> = [];
+                if (carryover !== null && carryover.sessionId === requestedSessionId) {
+                  rehydratedCarryoverSubagents = carryover.subagents;
+                  for (const subagent of carryover.subagents) {
+                    const nativeId = subagent.task.nativeTaskRef?.nativeId ?? null;
+                    if (nativeId !== null) {
+                      context.subagents.set(nativeId, subagent);
+                    }
+                    if (subagent.childSessionId !== null) {
+                      context.subagentsBySessionId.set(subagent.childSessionId, subagent);
+                    }
+                  }
                 }
-                if (subagent.childSessionId !== null) {
-                  context.subagentsBySessionId.set(subagent.childSessionId, subagent);
+                yield* Ref.set(activeTurn, context);
+                yield* Ref.set(stoppedRunQuarantine, false);
+                const runningTurn = providerTurnPayload(context, "running", null);
+                yield* emitProviderEvent({
+                  type: "provider_turn.updated",
+                  driver,
+                  threadId: turnInput.threadId,
+                  providerTurn: runningTurn,
+                });
+                const activeProviderThread: OrchestrationV2ProviderThread = {
+                  ...turnInput.providerThread,
+                  providerSessionId: input.providerSessionId,
+                  status: "active",
+                  contextUsage: context.contextUsage,
+                  nativeMetadata: context.nativeMetadata,
+                  updatedAt: startedAt,
+                };
+                yield* Ref.update(providerThreadByNativeSessionId, (current) =>
+                  new Map(current).set(requestedSessionId, activeProviderThread),
+                );
+                yield* emitProviderEvent({
+                  type: "provider_thread.updated",
+                  driver,
+                  providerThread: activeProviderThread,
+                });
+                yield* rememberSnapshotMessage({
+                  createdBy: turnInput.message.createdBy,
+                  creationSource: turnInput.message.creationSource,
+                  ...(turnInput.message.scheduledTaskId === undefined
+                    ? {}
+                    : { scheduledTaskId: turnInput.message.scheduledTaskId }),
+                  ...(turnInput.message.senderThreadId === undefined
+                    ? {}
+                    : { senderThreadId: turnInput.message.senderThreadId }),
+                  id: turnInput.message.messageId,
+                  threadId: turnInput.threadId,
+                  runId: turnInput.runId,
+                  nodeId: turnInput.rootNodeId,
+                  role: "user",
+                  text: turnInput.message.text,
+                  attachments: [...turnInput.message.attachments],
+                  streaming: false,
+                  createdAt: startedAt,
+                  updatedAt: startedAt,
+                });
+                if (followsAgentWorkState) yield* syncNativeChildren(context);
+                const attached = turnAttached;
+                turnAttached = yield* Deferred.make<boolean>();
+                yield* Deferred.succeed(attached, true);
+                // Every attach ends the deferred-terminal contract, but only the
+                // queued provider continuation owns wake traffic. A user turn may
+                // start before that continuation and must leave its buffer intact.
+                const alreadyProjectedCarryover = new Set(
+                  rehydratedCarryoverSubagents.filter(
+                    (subagent) =>
+                      !acpSubagentStatusBlocksTurnSettlement(subagent.task.status) &&
+                      subagent.terminalStatusProjected,
+                  ),
+                );
+                yield* projectDeferredCarryoverTerminals(rehydratedCarryoverSubagents);
+                // A same-run steering restart replaced the prior attempt after it stopped ingesting;
+                // re-emit same-run carryover subagents so the replacement attempt owns their lifecycle.
+                for (const subagent of rehydratedCarryoverSubagents) {
+                  if (subagent.task.runId !== context.input.runId) {
+                    continue;
+                  }
+                  if (acpSubagentHasPendingBackgroundWork(subagent)) {
+                    subagent.providerTurnId = context.providerTurnId;
+                    yield* emitCarryoverSubagentSnapshot(subagent);
+                  } else if (alreadyProjectedCarryover.has(subagent)) {
+                    yield* emitCarryoverSubagentSnapshot(subagent);
+                  }
                 }
-              }
-            }
-            yield* Ref.set(activeTurn, context);
-            yield* Ref.set(stoppedRunQuarantine, false);
-            const runningTurn = providerTurnPayload(context, "running", null);
-            yield* emitProviderEvent({
-              type: "provider_turn.updated",
-              driver,
-              threadId: turnInput.threadId,
-              providerTurn: runningTurn,
-            });
-            const activeProviderThread: OrchestrationV2ProviderThread = {
-              ...turnInput.providerThread,
-              providerSessionId: input.providerSessionId,
-              status: "active",
-              contextUsage: context.contextUsage,
-              nativeMetadata: context.nativeMetadata,
-              updatedAt: startedAt,
-            };
-            yield* Ref.update(providerThreadByNativeSessionId, (current) =>
-              new Map(current).set(requestedSessionId, activeProviderThread),
+              }),
             );
-            yield* emitProviderEvent({
-              type: "provider_thread.updated",
-              driver,
-              providerThread: activeProviderThread,
-            });
-            yield* rememberSnapshotMessage({
-              createdBy: turnInput.message.createdBy,
-              creationSource: turnInput.message.creationSource,
-              ...(turnInput.message.scheduledTaskId === undefined
-                ? {}
-                : { scheduledTaskId: turnInput.message.scheduledTaskId }),
-              ...(turnInput.message.senderThreadId === undefined
-                ? {}
-                : { senderThreadId: turnInput.message.senderThreadId }),
-              id: turnInput.message.messageId,
-              threadId: turnInput.threadId,
-              runId: turnInput.runId,
-              nodeId: turnInput.rootNodeId,
-              role: "user",
-              text: turnInput.message.text,
-              attachments: [...turnInput.message.attachments],
-              streaming: false,
-              createdAt: startedAt,
-              updatedAt: startedAt,
-            });
-            if (followsAgentWorkState)
-              yield* runtimeCallbackPermit.withPermit(syncNativeChildren(context));
-            const attached = turnAttached;
-            turnAttached = yield* Deferred.make<boolean>();
-            yield* Deferred.succeed(attached, true);
-            // Every attach ends the deferred-terminal contract, but only the
-            // queued provider continuation owns wake traffic. A user turn may
-            // start before that continuation and must leave its buffer intact.
-            yield* projectDeferredCarryoverTerminals(rehydratedCarryoverSubagents);
             // Retain projected terminals during wake drain so monotonic guards reject replayed spawns.
             if (isContinuationTurn) {
               yield* Ref.set(continuationRequested, false);
@@ -10976,6 +11006,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 ),
                 Effect.map((drained) => drained.length),
               );
+              context.promptSettled = true;
+              context.promptSettledStatus = "completed";
               // A root woken after foreground idle ends on its next idle report.
               if (drainedWakeCount > 0 && rootForegroundWork !== undefined) {
                 yield* runtimeCallbackPermit.withPermit(
@@ -10987,8 +11019,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 );
                 return;
               }
-              context.promptSettled = true;
-              context.promptSettledStatus = "completed";
               // The replayed reply ended before the prompt counted as settled.
               yield* idleReportedSubagents(context);
               if (drainedWakeCount === 0) {
@@ -11346,6 +11376,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return providerSession;
           },
           canResumeAfterRestart: canLoadSession || canResumeSession,
+          ...(flavor.subagentsOwnedByRuntime === true
+            ? { backgroundTasksEndWithProcess: true as const }
+            : {}),
           events: Stream.fromEffectRepeat(Queue.take(events)),
           readInstructionInvalidations: Ref.get(providerThreadByNativeSessionId).pipe(
             Effect.map((threads) =>
@@ -11883,6 +11916,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           yield* Ref.set(runtimeRestartRequired, true);
                           yield* Ref.set(runtimeTeardownState, { _tag: "Idle" });
                           yield* Deferred.succeed(teardownBarrier, undefined).pipe(Effect.ignore);
+                        } else if (context === null && turnInput.requestRuntimeRestart === true) {
+                          yield* runtimeCallbackPermit.withPermit(
+                            Effect.gen(function* () {
+                              if ((yield* Ref.get(activeTurn)) !== null) return;
+                              const carryover = yield* Ref.get(carryoverSubagents);
+                              if (
+                                flavor.restartRuntimeAfterInterrupt === true &&
+                                (canLoadSession || canResumeSession)
+                              ) {
+                                yield* Ref.set(runtimeRestartRequired, true);
+                              }
+                              yield* quarantineStoppedRun();
+                              yield* cancelPendingRuntimeRequests();
+                              yield* terminalizeCarryoverSubagents(carryover);
+                            }),
+                          );
                         }
                         return undefined;
                       }

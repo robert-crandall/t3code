@@ -3966,6 +3966,61 @@ it.effect.each(["stream failure", "detach"] as const)(
     }),
 );
 
+it.effect(
+  "ProviderSessionManagerV2 persists running native subagents as interrupted on replace detach even without an active consumer",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const effect = Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const { threadId, providerSessionId, providerThreads, nativeSubagentStatus } =
+          yield* openSessionWithBackgroundCommand("provider-session-manager-replace-detach");
+        const now = yield* DateTime.now;
+        const replacementProviderSessionId = ProviderSessionId.make(
+          "provider-session:replace-detach:replacement",
+        );
+        const providerThread = providerThreads[0]!;
+        // Simulate Orchestrator committing the replacement binding before detach runs.
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                ...providerThread,
+                providerSessionId: replacementProviderSessionId,
+                status: "not_loaded",
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+
+        assert.equal(yield* nativeSubagentStatus, "running");
+        yield* manager.detach({
+          providerSessionId,
+          threadId,
+          providerThreadId: providerThread.id,
+          replacementProviderSessionId,
+          detail: "Selection change requires a provider session restart.",
+        });
+        assert.equal(yield* nativeSubagentStatus, "interrupted");
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({ state, idleTimeoutMs: 60_000, capabilities: ExclusiveCapabilities }),
+        ),
+      );
+    }),
+);
+
 // regression: #19355 settled and idle-released threads stayed Waiting
 it.effect("ProviderSessionManagerV2 keeps provider updates that land while release clears", () =>
   Effect.gen(function* () {
