@@ -4895,6 +4895,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
 
           if (acpSubagentStatusIsTerminal(taskStatus)) {
+            yield* terminalizeSubagentTools(subagent);
             yield* stopSubagentTranscriptFollower(subagent);
             yield* drainSubagentTranscript(subagent, true);
             yield* startSubagentTrailingTranscriptDrain(subagent, taskStatus);
@@ -7924,7 +7925,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           if (context !== null && subagent !== undefined && !context.finalized) {
             if (!acpSubagentStatusBlocksTurnSettlement(subagent.task.status)) return;
-            yield* terminalizeSubagentTools(subagent);
             yield* emitSubagent(context, {
               nativeTaskId: subagent.task.nativeTaskRef?.nativeId ?? notice.childSessionId,
               prompt: subagent.task.prompt,

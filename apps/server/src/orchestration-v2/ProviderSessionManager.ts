@@ -1676,13 +1676,21 @@ export const layerWithOptions = (
         "ProviderSessionManager.hasPendingLiveRuntimeRequest",
       )(
         function* (attachedThreadIds: ReadonlySet<ThreadId>, providerSessionId: ProviderSessionId) {
-          const nativeChildThreadIds = new Set<ThreadId>();
-          for (const threadId of attachedThreadIds) {
-            const projection = yield* projectionStore.getThreadRecords(
-              threadId,
-              ["runtimeRequests", "subagents"],
-              { runtimeRequestStatuses: ["pending"], omitSettledSubagents: true },
-            );
+          const visited = new Set<ThreadId>(attachedThreadIds);
+          const queue = [...attachedThreadIds];
+          for (let index = 0; index < queue.length; index++) {
+            const threadId = queue[index]!;
+            const projection = yield* projectionStore
+              .getThreadRecords(threadId, ["runtimeRequests", "subagents"], {
+                runtimeRequestStatuses: ["pending"],
+                omitSettledSubagents: true,
+              })
+              .pipe(
+                Effect.catchTags({
+                  ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+                }),
+              );
+            if (projection === null) continue;
             if (
               projection.runtimeRequests.some((request) =>
                 isLiveHumanRuntimeRequest(request, providerSessionId),
@@ -1694,29 +1702,11 @@ export const layerWithOptions = (
               if (
                 subagent.origin === "provider_native" &&
                 subagent.childThreadId !== null &&
-                !attachedThreadIds.has(subagent.childThreadId)
+                !visited.has(subagent.childThreadId)
               ) {
-                nativeChildThreadIds.add(subagent.childThreadId);
+                visited.add(subagent.childThreadId);
+                queue.push(subagent.childThreadId);
               }
-            }
-          }
-          for (const childThreadId of nativeChildThreadIds) {
-            const child = yield* projectionStore
-              .getThreadRecords(childThreadId, ["runtimeRequests"], {
-                runtimeRequestStatuses: ["pending"],
-              })
-              .pipe(
-                Effect.catchTags({
-                  ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
-                }),
-              );
-            if (
-              child !== null &&
-              child.runtimeRequests.some((request) =>
-                isLiveHumanRuntimeRequest(request, providerSessionId),
-              )
-            ) {
-              return true;
             }
           }
           return false;

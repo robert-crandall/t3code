@@ -6905,7 +6905,7 @@ it.effect(
 );
 
 it.effect(
-  "ProviderSessionManagerV2 preserves a session past pin expiry for a pending live human request on a native child thread",
+  "ProviderSessionManagerV2 preserves a session past pin expiry for a pending live human request on a nested native descendant thread",
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
@@ -6917,6 +6917,7 @@ it.effect(
         const now = yield* DateTime.now;
         const parentThreadId = ThreadId.make("thread-pin-expiry-native-child-parent");
         const childThreadId = ThreadId.make("thread:subagent:pin-expiry-native-child");
+        const grandchildThreadId = ThreadId.make("thread:subagent:pin-expiry-native-grandchild");
         const providerSessionId = yield* idAllocator.allocate.providerSession({
           providerInstanceId: modelSelection.instanceId,
           threadId: parentThreadId,
@@ -6924,6 +6925,7 @@ it.effect(
         const runId = idAllocator.derive.run({ threadId: parentThreadId, ordinal: 1 });
         const rootNodeId = idAllocator.derive.rootNode({ runId });
         const subagentId = NodeId.make("node:native-child-request-subagent");
+        const grandchildSubagentId = NodeId.make("node:native-grandchild-request-subagent");
         const parentProviderThread = makeProviderThread({
           idAllocator,
           threadId: parentThreadId,
@@ -6936,11 +6938,17 @@ it.effect(
           providerSessionId,
           now,
         });
-        const childRequest = yield* makePendingRuntimeRequestEvents({
+        const grandchildProviderThread = makeProviderThread({
           idAllocator,
-          threadId: childThreadId,
+          threadId: grandchildThreadId,
           providerSessionId,
-          providerThread: childProviderThread,
+          now,
+        });
+        const grandchildRequest = yield* makePendingRuntimeRequestEvents({
+          idAllocator,
+          threadId: grandchildThreadId,
+          providerSessionId,
+          providerThread: grandchildProviderThread,
           now,
         });
         yield* eventSink.write({
@@ -6951,6 +6959,12 @@ it.effect(
               threadId: childThreadId,
               now,
               delegatedBy: parentThreadId,
+            }),
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: grandchildThreadId,
+              now,
+              delegatedBy: childThreadId,
             }),
             {
               id: yield* idAllocator.allocate.event({ threadId: parentThreadId }),
@@ -6985,7 +6999,40 @@ it.effect(
                   nativeId: "native-child-q",
                   strength: "strong",
                 },
-                title: "Child question",
+                title: "Child worker",
+                prompt: "Delegate deeper",
+                model: null,
+                status: "running",
+                result: null,
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId: childThreadId }),
+              type: "subagent.updated",
+              threadId: childThreadId,
+              nodeId: grandchildSubagentId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: grandchildSubagentId,
+                threadId: childThreadId,
+                runId: null,
+                parentNodeId: subagentId,
+                origin: "provider_native",
+                createdBy: "agent",
+                driver: CODEX_DRIVER,
+                providerInstanceId: modelSelection.instanceId,
+                providerThreadId: grandchildProviderThread.id,
+                childThreadId: grandchildThreadId,
+                nativeTaskRef: {
+                  driver: CODEX_DRIVER,
+                  nativeId: "native-grandchild-q",
+                  strength: "strong",
+                },
+                title: "Grandchild question",
                 prompt: "Ask user",
                 model: null,
                 status: "running",
@@ -6995,7 +7042,7 @@ it.effect(
                 updatedAt: now,
               },
             },
-            ...childRequest.events,
+            ...grandchildRequest.events,
           ],
         });
 
@@ -7009,11 +7056,11 @@ it.effect(
         yield* Effect.yieldNow;
         assert.isTrue(
           Option.isSome(yield* manager.get(providerSessionId)),
-          "native child pending human request must keep the parent session open",
+          "nested native descendant pending human request must keep the parent session open",
         );
-        const childProjection = yield* projectionStore.getThreadProjection(childThreadId);
+        const grandchildProjection = yield* projectionStore.getThreadProjection(grandchildThreadId);
         assert.equal(
-          childProjection.runtimeRequests.find((r) => r.id === childRequest.requestId)
+          grandchildProjection.runtimeRequests.find((r) => r.id === grandchildRequest.requestId)
             ?.responseCapability.type,
           "live",
         );
