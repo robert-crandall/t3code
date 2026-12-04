@@ -7754,6 +7754,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const result = subagent.task.result;
           const completedAt = subagent.task.completedAt;
           yield* emitProviderEvent({
+            type: "subagent.updated",
+            driver,
+            subagent: subagent.task,
+          });
+          yield* emitProviderEvent({
             type: "node.updated",
             driver,
             node: {
@@ -7794,11 +7799,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               startedAt: subagent.task.startedAt,
               completedAt,
             },
-          });
-          yield* emitProviderEvent({
-            type: "subagent.updated",
-            driver,
-            subagent: subagent.task,
           });
           yield* emitProviderEvent({
             type: "turn_item.updated",
