@@ -15,6 +15,7 @@ const COPILOT_SESSION_EVENT = "github.com/copilot/sessionEvent";
 
 export const copilotClientCapabilitiesMeta = {
   [COPILOT_META_KEY]: {
+    interactive: true,
     events: [
       "subagent.started",
       "subagent.completed",

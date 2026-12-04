@@ -4849,4 +4849,69 @@ describe("AcpRegistryAdapterV2", () => {
       );
     }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect("advertises interactive Copilot client capabilities on initialize", () =>
+    Effect.gen(function* () {
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* (yield* Path.Path).fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      const requests: Array<{ readonly method: string; readonly payload: unknown }> = [];
+      const instanceId = ProviderInstanceId.make("copilot-interactive-capabilities");
+      const adapter = yield* makeAcpRegistryAdapterV2({
+        selfInvocation,
+        instanceId,
+        settings: yield* decodeAcpRegistryAdapterSettings({ agentId: "github-copilot-cli" }),
+        environment: {},
+        nativeLogging: () => ({
+          requestLogger: (event) =>
+            Effect.sync(() => {
+              if (event.status === "started") requests.push(event);
+            }),
+        }),
+      }).pipe(
+        Effect.provide(
+          Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
+            resolve: () =>
+              Effect.succeed({
+                distribution: "local" as const,
+                spawn: {
+                  command: process.execPath,
+                  args: [mockAgentPath],
+                  env: { T3_ACP_SESSION_LIFECYCLE: "1" },
+                },
+              }),
+          }),
+        ),
+      );
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const threadId = ThreadId.make("thread-copilot-interactive-capabilities");
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-copilot-interactive"),
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
+
+      const initializePayload = requests.find((event) => event.method === "initialize")?.payload as
+        | {
+            readonly clientCapabilities?: {
+              readonly _meta?: Record<
+                string,
+                { readonly interactive?: unknown; readonly events?: unknown }
+              >;
+            };
+          }
+        | undefined;
+      const copilotMeta = initializePayload?.clientCapabilities?._meta?.["github.com/copilot"];
+      assert.equal(copilotMeta?.interactive, true);
+      assert.isTrue(Array.isArray(copilotMeta?.events) && copilotMeta.events.length > 0);
+    }).pipe(Effect.provide(layerTest)),
+  );
 });
