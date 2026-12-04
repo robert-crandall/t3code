@@ -2368,10 +2368,12 @@ export const layer: Layer.Layer<
         return;
       }
       // Delegated (app_owned) children run their own runs; routing them here ingests their items twice.
+      // Same-run native subagents belong to this run's superseded attempt, which already stopped ingesting.
       const routableSubagents = projection.subagents.filter(
         (subagent) =>
           subagent.origin === "provider_native" &&
-          RunExecutionService.canRouteRelatedSubagent(subagent.status),
+          (RunExecutionService.canRouteRelatedSubagent(subagent.status) ||
+            subagent.runId === run.id),
       );
       const persistHandoff = Effect.fn("ProviderTurnStartService.persist")(function* (
         handoff: OrchestrationV2ContextHandoff,

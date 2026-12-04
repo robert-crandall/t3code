@@ -2234,6 +2234,271 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("interrupting an active Copilot wake turn settles without timing out", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["after-wake-start"]);
+      const sessionId = "copilot-session";
+      const sessionEvent = (type: string, data: Record<string, unknown> = {}) => ({
+        type: "emit_inbound" as const,
+        frame: {
+          kind: "notification" as const,
+          method: "github.com/copilot/sessionEvent",
+          params: { sessionId, type, data },
+        },
+      });
+      const update = (sessionUpdate: Record<string, unknown>) =>
+        claudeFrames.update(sessionId, sessionUpdate);
+      const session = yield* openClaudeReplaySession(
+        [
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "initialize", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "initialize",
+              result: {
+                protocolVersion: 1,
+                agentInfo: { name: "Copilot", version: "1.0.121" },
+                agentCapabilities: { loadSession: true },
+                authMethods: [],
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/new", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: { kind: "response", method: "session/new", result: { sessionId } },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          sessionEvent("assistant.turn_start"),
+          update({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Waiting on background agent." },
+          }),
+          sessionEvent("assistant.idle"),
+          update({ sessionUpdate: "session_info_update", title: "after foreground idle" }),
+          // Background agent finishes and wakes the root; wake turn stays running.
+          sessionEvent("assistant.turn_start"),
+          update({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Starting wake reply" },
+          }),
+          update({ sessionUpdate: "session_info_update", title: "after wake start" }),
+          {
+            type: "expect_outbound",
+            label: "after-wake-start",
+            frame: { kind: "notification", method: "session/cancel", params: { sessionId } },
+          },
+          sessionEvent("assistant.idle", { aborted: true }),
+        ],
+        gate,
+        true,
+        "github-copilot-cli",
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const foreground = yield* session.throughMarker("after foreground idle");
+      assert.isDefined(foreground.find((event) => event.type === "turn.terminal"));
+      yield* session.throughMarker("after wake start");
+      assert.isAbove(session.offers.length, 0);
+
+      const wakeInput = session.turnInput(2, { continuation: true });
+      yield* session.runtime.startTurn(wakeInput);
+      const startedWake = yield* session.until(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "running",
+      );
+      const wakeTurn = startedWake.findLast(
+        (event): event is Extract<typeof event, { readonly type: "provider_turn.updated" }> =>
+          event.type === "provider_turn.updated",
+      );
+      assert.isDefined(wakeTurn);
+      gate.release("after-wake-start");
+
+      yield* session.runtime.interruptTurn({
+        providerThread: wakeInput.providerThread,
+        providerTurnId: wakeTurn.providerTurn.id,
+      });
+      const settled = yield* session.until((event) => event.type === "turn.terminal");
+      const terminal = settled.findLast((event) => event.type === "turn.terminal");
+      assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "interrupted");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "re-emits a running Copilot background subagent across a same-run steering restart",
+    () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["after-attempt-1-subagent", "after-attempt-2-start"]);
+        const sessionId = "copilot-session";
+        const sessionEvent = (
+          type: string,
+          data: Record<string, unknown> = {},
+          agentId?: string,
+        ) => ({
+          type: "emit_inbound" as const,
+          frame: {
+            kind: "notification" as const,
+            method: "github.com/copilot/sessionEvent",
+            params: { sessionId, type, ...(agentId === undefined ? {} : { agentId }), data },
+          },
+        });
+        const update = (sessionUpdate: Record<string, unknown>) =>
+          claudeFrames.update(sessionId, sessionUpdate);
+        const session = yield* openClaudeReplaySession(
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Copilot", version: "1.0.121" },
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            sessionEvent("subagent.started", { toolCallId: "task-1" }, "agent-1"),
+            update({
+              sessionUpdate: "tool_call",
+              toolCallId: "task-1",
+              title: "Explore repo",
+              kind: "other",
+              status: "completed",
+              rawInput: {
+                agent_type: "explore",
+                description: "Explore repo",
+                prompt: "Inspect files",
+                mode: "background",
+              },
+            }),
+            update({ sessionUpdate: "session_info_update", title: "after attempt 1 subagent" }),
+            {
+              type: "expect_outbound",
+              label: "after-attempt-1-subagent",
+              frame: { kind: "notification", method: "session/cancel", params: { sessionId } },
+            },
+            sessionEvent("assistant.idle", { aborted: true }),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "cancelled" },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            { ...sessionEvent("assistant.turn_start"), label: "after-attempt-2-start" },
+            sessionEvent("subagent.completed", { toolCallId: "task-1" }, "agent-1"),
+            update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Steered reply" },
+            }),
+            sessionEvent("assistant.idle"),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "end_turn" },
+              },
+            },
+          ],
+          gate,
+          true,
+          "github-copilot-cli",
+        );
+
+        const attempt1 = session.turnInput(1);
+        yield* session.runtime.startTurn(attempt1);
+        const attempt1Events = yield* session.throughMarker("after attempt 1 subagent");
+        const attempt1Turn = attempt1Events.findLast(
+          (event): event is Extract<typeof event, { readonly type: "provider_turn.updated" }> =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "running",
+        );
+        const launchedSubagent = attempt1Events.findLast(
+          (event): event is Extract<typeof event, { readonly type: "subagent.updated" }> =>
+            event.type === "subagent.updated" && event.subagent.status === "running",
+        );
+        assert.isDefined(attempt1Turn);
+        assert.isDefined(launchedSubagent);
+
+        gate.release("after-attempt-1-subagent");
+        yield* session.runtime.interruptTurn({
+          providerThread: attempt1.providerThread,
+          providerTurnId: attempt1Turn.providerTurn.id,
+        });
+        const interrupted = yield* session.until((event) => event.type === "turn.terminal");
+        const interruptedTerminal = interrupted.findLast(
+          (event): event is Extract<typeof event, { readonly type: "turn.terminal" }> =>
+            event.type === "turn.terminal",
+        );
+        assert.equal(interruptedTerminal?.status, "interrupted");
+
+        const attempt2 = {
+          ...session.turnInput(2),
+          runId: attempt1.runId,
+          runOrdinal: attempt1.runOrdinal,
+        };
+        yield* session.runtime.startTurn(attempt2);
+        const adopted = yield* session.until(
+          (event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.runId === attempt1.runId &&
+            event.subagent.status === "running",
+        );
+        assert.isDefined(
+          adopted.find(
+            (event) =>
+              event.type === "subagent.updated" &&
+              event.subagent.id === launchedSubagent.subagent.id &&
+              event.subagent.status === "running",
+          ),
+        );
+
+        gate.release("after-attempt-2-start");
+        const finished = yield* session.until((event) => event.type === "turn.terminal");
+        assert.isDefined(
+          finished.find(
+            (event) =>
+              event.type === "subagent.updated" &&
+              event.subagent.id === launchedSubagent.subagent.id &&
+              event.subagent.status === "completed",
+          ),
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   // regression: #38599 Hermes replies on its own when a background process it started exits
   it.effect.each([
     { launch: "hermes acp", commandPath: "hermes", commandArgs: ["acp"] },

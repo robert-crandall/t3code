@@ -267,6 +267,7 @@ it.effect(
         makeProjection({ now, threadId, providerThread, providerTurnId, attemptId }),
       );
       const interruptedThread = yield* Ref.make<OrchestrationV2ProviderThread | null>(null);
+      const interruptedRuntimeRestart = yield* Ref.make(false);
       const providerSession = {
         id: oldSessionId,
         driver,
@@ -289,10 +290,11 @@ it.effect(
         resumeThread: () => Effect.die("unused resumeThread"),
         startTurn: () => Effect.die("unused startTurn"),
         steerTurn: () => Effect.die("unused steerTurn"),
-        interruptTurn: ({ providerThread: target }) =>
+        interruptTurn: ({ providerThread: target, requestRuntimeRestart }) =>
           Effect.all(
             [
               Ref.set(interruptedThread, target),
+              Ref.set(interruptedRuntimeRestart, requestRuntimeRestart === true),
               Ref.update(projection, (current) => ({
                 ...current,
                 providerTurns: current.providerTurns.map((turn) =>
@@ -370,6 +372,7 @@ it.effect(
           providerThreadId,
           providerTurnId,
           interruptedAttemptId: attemptId,
+          requestRuntimeRestart: true,
         });
       }).pipe(Effect.provide(layerControl));
 
@@ -378,6 +381,7 @@ it.effect(
       assert.equal(interrupted?.providerSessionId, oldSessionId);
       assert.equal(interrupted?.id, providerThreadId);
       assert.equal(interrupted?.nativeThreadRef?.nativeId, "native-thread:restart-session");
+      assert.isTrue(yield* Ref.get(interruptedRuntimeRestart));
     }),
 );
 

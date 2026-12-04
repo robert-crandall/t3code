@@ -500,8 +500,11 @@ export const layerExecutor: Layer.Layer<
                   ? {
                       replacementProviderSessionId:
                         effect.request.sessionTransition.replacementProviderSessionId,
+                      requestRuntimeRestart: true,
                     }
-                  : {}),
+                  : effect.request.sessionTransition?.type === "detach"
+                    ? { requestRuntimeRestart: true }
+                    : {}),
               })
               .pipe(
                 Effect.andThen(

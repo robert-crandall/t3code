@@ -10855,6 +10855,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             };
             const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
             let rehydratedCarryoverSubagents: ReadonlyArray<ActiveAcpSubagent> = [];
+            const carryoverReattachesSameRun =
+              carryover !== null &&
+              carryover.sessionId === requestedSessionId &&
+              !carryover.projectsLateTerminals;
             if (carryover !== null && carryover.sessionId === requestedSessionId) {
               rehydratedCarryoverSubagents = carryover.subagents;
               for (const subagent of carryover.subagents) {
@@ -10921,6 +10925,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             // queued provider continuation owns wake traffic. A user turn may
             // start before that continuation and must leave its buffer intact.
             yield* projectDeferredCarryoverTerminals(rehydratedCarryoverSubagents);
+            // A same-run steering restart replaced the prior attempt after it stopped ingesting;
+            // re-emit running carryover subagents so the replacement attempt owns their lifecycle.
+            if (carryoverReattachesSameRun) {
+              for (const subagent of rehydratedCarryoverSubagents) {
+                if (
+                  subagent.task.runId !== context.input.runId ||
+                  !acpSubagentHasPendingBackgroundWork(subagent)
+                ) {
+                  continue;
+                }
+                subagent.providerTurnId = context.providerTurnId;
+                yield* emitProviderEvent({
+                  type: "subagent.updated",
+                  driver,
+                  subagent: subagent.task,
+                });
+              }
+            }
             // Retain projected terminals during wake drain so monotonic guards reject replayed spawns.
             if (isContinuationTurn) {
               yield* Ref.set(continuationRequested, false);
@@ -10958,6 +10980,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 ),
                 Effect.map((drained) => drained.length),
               );
+              context.promptSettled = true;
+              context.promptSettledStatus = "completed";
               // A root woken after foreground idle ends on its next idle report.
               if (drainedWakeCount > 0 && rootForegroundWork !== undefined) {
                 yield* runtimeCallbackPermit.withPermit(
@@ -10969,8 +10993,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 );
                 return;
               }
-              context.promptSettled = true;
-              context.promptSettledStatus = "completed";
               // The replayed reply ended before the prompt counted as settled.
               yield* idleReportedSubagents(context);
               if (drainedWakeCount === 0) {
