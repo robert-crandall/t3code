@@ -2749,6 +2749,12 @@ describe("AcpRegistryAdapterV2", () => {
         );
         assert.isDefined(attempt1Turn);
         assert.isDefined(launchedSubagent);
+        assert.isTrue(session.runtime.backgroundTasksEndWithProcess);
+        assert.isTrue(
+          yield* session.runtime.hasPendingBackgroundWorkForThread!(attempt1.providerThread, {
+            includeSubagents: true,
+          }),
+        );
 
         yield* session.runtime.interruptTurn({
           providerThread: attempt1.providerThread,
@@ -2771,7 +2777,9 @@ describe("AcpRegistryAdapterV2", () => {
           ),
         );
         assert.isFalse(
-          yield* session.runtime.hasPendingBackgroundWorkForThread!(attempt1.providerThread),
+          yield* session.runtime.hasPendingBackgroundWorkForThread!(attempt1.providerThread, {
+            includeSubagents: true,
+          }),
         );
       }).pipe(Effect.provide(layerTest)),
   );

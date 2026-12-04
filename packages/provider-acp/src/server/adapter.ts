@@ -11358,6 +11358,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return providerSession;
           },
           canResumeAfterRestart: canLoadSession || canResumeSession,
+          ...(flavor.subagentsOwnedByRuntime === true
+            ? { backgroundTasksEndWithProcess: true as const }
+            : {}),
           events: Stream.fromEffectRepeat(Queue.take(events)),
           readInstructionInvalidations: Ref.get(providerThreadByNativeSessionId).pipe(
             Effect.map((threads) =>
@@ -11896,7 +11899,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           yield* runtimeCallbackPermit.withPermit(
                             Effect.gen(function* () {
                               if ((yield* Ref.get(activeTurn)) !== null) return;
-                              const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
+                              const carryover = yield* Ref.get(carryoverSubagents);
                               if (
                                 flavor.restartRuntimeAfterInterrupt === true &&
                                 (canLoadSession || canResumeSession)

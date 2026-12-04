@@ -125,7 +125,12 @@ function layerExecutorFor(input: {
         close: () => Effect.void,
         closeInstance: () => Effect.void,
         release: () => record("release"),
-        detach: () => record("detach"),
+        detach: (request) =>
+          record(
+            request.replacementProviderSessionId === undefined
+              ? "detach"
+              : `detach:${request.providerThreadId}:${request.replacementProviderSessionId}`,
+          ),
         otherWorkingThreads: () => Effect.succeed([]),
         releaseUnlessBusy: () => Effect.succeed(true),
         forgetLoadedProviderThread: () => Effect.void,
@@ -894,7 +899,11 @@ it.effect(
       ]);
       assert.deepEqual(
         yield* runRestart({ type: "replace", replacementProviderSessionId: replacementSessionId }),
-        [`interrupt:${replacementSessionId}:runtime-restart`, "detach", "start"],
+        [
+          `interrupt:${replacementSessionId}:runtime-restart`,
+          `detach:${providerThreadId}:${replacementSessionId}`,
+          "start",
+        ],
       );
     }),
 );
