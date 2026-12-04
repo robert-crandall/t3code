@@ -34,6 +34,7 @@ import * as GitHubOAuth from "./auth/GitHubOAuth.ts";
 import * as OAuthSessions from "./auth/OAuthSessions.ts";
 import * as RelayHttpApi from "./http/Api.ts";
 import { ManagedEndpointZone, RelayApiZone, RelayDeploymentConfig } from "./zone.ts";
+import { RELAY_WORKER_OBSERVABILITY } from "./deploymentConfig.ts";
 import * as Observability from "./observability.ts";
 import * as DeliveryAttempts from "./agentActivity/DeliveryAttempts.ts";
 import * as AgentActivityRows from "./agentActivity/AgentActivityRows.ts";
@@ -126,10 +127,7 @@ export const layer = Api.make(
         flags: ["nodejs_compat"],
       },
       domain: relayPublicDomain,
-      observability: {
-        enabled: true,
-        logs: { enabled: true, invocationLogs: false },
-      },
+      observability: RELAY_WORKER_OBSERVABILITY,
     })),
     Effect.orDie,
   ),

@@ -330,6 +330,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
         snapshot: unused(),
         shouldRunScopeWork: unused,
         shouldRunOpportunisticWork: unused(),
+        shouldRunHostWork: unused(),
         desktopActivityRemainingMs: () =>
           Effect.gen(function* () {
             const until = yield* Ref.get(desktopActiveUntilMs);
