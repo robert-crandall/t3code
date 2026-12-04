@@ -237,6 +237,12 @@ fi
 export pnpm_config_cache_dir="$MAC_PNPM_CACHE/cache"
 export pnpm_config_store_dir="$MAC_PNPM_CACHE/store"
 export pnpm_config_offline="true"
+# Isolate offline cache metadata lookup from host ~/.npmrc registry/auth hashes so
+# Mac resolves the exact cache directory prewarmed on Ubuntu with zero network access.
+export npm_config_userconfig="/dev/null"
+export npm_config_globalconfig="/dev/null"
+export pnpm_config_userconfig="/dev/null"
+export pnpm_config_globalconfig="/dev/null"
 
 vp install --frozen-lockfile --offline --ignore-scripts
 

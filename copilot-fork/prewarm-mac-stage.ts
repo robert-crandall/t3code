@@ -75,6 +75,10 @@ async function main(): Promise<void> {
   const pnpmEnv: NodeJS.ProcessEnv = {
     pnpm_config_cache_dir: cacheDir,
     pnpm_config_store_dir: storeDir,
+    npm_config_userconfig: "/dev/null",
+    npm_config_globalconfig: "/dev/null",
+    pnpm_config_userconfig: "/dev/null",
+    pnpm_config_globalconfig: "/dev/null",
     CI: "true",
   };
 
