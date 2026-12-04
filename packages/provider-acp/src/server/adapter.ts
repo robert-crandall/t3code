@@ -7739,18 +7739,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           };
         });
 
-        const projectCarryoverSubagentStatus = Effect.fnUntraced(function* (
+        const emitCarryoverSubagentSnapshot = Effect.fnUntraced(function* (
           subagent: ActiveAcpSubagent,
-          status: OrchestrationV2Subagent["status"],
-          resultOverride?: string | null,
         ) {
-          if (acpSubagentStatusIsTerminal(status)) {
-            yield* stopSubagentTranscriptFollower(subagent);
-            yield* drainSubagentTranscript(subagent, true);
-            yield* startSubagentTrailingTranscriptDrain(subagent, status);
-          }
-          yield* flushSubagentAssistant(subagent);
-          yield* mutateCarryoverSubagentStatus(subagent, status, resultOverride);
+          const status = subagent.task.status;
           const now = subagent.task.updatedAt;
           const nativeTaskId = subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id;
           const nativeItemRef = {
@@ -7836,6 +7828,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               result,
             },
           });
+        });
+
+        const projectCarryoverSubagentStatus = Effect.fnUntraced(function* (
+          subagent: ActiveAcpSubagent,
+          status: OrchestrationV2Subagent["status"],
+          resultOverride?: string | null,
+        ) {
+          if (acpSubagentStatusIsTerminal(status)) {
+            yield* stopSubagentTranscriptFollower(subagent);
+            yield* drainSubagentTranscript(subagent, true);
+            yield* startSubagentTrailingTranscriptDrain(subagent, status);
+          }
+          yield* flushSubagentAssistant(subagent);
+          yield* mutateCarryoverSubagentStatus(subagent, status, resultOverride);
+          yield* emitCarryoverSubagentSnapshot(subagent);
           if (acpSubagentStatusIsTerminal(status)) {
             subagent.terminalStatusProjected = true;
           }
@@ -10936,11 +10943,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   continue;
                 }
                 subagent.providerTurnId = context.providerTurnId;
-                yield* emitProviderEvent({
-                  type: "subagent.updated",
-                  driver,
-                  subagent: subagent.task,
-                });
+                yield* emitCarryoverSubagentSnapshot(subagent);
               }
             }
             // Retain projected terminals during wake drain so monotonic guards reject replayed spawns.

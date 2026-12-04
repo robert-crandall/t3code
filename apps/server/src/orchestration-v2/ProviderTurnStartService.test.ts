@@ -2969,7 +2969,11 @@ effectIt.effect(
       });
       const projection = harness.projection();
       const startingRun = projection.runs.at(-1)!;
-      const runningChild = (idSuffix: string, childRunId: RunId) => ({
+      const child = (
+        idSuffix: string,
+        childRunId: RunId,
+        status: "running" | "interrupted" | "failed",
+      ) => ({
         id: NodeId.make(`node:${idSuffix}`),
         threadId: projection.thread.id,
         runId: childRunId,
@@ -2984,7 +2988,7 @@ effectIt.effect(
         prompt: "work",
         title: null,
         model: null,
-        status: "running" as const,
+        status,
         result: null,
         startedAt: null,
         completedAt: null,
@@ -2993,8 +2997,10 @@ effectIt.effect(
       harness.setProjection({
         ...projection,
         subagents: [
-          runningChild("same-run", startingRun.id),
-          runningChild("other-run", RunId.make("run:other")),
+          child("same-run", startingRun.id, "running"),
+          child("same-run-interrupted", startingRun.id, "interrupted"),
+          child("same-run-failed", startingRun.id, "failed"),
+          child("other-run", RunId.make("run:other"), "running"),
         ],
       });
 

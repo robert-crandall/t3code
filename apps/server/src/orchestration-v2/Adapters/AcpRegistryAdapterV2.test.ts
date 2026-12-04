@@ -2473,9 +2473,27 @@ describe("AcpRegistryAdapterV2", () => {
         yield* session.runtime.startTurn(attempt2);
         const adopted = yield* session.until(
           (event) =>
-            event.type === "subagent.updated" &&
-            event.subagent.runId === attempt1.runId &&
-            event.subagent.status === "running",
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "subagent" &&
+            event.turnItem.subagentId === launchedSubagent.subagent.id &&
+            event.turnItem.status === "running",
+        );
+        assert.isDefined(
+          adopted.find(
+            (event) =>
+              event.type === "node.updated" &&
+              event.node.id === launchedSubagent.subagent.id &&
+              event.node.status === "running",
+          ),
+        );
+        assert.isDefined(
+          adopted.find(
+            (event) =>
+              event.type === "node.updated" &&
+              event.node.kind === "root_turn" &&
+              event.node.threadId === launchedSubagent.subagent.childThreadId &&
+              event.node.status === "running",
+          ),
         );
         assert.isDefined(
           adopted.find(
