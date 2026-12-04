@@ -988,13 +988,16 @@ export const layerWithOptions = (
           readonly entry: LiveSessionEntry;
           readonly reason: ProviderSessionReleaseReason;
           readonly detachedThreadId?: ThreadId;
+          readonly pinExpired?: boolean;
         }) {
-          if (
-            input.reason === "server_shutdown" ||
-            input.entry.runtime.backgroundTasksEndWithProcess !== true
-          ) {
+          const processEndScope = input.entry.runtime.backgroundTasksEndWithProcess;
+          if (input.reason === "server_shutdown" || processEndScope === undefined) {
             return [];
           }
+          const subagentsOnly = processEndScope === "subagents";
+          const shouldNoteLostWork = input.reason === "runtime_error" || input.pinExpired === true;
+          const lossCause =
+            input.pinExpired === true ? ("background_stall" as const) : ("provider_exit" as const);
           const providerSessionId = input.entry.runtime.providerSessionId;
           const released = [];
           for (const threadId of releasedThreadIds(input)) {
@@ -1006,24 +1009,30 @@ export const layerWithOptions = (
             );
             // Read before subscribers fail: a run's consumer may end this work first.
             const openItems =
-              input.reason === "runtime_error" && sessionThreads.length > 0
+              shouldNoteLostWork && sessionThreads.length > 0
                 ? (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
-                    turnItemTypes: lostWorkItemTypes,
+                    turnItemTypes: subagentsOnly ? ["subagent"] : lostWorkItemTypes,
                     turnItemStatuses: activeTurnItemStatuses,
                   })).turnItems
                 : [];
             for (const providerThread of sessionThreads) {
-              const noteLostWork =
-                input.reason === "runtime_error" && providerThread.ownerNodeId === null;
+              const noteLostWork = shouldNoteLostWork && providerThread.ownerNodeId === null;
               released.push({
                 threadId,
                 providerSessionId,
                 providerThreadId: providerThread.id,
                 driver: providerThread.driver,
-                taskIds: new Set(
-                  (providerThread.pendingBackgroundTasks ?? []).map((task) => task.taskId),
-                ),
-                lostTasks: noteLostWork ? (providerThread.pendingBackgroundTasks ?? []) : [],
+                subagentsOnly,
+                lossCause,
+                taskIds: subagentsOnly
+                  ? new Set<string>()
+                  : new Set(
+                      (providerThread.pendingBackgroundTasks ?? []).map((task) => task.taskId),
+                    ),
+                lostTasks:
+                  subagentsOnly || !noteLostWork
+                    ? []
+                    : (providerThread.pendingBackgroundTasks ?? []),
                 lostItems: noteLostWork
                   ? openItems.filter(
                       (item) =>
@@ -1252,16 +1261,18 @@ export const layerWithOptions = (
         });
       });
 
-      // Like restart recovery: an unexpected exit records the work it cancelled on the run that
-      // started it and wakes that run, so the agent restarts awaited work instead of waiting on it.
+      // Like restart recovery: an unexpected exit or silent stall records the work it cancelled on
+      // the run that started it and wakes that run, so the agent restarts awaited work instead of
+      // waiting on it.
       const writeReleasedWorkNote = Effect.fn("ProviderSessionManager.writeReleasedWorkNote")(
         function* (
           released: Pick<
             ReleasedProviderThread,
             "threadId" | "providerSessionId" | "providerThreadId" | "lostTasks" | "lostItems"
-          >,
+          > & { readonly lossCause?: "provider_exit" | "background_stall" },
         ) {
           const { threadId, providerSessionId, lostTasks, lostItems } = released;
+          const lossCause = released.lossCause ?? "provider_exit";
           if (lostTasks.length === 0 && lostItems.length === 0) return;
           const { runs, turnItems } = yield* projectionStore.getThreadRecords(
             threadId,
@@ -1313,12 +1324,14 @@ export const layerWithOptions = (
             });
             effects.push({
               id: `effect:restart-continuation:${run.id}`,
-              commandId: CommandId.make(`command:provider-exit-continuation:${run.id}`),
+              commandId: CommandId.make(
+                `command:${lossCause === "background_stall" ? "background-stall" : "provider-exit"}-continuation:${run.id}`,
+              ),
               threadId,
               request: {
                 type: "provider-runtime.continue",
                 sourceRunId: run.id,
-                cause: "provider_exit",
+                cause: lossCause,
               },
             });
           }
@@ -1333,8 +1346,12 @@ export const layerWithOptions = (
         Effect.forEach(
           released,
           (providerThread) =>
-            writeReleasedRosterEvents(providerThread).pipe(
-              Effect.andThen(writeReleasedToolCallEvents(providerThread, releasedAt)),
+            (providerThread.subagentsOnly
+              ? Effect.void
+              : writeReleasedRosterEvents(providerThread).pipe(
+                  Effect.andThen(writeReleasedToolCallEvents(providerThread, releasedAt)),
+                )
+            ).pipe(
               Effect.andThen(writeReleasedSubagentEvents(providerThread, releasedAt)),
               Effect.andThen(writeReleasedWorkNote(providerThread)),
             ),
@@ -1527,6 +1544,7 @@ export const layerWithOptions = (
         readonly keepIfBusyOtherThan?: OwnBusyTurns;
         readonly keepIf?: Effect.Effect<boolean>;
         readonly gracefulSubscribers?: boolean;
+        readonly pinExpired?: boolean;
         readonly eventStreamCause?: Cause.Cause<ProviderAdapter.ProviderAdapterV2Error>;
       }) =>
         Effect.acquireUseRelease(
@@ -1544,6 +1562,7 @@ export const layerWithOptions = (
                     entry,
                     reason: input.reason,
                     ...detachedThread,
+                    ...(input.pinExpired === true ? { pinExpired: true } : {}),
                   });
                   if (input.cancelIdleFiber !== false) {
                     yield* cancelIdleFiber(entry.idleFiber);
@@ -1552,9 +1571,10 @@ export const layerWithOptions = (
                   const afterDrain = Effect.forEach(
                     releasedProviderThreads,
                     (thread) =>
-                      writeReleasedToolCallEvents(thread, releasedAt).pipe(
-                        Effect.andThen(writeReleasedSubagentEvents(thread, releasedAt)),
-                      ),
+                      (thread.subagentsOnly
+                        ? Effect.void
+                        : writeReleasedToolCallEvents(thread, releasedAt)
+                      ).pipe(Effect.andThen(writeReleasedSubagentEvents(thread, releasedAt))),
                     { discard: true },
                   ).pipe(logReleaseFailure(input.providerSessionId));
                   if (input.gracefulSubscribers === true) {
@@ -1643,6 +1663,27 @@ export const layerWithOptions = (
           ),
         );
 
+      const hasPendingLiveRuntimeRequest = (
+        attachedThreadIds: ReadonlySet<ThreadId>,
+        providerSessionId: ProviderSessionId,
+      ) =>
+        Effect.forEach(attachedThreadIds, (threadId) =>
+          projectionStore.getThreadRecords(threadId, ["runtimeRequests"], {
+            runtimeRequestStatuses: ["pending"],
+          }),
+        ).pipe(
+          Effect.map((projections) =>
+            projections.some((projection) =>
+              projection.runtimeRequests.some(
+                (request) =>
+                  request.responseCapability.type === "live" &&
+                  request.responseCapability.providerSessionId === providerSessionId,
+              ),
+            ),
+          ),
+          Effect.orElseSucceed(() => true),
+        );
+
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
@@ -1660,6 +1701,15 @@ export const layerWithOptions = (
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
+          // A live human approval or question is waiting on the user, not stalled; keep it answerable.
+          const waitingOnHuman = yield* hasPendingLiveRuntimeRequest(
+            entry.attachedThreadIds,
+            input.providerSessionId,
+          );
+          if (waitingOnHuman) {
+            yield* Effect.sleep(Duration.millis(idleTimeoutFor(probedRuntime)));
+            return yield* releaseIfStillIdle(input);
+          }
           const hasPendingWork =
             (probedRuntime.hasPendingBackgroundWork === undefined
               ? false
@@ -1674,6 +1724,7 @@ export const layerWithOptions = (
                 ),
               ),
             );
+          let pinExpired = false;
           if (hasPendingWork) {
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
@@ -1703,6 +1754,7 @@ export const layerWithOptions = (
               yield* Effect.sleep(Duration.millis(idleTimeoutFor(probedRuntime)));
               return yield* releaseIfStillIdle(input);
             }
+            pinExpired = true;
             yield* Effect.logWarning("orchestration-v2.driver-session.idle-release-pin-expired", {
               providerSessionId: input.providerSessionId,
               pinnedForMs: now - pinnedSinceMs,
@@ -1721,12 +1773,14 @@ export const layerWithOptions = (
               }),
             { discard: true },
           );
-          // Adapter probes yield; guard busyTurns and idleGeneration atomically when removing the entry.
+          // Adapter probes yield; guard busyTurns, idleGeneration, and live human requests atomically.
           yield* releaseEntry({
             providerSessionId: input.providerSessionId,
             reason: "idle_timeout",
             cancelIdleFiber: false,
             onlyIfIdleGeneration: input.generation,
+            keepIf: hasPendingLiveRuntimeRequest(entry.attachedThreadIds, input.providerSessionId),
+            ...(pinExpired ? { pinExpired: true } : {}),
           }).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("orchestration-v2.driver-session.idle-release-failed", {
@@ -1735,6 +1789,17 @@ export const layerWithOptions = (
               }),
             ),
           );
+          // If keepIf preserved the session for a newly persisted live request, keep checking on this fiber.
+          const remaining = (yield* Ref.get(sessions)).get(key);
+          if (
+            remaining !== undefined &&
+            remaining.runtime === probedRuntime &&
+            remaining.busyTurns.size === 0 &&
+            remaining.idleGeneration === input.generation
+          ) {
+            yield* Effect.sleep(Duration.millis(idleTimeoutFor(probedRuntime)));
+            return yield* releaseIfStillIdle(input);
+          }
         },
       );
 

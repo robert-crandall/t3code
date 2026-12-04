@@ -6,6 +6,7 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import {
   EnvironmentId,
   MessageId,
+  NodeId,
   type ModelSelection,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
@@ -14,6 +15,7 @@ import {
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2RestartCancelledBackgroundWork,
+  type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   type Project,
   ProjectId,
@@ -488,7 +490,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     }) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
-    readonly backgroundTasksEndWithProcess?: boolean;
+    readonly backgroundTasksEndWithProcess?: boolean | "subagents";
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     readonly interruptTurn?: Effect.Effect<void>;
@@ -601,7 +603,12 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
               ),
           ...(options.backgroundTasksEndWithProcess === false
             ? {}
-            : { backgroundTasksEndWithProcess: true as const }),
+            : {
+                backgroundTasksEndWithProcess:
+                  options.backgroundTasksEndWithProcess === "subagents"
+                    ? ("subagents" as const)
+                    : (true as const),
+              }),
           ...(options.hasPendingBackgroundWork === undefined
             ? {}
             : { hasPendingBackgroundWork: options.hasPendingBackgroundWork }),
@@ -684,7 +691,7 @@ function layerTest(input: {
   };
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
-  readonly backgroundTasksEndWithProcess?: boolean;
+  readonly backgroundTasksEndWithProcess?: boolean | "subagents";
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly interruptTurn?: Effect.Effect<void>;
@@ -6501,4 +6508,296 @@ it.effect("ProviderSessionManagerV2 gives a delegated child its project's device
     });
     assert.isTrue(child?.capabilities?.has("device"));
   }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 interrupts runtime-owned native subagents and queues background_stall wake on idle pin expiry without touching root commands",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const effect = Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-pin-expiry-subagents-only");
+        const childThreadId = ThreadId.make("thread:subagent:pin-expiry-child");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const providerThread = {
+          ...makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
+          pendingBackgroundTasks: [],
+        };
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const rootNodeId = idAllocator.derive.rootNode({ runId });
+        const subagentId = NodeId.make("node:native-subagent:pin-expiry");
+        const subagentItemId = TurnItemId.make("turn-item:subagent:pin-expiry");
+        const rootCommandItemId = TurnItemId.make("turn-item:root-command:pin-expiry");
+        const subagentRecord: OrchestrationV2Subagent = {
+          id: subagentId,
+          threadId,
+          runId,
+          parentNodeId: rootNodeId,
+          origin: "provider_native",
+          createdBy: "agent",
+          driver: CODEX_DRIVER,
+          providerInstanceId: modelSelection.instanceId,
+          providerThreadId: null,
+          childThreadId,
+          nativeTaskRef: { driver: CODEX_DRIVER, nativeId: "native-task-1", strength: "strong" },
+          title: "Manage PR #20",
+          prompt: "Manage PR #20",
+          model: null,
+          status: "running",
+          result: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+        };
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: providerThread,
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId,
+              nodeId: rootNodeId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: runId,
+                threadId,
+                ordinal: 1,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                providerThreadId: providerThread.id,
+                userMessageId: MessageId.make("message:pin-expiry-subagents-only"),
+                rootNodeId,
+                activeAttemptId: null,
+                status: "completed",
+                requestedAt: now,
+                startedAt: now,
+                completedAt: now,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "node.updated",
+              threadId,
+              runId,
+              nodeId: subagentId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: subagentId,
+                threadId,
+                runId,
+                parentNodeId: rootNodeId,
+                rootNodeId,
+                kind: "subagent",
+                status: "running",
+                countsForRun: false,
+                providerThreadId: providerThread.id,
+                providerTurnId: null,
+                nativeItemRef: null,
+                runtimeRequestId: null,
+                checkpointScopeId: null,
+                startedAt: now,
+                completedAt: null,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "subagent.updated",
+              threadId,
+              runId,
+              nodeId: subagentId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: subagentRecord,
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "turn-item.updated",
+              threadId,
+              runId,
+              nodeId: subagentId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: subagentItemId,
+                threadId,
+                runId,
+                nodeId: subagentId,
+                providerThreadId: providerThread.id,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "running",
+                title: "Manage PR #20",
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+                type: "subagent",
+                subagentId,
+                origin: "provider_native",
+                driver: CODEX_DRIVER,
+                providerInstanceId: modelSelection.instanceId,
+                childThreadId,
+                prompt: "Manage PR #20",
+                result: null,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "turn-item.updated",
+              threadId,
+              runId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: rootCommandItemId,
+                threadId,
+                runId,
+                nodeId: null,
+                providerThreadId: providerThread.id,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "running",
+                title: "sleep 60",
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+                type: "command_execution",
+                input: "sleep 60",
+                output: "",
+              },
+            },
+          ],
+        });
+
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        // Pin defers past first idle check, then expires at maxIdlePinMs.
+        yield* TestClock.adjust("2 seconds");
+        assert.isTrue(Option.isSome(yield* manager.get(providerSessionId)));
+
+        yield* TestClock.adjust("5 seconds");
+        yield* Effect.yieldNow;
+        assert.isTrue(Option.isNone(yield* manager.get(providerSessionId)));
+
+        const projection = yield* projectionStore.getThreadProjection(threadId);
+        assert.equal(
+          projection.subagents.find((s) => s.id === subagentId)?.status,
+          "interrupted",
+          "runtime-owned subagent must be interrupted on pin expiry",
+        );
+        assert.equal(
+          projection.turnItems.find((i) => i.id === subagentItemId)?.status,
+          "interrupted",
+        );
+        assert.equal(
+          projection.turnItems.find((i) => i.id === rootCommandItemId)?.status,
+          "running",
+          "subagents-only scope must leave root command items untouched",
+        );
+        const continuation = Option.getOrUndefined(
+          yield* outbox.get(`effect:restart-continuation:${runId}`),
+        );
+        assert.deepStrictEqual(continuation?.request, {
+          type: "provider-runtime.continue",
+          sourceRunId: runId,
+          cause: "background_stall",
+        });
+        assert.deepStrictEqual(
+          projection.runs.find((run) => run.id === runId)?.restartCancelledBackgroundWork,
+          [{ kind: "subagent", label: "Manage PR #20", id: subagentItemId }],
+        );
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            maxIdlePinMs: 3_000,
+            hasPendingBackgroundWork: Effect.succeed(true),
+            backgroundTasksEndWithProcess: "subagents",
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 does not expire a pinned idle session while a live human runtime request is pending",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const effect = Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-pin-expiry-human-request");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const pendingRequest = yield* makePendingRuntimeRequestEvents({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          providerThread: makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
+          now,
+        });
+        yield* eventSink.write({ events: pendingRequest.events });
+
+        yield* TestClock.adjust("10 seconds");
+        yield* Effect.yieldNow;
+        assert.isTrue(
+          Option.isSome(yield* manager.get(providerSessionId)),
+          "session with a pending live human request must stay open past maxIdlePinMs",
+        );
+        const projection = yield* projectionStore.getThreadProjection(threadId);
+        const request = projection.runtimeRequests.find(
+          (candidate) => candidate.id === pendingRequest.requestId,
+        );
+        assert.equal(request?.responseCapability.type, "live");
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            maxIdlePinMs: 3_000,
+            hasPendingBackgroundWork: Effect.succeed(true),
+          }),
+        ),
+      );
+    }),
 );

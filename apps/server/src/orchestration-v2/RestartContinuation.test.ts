@@ -1515,3 +1515,106 @@ it("does not continue a settled run whose only open subagent is a remote delegat
     assert.isUndefined(restartContinuationRun(projection, now), status);
   }
 });
+
+it.effect(
+  "formats background_stall continuation copy and caps consecutive stall cycles across 4h gaps",
+  () =>
+    Effect.gen(function* () {
+      const base = makeProjection();
+      const stalledWork = [{ kind: "subagent" as const, label: "Manage PR #20", id: "sub-1" }];
+      const run1 = {
+        ...base.runs[0]!,
+        id: RunId.make("run:stall-1"),
+        ordinal: 1,
+        status: "completed" as const,
+        requestedAt: DateTime.makeUnsafe("2026-10-03T00:00:00.000Z"),
+        completedAt: DateTime.makeUnsafe("2026-10-03T00:01:00.000Z"),
+        restartCancelledBackgroundWork: stalledWork,
+      };
+      const run2 = {
+        ...run1,
+        id: RunId.make("run:stall-2"),
+        ordinal: 2,
+        requestedAt: DateTime.makeUnsafe("2026-10-03T04:01:00.000Z"),
+        completedAt: DateTime.makeUnsafe("2026-10-03T04:02:00.000Z"),
+        restartContinuationOfRunId: run1.id,
+      };
+      const run3 = {
+        ...run1,
+        id: RunId.make("run:stall-3"),
+        ordinal: 3,
+        requestedAt: DateTime.makeUnsafe("2026-10-03T08:02:00.000Z"),
+        completedAt: DateTime.makeUnsafe("2026-10-03T08:03:00.000Z"),
+        restartContinuationOfRunId: run2.id,
+      };
+      const run4 = {
+        ...run1,
+        id: RunId.make("run:stall-4"),
+        ordinal: 4,
+        requestedAt: DateTime.makeUnsafe("2026-10-03T12:03:00.000Z"),
+        completedAt: DateTime.makeUnsafe("2026-10-03T12:04:00.000Z"),
+        restartContinuationOfRunId: run3.id,
+      };
+      const dispatchStall = (runs: ReadonlyArray<typeof run1>, sourceRunId: RunId) =>
+        Effect.gen(function* () {
+          const dispatches: Array<Extract<OrchestrationV2Command, { type: "message.dispatch" }>> =
+            [];
+          const projection = {
+            ...base,
+            runs,
+            providerTurns: [{ ...base.providerTurns[0]!, status: "completed" }],
+          } as unknown as OrchestrationV2ThreadProjection;
+          yield* continueRestartedRun({
+            threadId,
+            sourceRunId,
+            cause: "background_stall",
+          }).pipe(
+            Effect.provide(
+              Layer.merge(
+                Layer.mock(ThreadManagementService.ThreadManagementService)({
+                  getThreadRecords: () => Effect.succeed(projection),
+                  recoverDelegatedTask: () => Effect.void,
+                  dispatch: (command) => {
+                    if (command.type === "message.dispatch") dispatches.push(command);
+                    return Effect.succeed({} as never);
+                  },
+                }),
+                ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
+              ),
+            ),
+          );
+          return dispatches;
+        });
+
+      // First stall continuation dispatches with background_stall note and notification summary.
+      const first = yield* dispatchStall([run1], run1.id);
+      assert.lengthOf(first, 1);
+      assert.include(
+        first[0]!.text,
+        "background work went silent past the idle timeout and its runtime session was recycled",
+      );
+      assert.equal(
+        first[0]!.notification?.summary,
+        "Background work stalled and its runtime session was recycled",
+      );
+
+      // Three consecutive stall continuations separated by 4h each hit the chain cap on run4.
+      const capped = yield* dispatchStall([run1, run2, run3, run4], run4.id);
+      assert.lengthOf(
+        capped,
+        0,
+        "4h-spaced stall continuations must still stop at MAX_CONTINUATION_CHAIN",
+      );
+
+      // An intervening non-continuation user run resets the stall chain.
+      const userRun = {
+        ...run1,
+        id: RunId.make("run:user-reset"),
+        ordinal: 5,
+        requestedAt: DateTime.makeUnsafe("2026-10-03T16:05:00.000Z"),
+        completedAt: DateTime.makeUnsafe("2026-10-03T16:06:00.000Z"),
+      };
+      const afterUser = yield* dispatchStall([run1, run2, run3, run4, userRun], userRun.id);
+      assert.lengthOf(afterUser, 1, "intervening user run must reset the stall continuation cap");
+    }),
+);

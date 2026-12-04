@@ -2106,6 +2106,8 @@ interface ActiveAcpSubagent {
   readonly childItemOrdinals: Map<string, number>;
   nextChildOrdinal: number;
   terminalStatusProjected: boolean;
+  /** The launching turn retained its subscriber, so late child updates can still project. */
+  projectsLateTerminals: boolean;
   readonly toolState: Pick<ActiveAcpTurn, "tools" | "toolUpdatesSkipped" | "toolStartedAt">;
   // ACP has no interrupted tool status; keep forced interruption across late updates.
   readonly interruptedToolIds: Set<string>;
@@ -4126,7 +4128,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const projectSubagentNotification = Effect.fnUntraced(function* (
           subagent: ActiveAcpSubagent,
           notification: EffectAcpSchema.SessionNotification,
-          owner: ActiveAcpTurn,
+          owner?: ActiveAcpTurn,
         ) {
           const update = notification.update;
           if (update.sessionUpdate === "agent_message_chunk") {
@@ -4786,6 +4788,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             childItemOrdinals: new Map(),
             nextChildOrdinal: 101,
             terminalStatusProjected: false,
+            projectsLateTerminals: false,
             toolState: {
               tools: new Map(),
               toolUpdatesSkipped: new Map(),
@@ -7006,6 +7009,41 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (wakeOutcome.stopProcessing) {
               return;
             }
+            if (
+              carryover !== null &&
+              carryover.sessionId === (yield* Ref.get(activeSessionId)) &&
+              notification.sessionId !== carryover.sessionId
+            ) {
+              const subagent = carryover.subagents.find(
+                (candidate) => candidate.childSessionId === notification.sessionId,
+              );
+              if (
+                subagent !== undefined &&
+                subagent.projectsLateTerminals &&
+                acpSubagentStatusBlocksTurnSettlement(subagent.task.status)
+              ) {
+                if (
+                  update.sessionUpdate === "tool_call" ||
+                  update.sessionUpdate === "tool_call_update"
+                ) {
+                  for (const event of parseSessionUpdateEvent(notification).events) {
+                    if (event._tag !== "ToolCallUpdated") continue;
+                    const toolCall = flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall;
+                    if (extractSubagentUpdate(toolCall) !== undefined) continue;
+                    yield* projectSubagentTool(subagent, notification.sessionId, toolCall);
+                  }
+                  return;
+                }
+                if (
+                  update.sessionUpdate === "tool_call_content_chunk" ||
+                  update.sessionUpdate === "agent_message_chunk" ||
+                  update.sessionUpdate === "agent_message"
+                ) {
+                  yield* projectSubagentNotification(subagent, notification);
+                  return;
+                }
+              }
+            }
             yield* recordLoadedHistory(notification, true);
             return;
           }
@@ -7745,6 +7783,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           resultOverride?: string | null,
         ) {
           if (acpSubagentStatusIsTerminal(status)) {
+            yield* terminalizeSubagentTools(subagent);
             yield* stopSubagentTranscriptFollower(subagent);
             yield* drainSubagentTranscript(subagent, true);
             yield* startSubagentTrailingTranscriptDrain(subagent, status);
@@ -7857,7 +7896,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
           });
           if (match === undefined) return false;
-          const shouldProject = options?.project !== false;
+          const shouldProject = options?.project !== false && match.projectsLateTerminals;
           if (match.task.status === status) {
             if (!shouldProject || match.terminalStatusProjected) {
               return true;
@@ -7901,6 +7940,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           if (context !== null && subagent !== undefined && !context.finalized) {
             if (!acpSubagentStatusBlocksTurnSettlement(subagent.task.status)) return;
+            yield* terminalizeSubagentTools(subagent);
             yield* emitSubagent(context, {
               nativeTaskId: subagent.task.nativeTaskRef?.nativeId ?? notice.childSessionId,
               prompt: subagent.task.prompt,
@@ -9916,9 +9956,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (subagentsRequiringCarryover.length > 0 && !directStopQuarantine) {
             const sessionId = yield* Ref.get(activeSessionId);
             if (sessionId !== null) {
+              const turnProjectsLateTerminals = settledStatus === "completed" || childTurnsContinue;
+              for (const subagent of subagentsRequiringCarryover) {
+                if (subagent.task.runId === context.input.runId || turnProjectsLateTerminals) {
+                  subagent.projectsLateTerminals = turnProjectsLateTerminals;
+                }
+              }
               yield* Ref.set(carryoverSubagents, {
                 sessionId,
-                projectsLateTerminals: settledStatus === "completed" || childTurnsContinue,
+                projectsLateTerminals:
+                  turnProjectsLateTerminals ||
+                  subagentsRequiringCarryover.some((subagent) => subagent.projectsLateTerminals),
                 subagents: subagentsRequiringCarryover,
               });
             }
@@ -11348,6 +11396,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }),
           ...(canReportBackgroundWork
             ? { hasPendingBackgroundWork: sessionHasPendingBackgroundWork }
+            : {}),
+          ...(flavor.subagentsOwnedByRuntime === true
+            ? { backgroundTasksEndWithProcess: "subagents" as const }
             : {}),
           // Root-subscription probe: only T3's own trailing transcript reads. Replacement checks
           // (includeSubagents) keep the session-wide answer they used before this probe existed.

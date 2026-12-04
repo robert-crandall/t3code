@@ -287,8 +287,10 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     )
       return;
     if (projection.thread.providerInstanceId !== source.providerInstanceId) return;
-    // A turn that keeps crashing the server would otherwise restart it forever.
+    // A turn that keeps crashing or stalling would otherwise restart forever. Stall cycles span
+    // hours, so count consecutive stall continuations without the 5-minute crash loop window.
     let chainLength = 0;
+    const enforceLoopWindow = input.cause !== "background_stall";
     const loopWindowStart =
       DateTime.toEpochMillis(source.completedAt ?? source.requestedAt) -
       CONTINUATION_LOOP_WINDOW_MS;
@@ -297,7 +299,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       run?.restartContinuationOfRunId !== undefined && chainLength < MAX_CONTINUATION_CHAIN;
       run = projection.runs.find((candidate) => candidate.id === run?.restartContinuationOfRunId)
     ) {
-      if (DateTime.toEpochMillis(run.requestedAt) < loopWindowStart) break;
+      if (enforceLoopWindow && DateTime.toEpochMillis(run.requestedAt) < loopWindowStart) break;
       chainLength += 1;
     }
     if (
@@ -345,9 +347,11 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
           summary:
             input.cause === "provider_exit"
               ? "The agent runtime exited and stopped background work"
-              : note.settled
-                ? "T3 Code restarted and stopped background work"
-                : "T3 Code restarted and resumed this turn",
+              : input.cause === "background_stall"
+                ? "Background work stalled and its runtime session was recycled"
+                : note.settled
+                  ? "T3 Code restarted and stopped background work"
+                  : "T3 Code restarted and resumed this turn",
           detail: text,
         },
         attachments: [],

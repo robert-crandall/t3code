@@ -3977,4 +3977,330 @@ describe("AcpRegistryAdapterV2", () => {
       assert.equal(spawned, restarts ? 2 : 1);
     }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect(
+    "projects Copilot carryover subagent progress after root settle and closes open child tools on late failure",
+    () =>
+      Effect.gen(function* () {
+        const sessionId = "copilot-carryover-session";
+        const copilotEvent = (type: string, data: Record<string, unknown>, agentId?: string) => ({
+          type: "emit_inbound" as const,
+          frame: {
+            kind: "notification" as const,
+            method: "github.com/copilot/sessionEvent",
+            params: {
+              sessionId,
+              type,
+              ...(agentId === undefined ? {} : { agentId }),
+              data,
+            },
+          },
+        });
+        const update = (sessionUpdate: Record<string, unknown>) =>
+          claudeFrames.update(sessionId, sessionUpdate);
+        const session = yield* openClaudeReplaySession(
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Copilot", version: "1.0.114" },
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            copilotEvent("assistant.turn_start", {}),
+            update({
+              sessionUpdate: "tool_call",
+              toolCallId: "task-bg-1",
+              title: "Manage PR",
+              kind: "other",
+              status: "completed",
+              rawInput: {
+                agent_type: "general-purpose",
+                prompt: "Manage PR #20",
+                description: "Manage PR",
+                mode: "background",
+              },
+            }),
+            copilotEvent("subagent.started", { toolCallId: "task-bg-1" }, "agent-bg-1"),
+            update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Started background subagent." },
+            }),
+            copilotEvent("assistant.idle", {}),
+            update({ sessionUpdate: "session_info_update", title: "after root settle" }),
+            // Post-settle child tool + message arrive while activeTurn is null.
+            update({
+              sessionUpdate: "tool_call",
+              toolCallId: "child-bash-1",
+              title: "gh pr checks",
+              kind: "execute",
+              status: "in_progress",
+              rawInput: { command: "gh pr checks 20" },
+              _meta: { "github.com/copilot": { agentId: "agent-bg-1" } },
+            }),
+            copilotEvent(
+              "assistant.message_delta",
+              { deltaContent: "Checking CI status" },
+              "agent-bg-1",
+            ),
+            update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Checking CI status" },
+            }),
+            update({ sessionUpdate: "session_info_update", title: "after child progress" }),
+            // Subagent fails without closing child-bash-1 first.
+            copilotEvent(
+              "subagent.failed",
+              { toolCallId: "task-bg-1", error: "subagent crashed" },
+              "agent-bg-1",
+            ),
+            update({ sessionUpdate: "session_info_update", title: "after child failed" }),
+          ],
+          undefined,
+          false,
+          "github-copilot-cli",
+        );
+
+        assert.equal(session.runtime.backgroundTasksEndWithProcess, "subagents");
+        yield* session.runtime.startTurn(session.turnInput(1));
+        const settled = yield* session.throughMarker("after root settle");
+        assert.isTrue(
+          settled.some((event) => event.type === "turn.terminal" && event.status === "completed"),
+        );
+        const spawnedSubagent = settled.find(
+          (event) => event.type === "subagent.updated" && event.subagent.status === "running",
+        );
+        assert.isDefined(spawnedSubagent);
+        const rootThreadId =
+          spawnedSubagent?.type === "subagent.updated" ? spawnedSubagent.subagent.threadId : null;
+        assert.isNotNull(rootThreadId);
+        const childThreadId =
+          spawnedSubagent?.type === "subagent.updated"
+            ? spawnedSubagent.subagent.childThreadId
+            : null;
+        assert.isNotNull(childThreadId);
+
+        const progress = yield* session.throughMarker("after child progress");
+        assert.isTrue(
+          progress.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === childThreadId &&
+              event.turnItem.type === "dynamic_tool" &&
+              event.turnItem.status === "running" &&
+              JSON.stringify(event.turnItem.input).includes("gh pr checks 20"),
+          ),
+          "post-settle child tool call must project onto the child thread",
+        );
+        assert.isTrue(
+          progress.some(
+            (event) =>
+              event.type === "message.updated" &&
+              event.message.threadId === childThreadId &&
+              event.message.text.includes("Checking CI status"),
+          ),
+          "post-settle child text must project onto the child thread",
+        );
+        assert.isFalse(
+          progress.some(
+            (event) =>
+              event.type === "message.updated" &&
+              event.message.threadId === rootThreadId &&
+              event.message.text.includes("Checking CI status"),
+          ),
+          "child text must not leak onto the root thread",
+        );
+
+        const failed = yield* session.throughMarker("after child failed");
+        const toolInterruptedIdx = failed.findIndex(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.threadId === childThreadId &&
+            event.turnItem.type === "dynamic_tool" &&
+            event.turnItem.status === "interrupted",
+        );
+        const subagentFailedIdx = failed.findIndex(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.threadId === rootThreadId &&
+            event.turnItem.type === "subagent" &&
+            event.turnItem.status === "failed",
+        );
+        assert.isAtLeast(toolInterruptedIdx, 0, "open child tool must close on carryover failure");
+        assert.isAtLeast(subagentFailedIdx, 0, "parent subagent item must transition to failed");
+        assert.isBelow(
+          toolInterruptedIdx,
+          subagentFailedIdx,
+          "open child tool must close before publishing the child terminal",
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("preserves carryover child projection across an unrelated failed turn", () =>
+    Effect.gen(function* () {
+      const sessionId = "copilot-carryover-failed-turn";
+      const copilotEvent = (type: string, data: Record<string, unknown>, agentId?: string) => ({
+        type: "emit_inbound" as const,
+        frame: {
+          kind: "notification" as const,
+          method: "github.com/copilot/sessionEvent",
+          params: {
+            sessionId,
+            type,
+            ...(agentId === undefined ? {} : { agentId }),
+            data,
+          },
+        },
+      });
+      const update = (sessionUpdate: Record<string, unknown>) =>
+        claudeFrames.update(sessionId, sessionUpdate);
+      const session = yield* openClaudeReplaySession(
+        [
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "initialize", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "initialize",
+              result: {
+                protocolVersion: 1,
+                agentInfo: { name: "Copilot", version: "1.0.114" },
+                agentCapabilities: { loadSession: true },
+                authMethods: [],
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/new", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: { kind: "response", method: "session/new", result: { sessionId } },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          copilotEvent("assistant.turn_start", {}),
+          update({
+            sessionUpdate: "tool_call",
+            toolCallId: "task-bg-keep",
+            title: "Keep projecting",
+            kind: "other",
+            status: "completed",
+            rawInput: {
+              agent_type: "general-purpose",
+              prompt: "Background worker",
+              description: "Keep projecting",
+              mode: "background",
+            },
+          }),
+          copilotEvent("subagent.started", { toolCallId: "task-bg-keep" }, "agent-keep"),
+          copilotEvent("assistant.idle", {}),
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              result: { stopReason: "end_turn" },
+            },
+          },
+          update({ sessionUpdate: "session_info_update", title: "turn 1 settled" }),
+          // Turn 2 fails with a prompt RPC error; turn 1's background child must keep projecting.
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              error: { code: -32000, message: "transient prompt failure" },
+            },
+          },
+          update({ sessionUpdate: "session_info_update", title: "turn 2 failed" }),
+          update({
+            sessionUpdate: "tool_call",
+            toolCallId: "child-tool-after-t2",
+            title: "Still running",
+            kind: "other",
+            status: "completed",
+            rawInput: { marker: "after-t2" },
+            _meta: { "github.com/copilot": { agentId: "agent-keep" } },
+          }),
+          copilotEvent("subagent.completed", { toolCallId: "task-bg-keep" }, "agent-keep"),
+          update({ sessionUpdate: "session_info_update", title: "child finished" }),
+        ],
+        undefined,
+        false,
+        "github-copilot-cli",
+      );
+
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const turn1 = yield* session.throughMarker("turn 1 settled");
+      const spawned = turn1.find(
+        (event) => event.type === "subagent.updated" && event.subagent.status === "running",
+      );
+      const rootThreadId = spawned?.type === "subagent.updated" ? spawned.subagent.threadId : null;
+      assert.isNotNull(rootThreadId);
+      const childThreadId =
+        spawned?.type === "subagent.updated" ? spawned.subagent.childThreadId : null;
+      assert.isNotNull(childThreadId);
+
+      yield* session.runtime.startTurn(session.turnInput(2));
+      const turn2 = yield* session.throughMarker("turn 2 failed");
+      assert.isTrue(
+        turn2.some((event) => event.type === "turn.terminal" && event.status === "failed"),
+      );
+
+      const afterFail = yield* session.throughMarker("child finished");
+      assert.isTrue(
+        afterFail.some(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.threadId === childThreadId &&
+            event.turnItem.type === "dynamic_tool" &&
+            event.turnItem.title === "Still running",
+        ),
+        "run A's child must keep projecting progress even after unrelated run B fails",
+      );
+      assert.isTrue(
+        afterFail.some(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.threadId === rootThreadId &&
+            event.turnItem.type === "subagent" &&
+            event.turnItem.status === "completed",
+        ),
+        "run A's child terminal must still project after unrelated run B fails",
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
 });
