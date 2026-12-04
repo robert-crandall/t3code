@@ -358,7 +358,11 @@ export const layer: Layer.Layer<
       interruptAndAwaitTerminal: Effect.fn("ProviderTurnControlService.interruptAndAwaitTerminal")(
         function* (input) {
           const loaded = yield* load({ ...input, operation: "restart" });
-          if (Option.isNone(loaded.session)) {
+          const session =
+            Option.isSome(loaded.session) || input.requestRuntimeRestart !== true
+              ? loaded.session
+              : yield* sessions.get(input.providerSessionId);
+          if (Option.isNone(session)) {
             // Without a live adapter, no terminal event can arrive; proceed to detach/start without polling.
             if (loaded.providerTurn.status === "running") {
               yield* Effect.logWarning(
@@ -373,7 +377,7 @@ export const layer: Layer.Layer<
             return;
           }
 
-          yield* loaded.session.value.interruptTurn({
+          yield* session.value.interruptTurn({
             providerThread: loaded.providerThread,
             providerTurnId: loaded.providerTurn.id,
             ...(input.requestRuntimeRestart === true ? { requestRuntimeRestart: true } : {}),

@@ -11892,6 +11892,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           yield* Ref.set(runtimeRestartRequired, true);
                           yield* Ref.set(runtimeTeardownState, { _tag: "Idle" });
                           yield* Deferred.succeed(teardownBarrier, undefined).pipe(Effect.ignore);
+                        } else if (context === null && turnInput.requestRuntimeRestart === true) {
+                          yield* runtimeCallbackPermit.withPermit(
+                            Effect.gen(function* () {
+                              if ((yield* Ref.get(activeTurn)) !== null) return;
+                              const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
+                              if (
+                                flavor.restartRuntimeAfterInterrupt === true &&
+                                (canLoadSession || canResumeSession)
+                              ) {
+                                yield* Ref.set(runtimeRestartRequired, true);
+                              }
+                              yield* quarantineStoppedRun();
+                              yield* cancelPendingRuntimeRequests();
+                              yield* terminalizeCarryoverSubagents(carryover);
+                            }),
+                          );
                         }
                         return undefined;
                       }

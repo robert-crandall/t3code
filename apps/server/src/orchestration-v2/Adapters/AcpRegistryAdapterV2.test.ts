@@ -2656,6 +2656,126 @@ describe("AcpRegistryAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "retires Copilot carryover subagents when requestRuntimeRestart arrives after the turn settled",
+    () =>
+      Effect.gen(function* () {
+        const sessionId = "copilot-session";
+        const sessionEvent = (
+          type: string,
+          data: Record<string, unknown> = {},
+          agentId?: string,
+        ) => ({
+          type: "emit_inbound" as const,
+          frame: {
+            kind: "notification" as const,
+            method: "github.com/copilot/sessionEvent",
+            params: { sessionId, type, ...(agentId === undefined ? {} : { agentId }), data },
+          },
+        });
+        const update = (sessionUpdate: Record<string, unknown>) =>
+          claudeFrames.update(sessionId, sessionUpdate);
+        const session = yield* openClaudeReplaySession(
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Copilot", version: "1.0.121" },
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            sessionEvent("subagent.started", { toolCallId: "task-1" }, "agent-1"),
+            update({
+              sessionUpdate: "tool_call",
+              toolCallId: "task-1",
+              title: "Explore repo",
+              kind: "other",
+              status: "completed",
+              rawInput: {
+                agent_type: "explore",
+                description: "Explore repo",
+                prompt: "Inspect files",
+                mode: "background",
+              },
+            }),
+            sessionEvent("assistant.idle"),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "end_turn" },
+              },
+            },
+          ],
+          undefined,
+          true,
+          "github-copilot-cli",
+        );
+
+        const attempt1 = session.turnInput(1);
+        yield* session.runtime.startTurn(attempt1);
+        const attempt1Events = yield* session.until((event) => event.type === "turn.terminal");
+        const attempt1Turn = attempt1Events.findLast(
+          (event): event is Extract<typeof event, { readonly type: "provider_turn.updated" }> =>
+            event.type === "provider_turn.updated",
+        );
+        const launchedSubagent = attempt1Events.findLast(
+          (event): event is Extract<typeof event, { readonly type: "subagent.updated" }> =>
+            event.type === "subagent.updated" && event.subagent.status === "running",
+        );
+        assert.isDefined(attempt1Turn);
+        assert.isDefined(launchedSubagent);
+
+        yield* session.runtime.interruptTurn({
+          providerThread: attempt1.providerThread,
+          providerTurnId: attempt1Turn.providerTurn.id,
+          requestRuntimeRestart: true,
+        });
+        const retired = yield* session.until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "subagent" &&
+            event.turnItem.subagentId === launchedSubagent.subagent.id &&
+            event.turnItem.status === "interrupted",
+        );
+        assert.isDefined(
+          retired.find(
+            (event) =>
+              event.type === "subagent.updated" &&
+              event.subagent.id === launchedSubagent.subagent.id &&
+              event.subagent.status === "interrupted",
+          ),
+        );
+        assert.isFalse(
+          yield* session.runtime.hasPendingBackgroundWorkForThread!(attempt1.providerThread),
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   // regression: #38599 Hermes replies on its own when a background process it started exits
   it.effect.each([
     { launch: "hermes acp", commandPath: "hermes", commandArgs: ["acp"] },
