@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "b61af8a5d2af5e514674bd85fe5a62e4ea8f9918",
+  "lastUpstreamMainSha": "c92d75e4867add69ded93ca37616a731d907669c",
   "patches": [
     {
       "pr": 36617,
@@ -34,9 +34,9 @@
       "pr": 37799,
       "url": "https://github.com/pingdotgg/t3code/pull/37799",
       "title": "fix(server): Copilot threads can call optional T3 tools again",
-      "status": "integrated",
+      "status": "merged_upstream",
       "reviewedHeadSha": "6bb83837c5e273fcc224ee827bf7e9bd225a7b03",
-      "notes": "Replaces tool_search dynamic MCP capability swap with stable t3_help/t3_call gateway; adapted t3ToolSummary.ts to gt-i18n and added upstream issues, pull_requests, t3_submit_output, t3_workflow, and t3_feedback tools to McpToolGroups.ts."
+      "notes": "Superseded upstream in c92d75e486 by pingdotgg/t3code#39362 (bddcfb717c: McpToolExposure 'deferred-proxy' tool_search + tool_call); McpToolGroups/gateway divergence removed and Copilot CLI switched to deferMcpTools: 'proxy'."
     },
     {
       "pr": 39626,
@@ -333,7 +333,7 @@
       "url": "https://github.com/pingdotgg/t3code/pull/40921",
       "title": "fix(antigravity): mid-turn 401 OAuth refresh errors resume once automatically",
       "status": "skipped",
-      "reviewedHeadSha": "0cebdf07066f79d836b4f1faa6ce315d517130c3",
+      "reviewedHeadSha": "030f386a82f124ef366f51c365c2758f110d1c45",
       "skipReason": "Antigravity-only OAuth refresh handling unrelated to Copilot ACP."
     },
     {
@@ -341,7 +341,7 @@
       "url": "https://github.com/pingdotgg/t3code/pull/41337",
       "title": "fix(antigravity): normalize per-turn prompt usage at driver boundary",
       "status": "skipped",
-      "reviewedHeadSha": "d22ee7580f5a3a64a42a1c1deb3b8e8edad392c2",
+      "reviewedHeadSha": "5d18192c83f5a098d90e27c557caf78fce31251b",
       "skipReason": "Antigravity-only prompt usage normalization unrelated to Copilot ACP."
     },
     {
@@ -564,7 +564,7 @@
       "pr": 43150,
       "title": "fix(acp): a steered Antigravity turn keeps the answer to the earlier prompt visible",
       "url": "https://github.com/pingdotgg/t3code/pull/43150",
-      "reviewedHeadSha": "b67a6dc9f9f78749979d0437925f5007d6d09ea4",
+      "reviewedHeadSha": "4971322dac251400364d30124d9914a2ff8292e6",
       "status": "skipped",
       "skipReason": "Antigravity steersWithPrompt final_answer heuristic with unresolved review feedback; Copilot ACP does not use steersWithPrompt."
     },
@@ -866,7 +866,7 @@
       "pr": 46926,
       "title": "fix(acp): record prompt usage for every agent",
       "url": "https://github.com/pingdotgg/t3code/pull/46926",
-      "reviewedHeadSha": "f0e84ff7710fb297b7b22b795273c39b6a9b2c26",
+      "reviewedHeadSha": "07e8944eb93d0d2219cbdbde4d3db0db132bcd37",
       "status": "skipped",
       "skipReason": "Unvouched contributor PR (vouch:unvouched, <1 day old, Macroscope Needs Human Approval) removing reportsPerTurnPromptUsage globally across ACP drivers without live Copilot CLI cumulative-vs-per-turn PromptResponse.usage verification."
     },
@@ -901,7 +901,87 @@
       "reviewedHeadSha": "6bed0cb00f92bfe204a737ed48cf685ad862dc85",
       "status": "skipped",
       "skipReason": "Antigravity-specific 401 token-refresh turn restart (+1179/-19, <1 day old); unrelated to Copilot/ACP."
+    },
+    {
+      "pr": 48408,
+      "title": "fix(acp): a form elicitation with no fields is asked as an approval",
+      "url": "https://github.com/pingdotgg/t3code/pull/48408",
+      "reviewedHeadSha": "0926e8a3b0b9ce1da56701e7f37b8fee148af4a1",
+      "status": "skipped",
+      "skipReason": "<1 day old and stopped by upstream factory capture ('could not show the problem on the base commit'); wait for upstream resolution and 7-day age."
+    },
+    {
+      "pr": 47724,
+      "title": "fix(server): say which HTTP MCP servers an ACP agent skipped",
+      "url": "https://github.com/pingdotgg/t3code/pull/47724",
+      "reviewedHeadSha": "41a18c80dc00c71a08b645e633575561808c788c",
+      "status": "skipped",
+      "skipReason": "<2 days old, CONFLICTING, and warns only when an ACP agent omits mcpCapabilities.http (Copilot CLI advertises mcpCapabilities.http and uses HTTP MCP)."
+    },
+    {
+      "pr": 46081,
+      "title": "fix(acp): cancel still waits for prompts released by steering",
+      "url": "https://github.com/pingdotgg/t3code/pull/46081",
+      "reviewedHeadSha": "cf6d1ed77f2380015683b1fa93c77fb47a8253b5",
+      "status": "skipped",
+      "skipReason": "Unvouched contributor PR (vouch:unvouched, size:L +685/-99, <5 days old) refactoring steerWithPrompt cancellation; Copilot ACP does not use steerWithPrompt."
+    },
+    {
+      "pr": 48319,
+      "title": "fix(server): recycle Antigravity ADC runtimes before 60m expiry and fail silent empty turns",
+      "url": "https://github.com/pingdotgg/t3code/pull/48319",
+      "reviewedHeadSha": "570236561c0f80d38ebb14574e71d415e6b0d653",
+      "status": "skipped",
+      "skipReason": "Antigravity-specific ADC runtime 60m recycling (+1012/-31, <1 day old); unrelated to Copilot ACP."
+    },
+    {
+      "pr": 47809,
+      "title": "fix(acp): Antigravity search_web calls record as web_search",
+      "url": "https://github.com/pingdotgg/t3code/pull/47809",
+      "reviewedHeadSha": "417f40ac751d5cb1b09ee6879466a44368c7a2fa",
+      "status": "skipped",
+      "skipReason": "Antigravity-specific search_web normalization (+528/-20, <2 days old); unrelated to Copilot ACP."
+    },
+    {
+      "pr": 46160,
+      "title": "fix(antigravity): background subagent tools no longer split streaming replies",
+      "url": "https://github.com/pingdotgg/t3code/pull/46160",
+      "reviewedHeadSha": "bd53f91bf77331ddcf30c51d96adba0429e0fb97",
+      "status": "skipped",
+      "skipReason": "Antigravity-specific background subagent streaming fix (+934/-51); unrelated to Copilot ACP."
+    },
+    {
+      "pr": 48039,
+      "title": "fix(server): discover Antigravity effort levels when the default has none",
+      "url": "https://github.com/pingdotgg/t3code/pull/48039",
+      "reviewedHeadSha": "6eca94475d02b9288fb14682d7a53fd730a1a03a",
+      "status": "skipped",
+      "skipReason": "Antigravity-specific effort level discovery (+44/-4, <2 days old); unrelated to Copilot ACP."
+    },
+    {
+      "pr": 45931,
+      "title": "fix(kiro): apply cli.json auto-compaction threshold to sessions",
+      "url": "https://github.com/pingdotgg/t3code/pull/45931",
+      "reviewedHeadSha": "0bd58b05501d438a4a0bc25dfa4b5d784c72569f",
+      "status": "skipped",
+      "skipReason": "Kiro-specific cli.json auto-compaction threshold (+233/-5); unrelated to Copilot ACP."
+    },
+    {
+      "pr": 48317,
+      "title": "feat(fx): enable manual /compact when advertised by fx",
+      "url": "https://github.com/pingdotgg/t3code/pull/48317",
+      "reviewedHeadSha": "cb1034994f54338827101d6d03e4f799663837ab",
+      "status": "skipped",
+      "skipReason": "fx-specific manual /compact support (+388/-23, <1 day old); unrelated to Copilot ACP."
+    },
+    {
+      "pr": 46813,
+      "title": "feat(antigravity): suggest the next prompt after a completed turn",
+      "url": "https://github.com/pingdotgg/t3code/pull/46813",
+      "reviewedHeadSha": "84a8b961528017d0272d8e2478c616049979c0fa",
+      "status": "skipped",
+      "skipReason": "Antigravity-specific next-prompt suggestion (+490/-66, CONFLICTING); unrelated to Copilot ACP."
     }
   ],
-  "lastAuditedAt": "2026-12-02T16:00:23Z"
+  "lastAuditedAt": "2026-12-04T14:33:45.040Z"
 }

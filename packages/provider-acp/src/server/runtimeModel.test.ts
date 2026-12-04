@@ -2087,6 +2087,30 @@ describe("extractMcpToolCallIdentity", () => {
       input: { title: "Chart", html: "<p>hi</p>", height: 240 },
     });
   });
+
+  it("unwraps T3 tool_call when Copilot CLI prefixes meta.toolName with a hyphen", () => {
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-copilot-proxy-1",
+      kind: "execute",
+      title: "Run MCP tool",
+      status: "completed",
+      _meta: {
+        serverId: "t3-code",
+        toolName: "t3-code-tool_call",
+      },
+      rawInput: {
+        name: "html_render",
+        arguments: { title: "Chart", html: "<p>hi</p>", height: 240 },
+      },
+    });
+
+    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
+      server: "t3-code",
+      tool: "html_render",
+      input: { title: "Chart", html: "<p>hi</p>", height: 240 },
+    });
+  });
 });
 
 describe("embeddedTerminalIdsFromSessionUpdate", () => {

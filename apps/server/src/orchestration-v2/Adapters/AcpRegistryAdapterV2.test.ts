@@ -1616,9 +1616,14 @@ describe("AcpRegistryAdapterV2", () => {
         ),
         { new: acp, load: acp },
       );
+      const deferredProxyStdio = (authorization: string) =>
+        stdio(authorization).map((entry) => ({
+          ...entry,
+          env: [...entry.env, { name: "T3_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" }],
+        }));
       assert.deepEqual(yield* sessionMcpServers({ agentId: "github-copilot-cli" }), {
-        new: stdio("Bearer opened-token"),
-        load: stdio("Bearer rotated-token"),
+        new: deferredProxyStdio("Bearer opened-token"),
+        load: deferredProxyStdio("Bearer rotated-token"),
       });
       assert.deepEqual(yield* sessionMcpServers({ agentId: "gemini" }, { T3_ACP_MCP_HTTP: "1" }), {
         new: stdio("Bearer opened-token"),
