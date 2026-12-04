@@ -3107,6 +3107,65 @@ it.effect("omits interrupt results and subagent cascade for a superseded attempt
   }),
 );
 
+it.effect(
+  "stops ingesting running native children when a superseded attempt completes before interrupt",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const ingestedChildMessages = yield* Ref.make<Array<string>>([]);
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      yield* captureRootRunTermination({
+        key: "steer-supersede-completed-child",
+        shouldFinalizeRun: () => Effect.succeed(false),
+        events: (ids) => {
+          const runningSubagent = makeRunOwnedSubagentFixture({
+            ids,
+            providerInstanceId,
+            childThreadId: ids.childThreadId,
+            driver,
+            status: "running",
+          });
+          return Stream.fromIterable([
+            {
+              type: "subagent.updated" as const,
+              driver,
+              subagent: runningSubagent,
+            },
+            rootTerminalEvent(ids, "completed"),
+            {
+              type: "message.updated" as const,
+              driver,
+              message: {
+                id: MessageId.make("message:child-after-superseded-complete"),
+                threadId: ids.childThreadId,
+                runId: null,
+                nodeId: null,
+                role: "assistant" as const,
+                text: "Child update for replacement attempt",
+                attachments: [],
+                streaming: false,
+                createdBy: "agent" as const,
+                creationSource: "provider" as const,
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+          ]);
+        },
+        ingestNormalized: (input) =>
+          input.event.type === "message.updated" &&
+          input.event.message.threadId ===
+            backgroundScenarioIds("steer-supersede-completed-child").childThreadId
+            ? Ref.update(ingestedChildMessages, (current) => [
+                ...current,
+                input.event.type === "message.updated" ? input.event.message.text : "",
+              ]).pipe(Effect.as([]))
+            : Effect.succeed([]),
+      });
+      assert.deepEqual(yield* Ref.get(ingestedChildMessages), []);
+    }),
+);
+
 it.effect("emits run_interrupt_result when superseded attempt still has a hard-stop request", () =>
   Effect.gen(function* () {
     const { written, observed } = yield* captureRootRunTermination({

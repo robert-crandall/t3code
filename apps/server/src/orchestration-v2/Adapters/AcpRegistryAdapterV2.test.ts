@@ -2517,6 +2517,145 @@ describe("AcpRegistryAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "re-emits a same-run Copilot carryover terminal when attempt 1 completed before interrupt",
+    () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["after-attempt-2-start"]);
+        const sessionId = "copilot-session";
+        const sessionEvent = (
+          type: string,
+          data: Record<string, unknown> = {},
+          agentId?: string,
+        ) => ({
+          type: "emit_inbound" as const,
+          frame: {
+            kind: "notification" as const,
+            method: "github.com/copilot/sessionEvent",
+            params: { sessionId, type, ...(agentId === undefined ? {} : { agentId }), data },
+          },
+        });
+        const update = (sessionUpdate: Record<string, unknown>) =>
+          claudeFrames.update(sessionId, sessionUpdate);
+        const session = yield* openClaudeReplaySession(
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Copilot", version: "1.0.121" },
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            sessionEvent("subagent.started", { toolCallId: "task-1" }, "agent-1"),
+            update({
+              sessionUpdate: "tool_call",
+              toolCallId: "task-1",
+              title: "Explore repo",
+              kind: "other",
+              status: "completed",
+              rawInput: {
+                agent_type: "explore",
+                description: "Explore repo",
+                prompt: "Inspect files",
+                mode: "background",
+              },
+            }),
+            sessionEvent("assistant.idle"),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "end_turn" },
+              },
+            },
+            // Subagent finishes after attempt 1 completed (while no consumer may be attached).
+            sessionEvent("subagent.completed", { toolCallId: "task-1" }, "agent-1"),
+            update({ sessionUpdate: "session_info_update", title: "after gap completion" }),
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            { ...sessionEvent("assistant.turn_start"), label: "after-attempt-2-start" },
+            update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Steered reply" },
+            }),
+            sessionEvent("assistant.idle"),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "end_turn" },
+              },
+            },
+          ],
+          gate,
+          true,
+          "github-copilot-cli",
+        );
+
+        const attempt1 = session.turnInput(1);
+        yield* session.runtime.startTurn(attempt1);
+        const attempt1Events = yield* session.until((event) => event.type === "turn.terminal");
+        const launchedSubagent = attempt1Events.findLast(
+          (event): event is Extract<typeof event, { readonly type: "subagent.updated" }> =>
+            event.type === "subagent.updated" && event.subagent.status === "running",
+        );
+        assert.isDefined(launchedSubagent);
+        yield* session.throughMarker("after gap completion");
+
+        const attempt2 = {
+          ...session.turnInput(2),
+          runId: attempt1.runId,
+          runOrdinal: attempt1.runOrdinal,
+        };
+        yield* session.runtime.startTurn(attempt2);
+        const reattached = yield* session.until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "subagent" &&
+            event.turnItem.subagentId === launchedSubagent.subagent.id &&
+            event.turnItem.status === "completed",
+        );
+        assert.isUndefined(
+          reattached.find(
+            (event) =>
+              event.type === "subagent.updated" &&
+              event.subagent.id === launchedSubagent.subagent.id &&
+              event.subagent.status === "running",
+          ),
+        );
+
+        gate.release("after-attempt-2-start");
+        yield* session.until((event) => event.type === "turn.terminal");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   // regression: #38599 Hermes replies on its own when a background process it started exits
   it.effect.each([
     { launch: "hermes acp", commandPath: "hermes", commandArgs: ["acp"] },
