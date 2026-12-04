@@ -7776,13 +7776,79 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             updatedAt: created,
           },
         });
+        const sameRunActiveNativeId = NodeId.make("subagent:turn-start-commands:same-run-running");
+        const sameRunInterruptedNativeId = NodeId.make(
+          "subagent:turn-start-commands:same-run-interrupted",
+        );
+        yield* projectionStore.apply({
+          id: EventId.make("event:turn-start-commands:same-run-running"),
+          type: "subagent.updated",
+          threadId,
+          runId,
+          nodeId: sameRunActiveNativeId,
+          driver,
+          providerInstanceId,
+          occurredAt: created,
+          payload: {
+            id: sameRunActiveNativeId,
+            threadId,
+            runId,
+            parentNodeId: NodeId.make("node:turn-start-commands:rolled-back"),
+            status: "running",
+            startedAt: created,
+            completedAt: null,
+            origin: "provider_native",
+            createdBy: "agent",
+            driver,
+            providerInstanceId,
+            providerThreadId: null,
+            childThreadId: null,
+            nativeTaskRef: null,
+            prompt: "Still running",
+            title: "same-run-running",
+            model: null,
+            result: null,
+            updatedAt: created,
+          },
+        });
+        yield* projectionStore.apply({
+          id: EventId.make("event:turn-start-commands:same-run-interrupted"),
+          type: "subagent.updated",
+          threadId,
+          runId,
+          nodeId: sameRunInterruptedNativeId,
+          driver,
+          providerInstanceId,
+          occurredAt: created,
+          payload: {
+            id: sameRunInterruptedNativeId,
+            threadId,
+            runId,
+            parentNodeId: NodeId.make("node:turn-start-commands:rolled-back"),
+            status: "interrupted",
+            startedAt: created,
+            completedAt: created,
+            origin: "provider_native",
+            createdBy: "agent",
+            driver,
+            providerInstanceId,
+            providerThreadId: null,
+            childThreadId: null,
+            nativeTaskRef: null,
+            prompt: "Stopped",
+            title: "same-run-interrupted",
+            model: null,
+            result: null,
+            updatedAt: created,
+          },
+        });
         yield* sql`
         INSERT INTO orchestration_v2_projection_subagents (
           subagent_id, thread_id, run_id, parent_node_id, provider, origin, status, updated_at,
           payload_json
         ) VALUES
-          ('subagent:turn-start-commands:delegated', ${threadId}, NULL, 'node', 'codex',
-           'app_owned', 'completed', ${nowIso}, '{}'),
+          ('subagent:turn-start-commands:delegated', ${threadId}, ${runId}, 'node', 'codex',
+           'app_owned', 'running', ${nowIso}, '{}'),
           ('subagent:turn-start-commands:running', ${threadId}, NULL, 'node', 'codex',
            'provider_native', 'running', ${nowIso}, '{}')
       `;
@@ -7812,7 +7878,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         );
         assert.deepEqual(
           context.subagents.map((task) => task.id),
-          [nativeId],
+          [nativeId, sameRunActiveNativeId],
         );
         assert.deepEqual(
           context.contextTransfers.map((item) => item.id),

@@ -500,8 +500,11 @@ export const layerExecutor: Layer.Layer<
                   ? {
                       replacementProviderSessionId:
                         effect.request.sessionTransition.replacementProviderSessionId,
+                      requestRuntimeRestart: true,
                     }
-                  : {}),
+                  : effect.request.sessionTransition?.type === "detach"
+                    ? { requestRuntimeRestart: true }
+                    : {}),
               })
               .pipe(
                 Effect.andThen(
@@ -509,6 +512,9 @@ export const layerExecutor: Layer.Layer<
                     ? providerSessions.detach({
                         providerSessionId: effect.request.providerSessionId,
                         threadId: effect.threadId,
+                        providerThreadId: effect.request.providerThreadId,
+                        replacementProviderSessionId:
+                          effect.request.sessionTransition.replacementProviderSessionId,
                         detail: "Selection change requires a provider session restart.",
                       })
                     : effect.request.sessionTransition?.type === "detach"

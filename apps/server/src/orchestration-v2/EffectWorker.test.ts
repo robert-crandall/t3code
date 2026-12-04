@@ -106,9 +106,12 @@ function layerExecutorFor(input: {
         applyThreadTitle: () => Effect.void,
         interruptAndAwaitTerminal: (request) =>
           record(
-            request.replacementProviderSessionId === undefined
-              ? "interrupt"
-              : `interrupt:${request.replacementProviderSessionId}`,
+            [
+              request.replacementProviderSessionId === undefined
+                ? "interrupt"
+                : `interrupt:${request.replacementProviderSessionId}`,
+              ...(request.requestRuntimeRestart === true ? ["runtime-restart"] : []),
+            ].join(":"),
           ),
       }),
     ),
@@ -122,7 +125,12 @@ function layerExecutorFor(input: {
         close: () => Effect.void,
         closeInstance: () => Effect.void,
         release: () => record("release"),
-        detach: () => record("detach"),
+        detach: (request) =>
+          record(
+            request.replacementProviderSessionId === undefined
+              ? "detach"
+              : `detach:${request.providerThreadId}:${request.replacementProviderSessionId}`,
+          ),
         otherWorkingThreads: () => Effect.succeed([]),
         releaseUnlessBusy: () => Effect.succeed(true),
         forgetLoadedProviderThread: () => Effect.void,
@@ -838,6 +846,64 @@ it.effect.each([3, 4])(
       assert.deepEqual(
         yield* Ref.get(events),
         processLossCount > 3 ? ["recover-child"] : ["dispatch", "recover-child"],
+      );
+    }),
+);
+
+it.effect(
+  "requests a runtime restart only when a turn restart detaches or replaces its session",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const replacementSessionId = ProviderSessionId.make("provider-session:replacement");
+      const runRestart = (
+        sessionTransition?: Extract<
+          EffectOutbox.OrchestrationEffectV2["request"],
+          { readonly type: "provider-turn.restart" }
+        >["sessionTransition"],
+      ) =>
+        Effect.gen(function* () {
+          const events = yield* Ref.make<ReadonlyArray<string>>([]);
+          const base = restartEffect(now, { type: "detach" });
+          const request =
+            sessionTransition === undefined
+              ? {
+                  type: "provider-turn.restart" as const,
+                  providerSessionId: oldSessionId,
+                  providerThreadId,
+                  providerTurnId,
+                  interruptedAttemptId: RunAttemptId.make("attempt:effect-worker-restart"),
+                  runId,
+                }
+              : {
+                  type: "provider-turn.restart" as const,
+                  providerSessionId: oldSessionId,
+                  providerThreadId,
+                  providerTurnId,
+                  interruptedAttemptId: RunAttemptId.make("attempt:effect-worker-restart"),
+                  runId,
+                  sessionTransition,
+                };
+          yield* Effect.gen(function* () {
+            const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+            yield* executor.execute({ ...base, request });
+          }).pipe(Effect.provide(layerExecutorFor({ events })));
+          return yield* Ref.get(events);
+        });
+
+      assert.deepEqual(yield* runRestart(undefined), ["interrupt", "start"]);
+      assert.deepEqual(yield* runRestart({ type: "detach" }), [
+        "interrupt:runtime-restart",
+        "detach",
+        "start",
+      ]);
+      assert.deepEqual(
+        yield* runRestart({ type: "replace", replacementProviderSessionId: replacementSessionId }),
+        [
+          `interrupt:${replacementSessionId}:runtime-restart`,
+          `detach:${providerThreadId}:${replacementSessionId}`,
+          "start",
+        ],
       );
     }),
 );

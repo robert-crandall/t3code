@@ -267,6 +267,7 @@ it.effect(
         makeProjection({ now, threadId, providerThread, providerTurnId, attemptId }),
       );
       const interruptedThread = yield* Ref.make<OrchestrationV2ProviderThread | null>(null);
+      const interruptedRuntimeRestart = yield* Ref.make(false);
       const providerSession = {
         id: oldSessionId,
         driver,
@@ -289,10 +290,11 @@ it.effect(
         resumeThread: () => Effect.die("unused resumeThread"),
         startTurn: () => Effect.die("unused startTurn"),
         steerTurn: () => Effect.die("unused steerTurn"),
-        interruptTurn: ({ providerThread: target }) =>
+        interruptTurn: ({ providerThread: target, requestRuntimeRestart }) =>
           Effect.all(
             [
               Ref.set(interruptedThread, target),
+              Ref.set(interruptedRuntimeRestart, requestRuntimeRestart === true),
               Ref.update(projection, (current) => ({
                 ...current,
                 providerTurns: current.providerTurns.map((turn) =>
@@ -370,6 +372,7 @@ it.effect(
           providerThreadId,
           providerTurnId,
           interruptedAttemptId: attemptId,
+          requestRuntimeRestart: true,
         });
       }).pipe(Effect.provide(layerControl));
 
@@ -378,6 +381,136 @@ it.effect(
       assert.equal(interrupted?.providerSessionId, oldSessionId);
       assert.equal(interrupted?.id, providerThreadId);
       assert.equal(interrupted?.nativeThreadRef?.nativeId, "native-thread:restart-session");
+      assert.isTrue(yield* Ref.get(interruptedRuntimeRestart));
+    }),
+);
+
+it.effect(
+  "forwards runtime-restart cleanup even when the target turn completed before detach/replace restart",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:restart-settled");
+      const oldSessionId = ProviderSessionId.make("provider-session:restart-settled:old");
+      const replacementSessionId = ProviderSessionId.make(
+        "provider-session:restart-settled:replacement",
+      );
+      const providerThreadId = ProviderThreadId.make("provider-thread:restart-settled");
+      const providerTurnId = ProviderTurnId.make("provider-turn:restart-settled");
+      const attemptId = RunAttemptId.make("run-attempt:restart-settled");
+      const providerThread: OrchestrationV2ProviderThread = {
+        id: providerThreadId,
+        driver,
+        providerInstanceId,
+        providerSessionId: replacementSessionId,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: {
+          driver,
+          nativeId: "native-thread:restart-settled",
+          strength: "strong",
+        },
+        nativeConversationHeadRef: null,
+        status: "not_loaded",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const baseProjection = makeProjection({
+        now,
+        threadId,
+        providerThread,
+        providerTurnId,
+        attemptId,
+      });
+      const completedProjection: OrchestrationV2ThreadProjection = {
+        ...baseProjection,
+        providerTurns: baseProjection.providerTurns.map((turn) => ({
+          ...turn,
+          status: "completed" as const,
+          completedAt: now,
+        })),
+      };
+      const calls = yield* Ref.make<Array<boolean>>([]);
+      const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+        instanceId: providerInstanceId,
+        driver,
+        providerSessionId: oldSessionId,
+        providerSession: {
+          id: oldSessionId,
+          driver,
+          providerInstanceId,
+          status: "running" as const,
+          cwd: "/workspace",
+          model: modelSelection.model,
+          capabilities: CodexProviderCapabilitiesV2,
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+        events: Stream.empty,
+        ensureThread: () => Effect.die("unused ensureThread"),
+        resumeThread: () => Effect.die("unused resumeThread"),
+        startTurn: () => Effect.die("unused startTurn"),
+        steerTurn: () => Effect.die("unused steerTurn"),
+        interruptTurn: ({ requestRuntimeRestart }) =>
+          Ref.update(calls, (current) => [...current, requestRuntimeRestart === true]),
+        respondToRuntimeRequest: () => Effect.die("unused respondToRuntimeRequest"),
+        readThreadSnapshot: () => Effect.die("unused readThreadSnapshot"),
+        rollbackThread: () => Effect.die("unused rollbackThread"),
+        forkThread: () => Effect.die("unused forkThread"),
+      };
+      const layerControl = ProviderTurnControlService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            layerProjectionStore((_threadId, target) =>
+              Effect.succeed({
+                providerThread: completedProjection.providerThreads.find(
+                  (thread) => thread.id === target.providerThreadId,
+                ),
+                providerTurn: completedProjection.providerTurns.find(
+                  (turn) => turn.id === target.providerTurnId,
+                ),
+                attempt: completedProjection.attempts.find(
+                  (attempt) => attempt.id === target.attemptId,
+                ),
+                message: undefined,
+                run: undefined,
+              }),
+            ),
+            layerSessions(oldSessionId, runtime),
+            Layer.mock(EventSink.EventSinkV2)({}),
+            McpAppModelContext.layerEmpty,
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
+        yield* control.interruptAndAwaitTerminal({
+          threadId,
+          providerSessionId: oldSessionId,
+          replacementProviderSessionId: replacementSessionId,
+          providerThreadId,
+          providerTurnId,
+          interruptedAttemptId: attemptId,
+        });
+        assert.deepEqual(yield* Ref.get(calls), []);
+
+        yield* control.interruptAndAwaitTerminal({
+          threadId,
+          providerSessionId: oldSessionId,
+          replacementProviderSessionId: replacementSessionId,
+          providerThreadId,
+          providerTurnId,
+          interruptedAttemptId: attemptId,
+          requestRuntimeRestart: true,
+        });
+        assert.deepEqual(yield* Ref.get(calls), [true]);
+      }).pipe(Effect.provide(layerControl));
     }),
 );
 
