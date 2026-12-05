@@ -6800,6 +6800,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
         });
 
+        const isOwnSubagentUpdate = (
+          subagent: ActiveAcpSubagent,
+          sessionId: string,
+          subagentUpdate: AcpAdapterV2SubagentUpdate,
+        ) => {
+          const nativeTaskId = subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id);
+          return (
+            subagentUpdate.nativeTaskId === nativeTaskId ||
+            subagentUpdate.childSessionId === sessionId
+          );
+        };
+
         const handleSessionUpdate = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
         ) {
@@ -7027,7 +7039,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   for (const event of parseSessionUpdateEvent(notification).events) {
                     if (event._tag !== "ToolCallUpdated") continue;
                     const toolCall = flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall;
-                    if (extractSubagentUpdate(toolCall) !== undefined) continue;
+                    const subagentUpdate = extractSubagentUpdate(toolCall);
+                    if (
+                      subagentUpdate !== undefined &&
+                      isOwnSubagentUpdate(subagent, notification.sessionId, subagentUpdate)
+                    ) {
+                      continue;
+                    }
                     yield* projectSubagentTool(subagent, notification.sessionId, toolCall);
                   }
                   return;
@@ -7056,19 +7074,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               update.sessionUpdate === "tool_call_update"
             ) {
               if (subagent === undefined) return;
-              const nativeTaskId =
-                subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id);
               for (const event of parseSessionUpdateEvent(notification).events) {
                 if (event._tag !== "ToolCallUpdated") continue;
                 const toolCall = flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall;
                 const subagentUpdate = extractSubagentUpdate(toolCall);
-                if (subagentUpdate !== undefined) {
-                  if (
-                    subagentUpdate.nativeTaskId === nativeTaskId ||
-                    subagentUpdate.childSessionId === notification.sessionId
-                  ) {
-                    yield* emitSubagent(context, subagentUpdate);
-                  }
+                if (
+                  subagentUpdate !== undefined &&
+                  isOwnSubagentUpdate(subagent, notification.sessionId, subagentUpdate)
+                ) {
+                  yield* emitSubagent(context, subagentUpdate);
                   continue;
                 }
                 yield* projectSubagentTool(
