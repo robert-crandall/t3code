@@ -742,7 +742,8 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
   ),
   background: Schema.optional(
     Schema.Boolean.annotate({
-      description: "Tag threads this task creates as background. Unset: false; defaults unbound.",
+      description:
+        "Tag created threads as background. Default false (when true, creates unbound); updates keep it.",
     }),
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
