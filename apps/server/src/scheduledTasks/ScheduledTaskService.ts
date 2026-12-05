@@ -1,5 +1,6 @@
 import {
   CommandId,
+  DEFAULT_BACKGROUND_THREAD_TAGS,
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ProjectId,
@@ -234,6 +235,7 @@ interface ScheduledTaskRow {
   readonly project_id: string;
   readonly thread_id: string | null;
   readonly thread_mode: string;
+  readonly fork_background_thread?: number;
   readonly workspace_strategy_json: string;
   readonly model_selection_json: string;
   readonly runtime_mode: string;
@@ -425,6 +427,7 @@ const decodeRow = Effect.fnUntraced(
       projectId: row.project_id,
       threadId: row.thread_id,
       threadMode: row.thread_mode,
+      background: row.fork_background_thread === 1,
       workspaceStrategy,
       modelSelection,
       runtimeMode: row.runtime_mode,
@@ -490,6 +493,32 @@ export const layer = Layer.effect(
   ScheduledTaskService,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    // Fork-local column outside upstream sequential Migrations.ts ids.
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const columns = yield* sql<{ readonly name: string }>`
+            SELECT name FROM pragma_table_info('scheduled_tasks')
+          `;
+          if (columns.length === 0) {
+            return yield* taskError("scheduled_tasks table is missing.");
+          }
+          if (!columns.some((column) => column.name === "fork_background_thread")) {
+            yield* sql`
+              ALTER TABLE scheduled_tasks
+              ADD COLUMN fork_background_thread INTEGER NOT NULL DEFAULT 0
+            `;
+          }
+        }),
+      )
+      .pipe(
+        Effect.mapError((cause) =>
+          isScheduledTaskError(cause)
+            ? cause
+            : taskError("Could not ensure scheduled_tasks background column.", { cause }),
+        ),
+        Effect.orDie,
+      );
     const random = yield* SecureRandom.SecureRandom;
     const digest = yield* Digest.Digest;
     const mac = yield* Mac.Mac;
@@ -549,6 +578,7 @@ export const layer = Layer.effect(
         project_id,
         thread_id,
         thread_mode,
+        fork_background_thread,
         workspace_strategy_json,
         model_selection_json,
         runtime_mode,
@@ -591,6 +621,7 @@ export const layer = Layer.effect(
         project_id,
         thread_id,
         thread_mode,
+        fork_background_thread,
         workspace_strategy_json,
         model_selection_json,
         runtime_mode,
@@ -655,6 +686,8 @@ export const layer = Layer.effect(
       keptSchedule: ScheduledTask["schedule"] | null,
       /** The thread this save unbinds; any other stored thread is kept. */
       unboundThreadId: ThreadId | null,
+      /** Whether this save explicitly supplied `background`; false preserves stored SQL value. */
+      backgroundSpecified: boolean,
       webhook: {
         readonly token: string | null;
         readonly secret: string | null;
@@ -671,6 +704,7 @@ export const layer = Layer.effect(
           project_id,
           thread_id,
           thread_mode,
+          fork_background_thread,
           workspace_strategy_json,
           model_selection_json,
           runtime_mode,
@@ -696,6 +730,7 @@ export const layer = Layer.effect(
           ${task.projectId},
           ${task.threadId},
           ${scheduledTaskThreadMode(task)},
+          ${task.background === true ? 1 : 0},
           ${JSON.stringify(task.workspaceStrategy)},
           ${JSON.stringify(task.modelSelection)},
           ${task.runtimeMode},
@@ -728,6 +763,10 @@ export const layer = Layer.effect(
             ELSE COALESCE(excluded.thread_id, NULLIF(scheduled_tasks.thread_id, ${unboundThreadId}))
           END,
           thread_mode = excluded.thread_mode,
+          fork_background_thread = CASE
+            WHEN ${backgroundSpecified ? 1 : 0} = 1 THEN excluded.fork_background_thread
+            ELSE scheduled_tasks.fork_background_thread
+          END,
           workspace_strategy_json = excluded.workspace_strategy_json,
           model_selection_json = excluded.model_selection_json,
           runtime_mode = excluded.runtime_mode,
@@ -1136,6 +1175,7 @@ export const layer = Layer.effect(
                     runtimeMode: active.runtimeMode,
                     interactionMode: active.interactionMode,
                     workspaceStrategy: active.workspaceStrategy,
+                    ...(active.background === true ? { tags: DEFAULT_BACKGROUND_THREAD_TAGS } : {}),
                     initialMessage: {
                       messageId,
                       scheduledTaskId: active.id,
@@ -1613,6 +1653,7 @@ export const layer = Layer.effect(
         projectId: input.projectId,
         threadId,
         threadMode,
+        background: input.background ?? existingTask?.background ?? false,
         workspaceStrategy,
         modelSelection: input.modelSelection,
         runtimeMode: input.runtimeMode,
@@ -1634,6 +1675,7 @@ export const layer = Layer.effect(
         input.requireExisting === true,
         scheduleUnchanged ? existingTask.schedule : null,
         threadId === null && input.unbindThread === true ? (existingTask?.threadId ?? null) : null,
+        input.background !== undefined,
         webhook,
       );
       yield* notifyChanged;

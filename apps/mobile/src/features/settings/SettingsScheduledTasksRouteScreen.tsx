@@ -816,6 +816,7 @@ function TaskForm({
   const offersCron =
     config?.environment.capabilities.cronSchedules === true || draft.task?.schedule.type === "cron";
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
+  const offersBackground = config?.environment.capabilities.scheduledTaskBackground === true;
   const save = async () => {
     const current = readEditor();
     if (!current || current.environmentId !== environmentId) return;
@@ -919,6 +920,7 @@ function TaskForm({
       threadId: draft.threadId,
       ...(draft.threadId === null && draft.task?.threadId != null ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
+      ...(offersBackground ? { background: draft.background } : {}),
       workspaceStrategy:
         draft.workspace === "root"
           ? { type: "root" }
@@ -1113,6 +1115,33 @@ function TaskForm({
               onPress={() => navigation.navigate("SettingsScheduledTaskThread")}
               disabled={!draft.projectId || saving || dictationPending || environmentUnavailable}
             />
+          ) : null}
+          {offersBackground ? (
+            <View
+              className={
+                offersThreadModes || draft.threadMode !== "new_thread"
+                  ? "min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3"
+                  : "min-h-14 flex-row items-center gap-3 px-4 py-3"
+              }
+            >
+              <View className="min-w-0 flex-1 gap-0.5">
+                <Text textRole="body" className="text-foreground">
+                  <T>Run in background</T>
+                </Text>
+                <Text className="text-xs text-foreground-muted">
+                  {draft.threadId !== null ? (
+                    <T>Applies when this task creates a new thread.</T>
+                  ) : (
+                    <T>Tags new run threads with background so default lists hide them.</T>
+                  )}
+                </Text>
+              </View>
+              <ThemedSwitch
+                accessibilityLabel={gt("Run in background")}
+                value={draft.background}
+                onValueChange={(background) => setDraft((current) => ({ ...current, background }))}
+              />
+            </View>
           ) : null}
         </SettingsSection>
 
@@ -1768,6 +1797,11 @@ function EnvironmentTasks({
                       })
                     : describeSchedule(task, tasks.data?.timeZone, m, locale)}
               </Text>
+              {task.background === true ? (
+                <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+                  <T>Background</T>
+                </Text>
+              ) : null}
               {task.blockedByPolicy ? (
                 <Text className="text-sm text-foreground-muted" numberOfLines={2}>
                   {task.blockedByPolicy}

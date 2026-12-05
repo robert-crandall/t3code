@@ -64,6 +64,7 @@ const threadFamilyRead = {
 const state = vi.hoisted(() => ({
   connected: true,
   tasksLoaded: true,
+  scheduledTaskBackground: false,
   remove: vi.fn(),
   tasks: [] as ScheduledTask[],
   secondary: false,
@@ -89,6 +90,7 @@ function setup() {
   initializeI18n(() => {});
   state.connected = true;
   state.tasksLoaded = true;
+  state.scheduledTaskBackground = false;
   state.remove.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
   state.tasks = [task];
   state.secondary = false;
@@ -118,7 +120,15 @@ function environment() {
     entry: { target: { _tag: "PrimaryConnectionTarget" } },
     connection: { phase: state.connected ? "connected" : "disconnected" },
     serverConfig: state.connected
-      ? { environment: { platform: "linux", capabilities: { oneTimeSchedules: true } } }
+      ? {
+          environment: {
+            platform: "linux",
+            capabilities: {
+              oneTimeSchedules: true,
+              ...(state.scheduledTaskBackground ? { scheduledTaskBackground: true } : {}),
+            },
+          },
+        }
       : null,
   };
 }
@@ -495,5 +505,38 @@ describe("ScheduledTasksSettings", () => {
 
     await expect.element(dialog).toHaveAttribute("data-open");
     await expect.element(name).toHaveValue("My draft");
+  });
+
+  it("gates the background toggle on server capability and saves background when enabled", async () => {
+    setupEffortTask();
+    state.tasks = [{ ...state.tasks[0]!, background: true }];
+    await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+
+    // Task row shows Background badge even before capability-gated editor saves.
+    await expect.element(screen.getByText("Background")).toBeVisible();
+    // Without capability, editor hides the switch and omits background on save.
+    const dialog = page.getByRole("dialog");
+    expect(dialog.getByRole("switch", { name: "Run in background" }).query()).toBeNull();
+    await userEvent.click(dialog.getByRole("button", { name: "Save task" }));
+    await expect.poll(() => state.upsert.mock.calls.length).toBe(1);
+    expect(state.upsert.mock.calls[0]?.[1]?.input).not.toHaveProperty("background");
+
+    // With capability enabled, editor shows the switch and sends background on save.
+    state.upsert.mockClear();
+    state.scheduledTaskBackground = true;
+    await using enabledScreen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    const nextDialog = page.getByRole("dialog");
+    const toggle = nextDialog.getByRole("switch", { name: "Run in background" });
+    await expect.element(toggle).toBeVisible();
+    await expect.element(toggle).toBeChecked();
+    await userEvent.click(toggle);
+    await expect.element(toggle).not.toBeChecked();
+    await userEvent.click(nextDialog.getByRole("button", { name: "Save task" }));
+    await expect.poll(() => state.upsert.mock.calls.length).toBe(1);
+    expect(state.upsert.mock.calls[0]?.[1]?.input).toMatchObject({
+      title: "Review issues",
+      background: false,
+    });
+    void enabledScreen;
   });
 });
