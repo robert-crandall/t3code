@@ -1279,3 +1279,126 @@ it.effect("a run interrupted right after it reserves the task does not block the
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect(
+  "persists background across restarts, preserves omitted updates, and tags only created threads",
+  () =>
+    Effect.gen(function* () {
+      const launchCalls: Array<ThreadLaunchService.ThreadLaunchInput> = [];
+      const sentThreads: Array<ThreadId> = [];
+      const dispatches: Array<unknown> = [];
+      const project = ProjectId.make("project:background");
+      const boundThread = ThreadId.make("thread:existing-bound");
+      let launchCounter = 0;
+
+      const makeServiceLayer = () =>
+        ScheduledTaskService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              ManagedPolicy.layerTest(),
+              Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+                launch: (input) =>
+                  Effect.sync(() => {
+                    launchCalls.push(input);
+                    launchCounter += 1;
+                    return {
+                      threadId: ThreadId.make(`thread:launched:${launchCounter}`),
+                      resumed: false,
+                    } as never;
+                  }),
+              }),
+              Layer.mock(ThreadManagementService.ThreadManagementService)({
+                getThreadShell: (id) =>
+                  Effect.succeed(id === boundThread ? threadShell(project) : null),
+                sendToThread: (input) =>
+                  Effect.sync(() => {
+                    sentThreads.push(input.threadId);
+                    return { delivery: "queued" } as never;
+                  }),
+                dispatch: (command) =>
+                  Effect.sync(() => {
+                    dispatches.push(command);
+                    return { storedEvents: [] } as never;
+                  }),
+              }),
+              Layer.mock(SecretRequests.SecretRequests)({}),
+              Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+                namedProjectsRoot: "/projects",
+                isScratchProject: () => Effect.succeed(false),
+              }),
+              NodeCrypto.layer,
+              Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+            ),
+          ),
+        );
+
+      // First startup adds fork_background_thread and saves a background task.
+      const taskId = ScheduledTaskId.make("task:bg-persist");
+      const baseInput = {
+        id: taskId,
+        title: "Background check",
+        prompt: "Check alerts",
+        enabled: true,
+        schedule: { type: "interval" as const, everyMs: 60_000 },
+        projectId: project,
+        workspaceStrategy: { type: "root" as const },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+      };
+
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const created = yield* service.upsert({ ...baseInput, background: true });
+        assert.isTrue(created.task.background);
+
+        // Omitting background on edit preserves true in SQL (older clients).
+        const kept = yield* service.upsert({ ...baseInput, title: "Background check 2" });
+        assert.isTrue(kept.task.background);
+
+        // Running an unbound background task tags the launched thread atomically.
+        yield* service.runNow({ id: taskId });
+        assert.deepEqual(launchCalls[0]?.tags, ["background"]);
+
+        // Explicit false clears it, and subsequent launches omit tags.
+        const cleared = yield* service.upsert({ ...baseInput, background: false });
+        assert.isFalse(cleared.task.background);
+        yield* service.runNow({ id: taskId });
+        assert.isUndefined(launchCalls[1]?.tags);
+
+        // Re-enable background for unbound fresh_session: first run launches tagged and binds.
+        const freshId = ScheduledTaskId.make("task:bg-fresh");
+        yield* service.upsert({
+          ...baseInput,
+          id: freshId,
+          threadMode: "fresh_session",
+          background: true,
+        });
+        yield* service.runNow({ id: freshId });
+        assert.deepEqual(launchCalls[2]?.tags, ["background"]);
+
+        // Bound existing thread is not mutated when background is true.
+        const boundId = ScheduledTaskId.make("task:bg-bound");
+        yield* service.upsert({
+          ...baseInput,
+          id: boundId,
+          threadId: boundThread,
+          threadMode: "continue",
+          background: true,
+        });
+        yield* service.runNow({ id: boundId });
+        assert.deepEqual(sentThreads, [boundThread]);
+        assert.lengthOf(dispatches, 0);
+
+        // Leave taskId as background: true to verify persistence across second layer startup.
+        yield* service.upsert({ ...baseInput, background: true });
+      }).pipe(Effect.provide(Layer.fresh(makeServiceLayer())));
+
+      // Second startup on the same DB succeeds idempotently and retains background: true.
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const { tasks } = yield* service.list();
+        assert.isTrue(tasks.find((task) => task.id === taskId)?.background);
+      }).pipe(Effect.provide(Layer.fresh(makeServiceLayer())));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

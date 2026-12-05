@@ -1,9 +1,16 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import * as ProviderAdapters from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as Launch from "../orchestration-v2/ThreadLaunchService.ts";
@@ -105,4 +112,118 @@ it.effect("updates a scheduled task to a cron schedule via MCP", () =>
       expression: "*/30 9-17 * * 1-5",
     });
   }).pipe(Effect.provide(Mcp.layer.pipe(Layer.provideMerge(layer)))),
+);
+
+it.effect(
+  "schedules and updates background tasks via MCP without hijacking the caller thread",
+  () => {
+    const projectId = ProjectId.make("project");
+    const callerThreadId = ThreadId.make("thread:foreground-caller");
+    const threadCaller: McpInvocationScope = {
+      ...client,
+      thread: {
+        threadId: callerThreadId,
+        providerSessionId: ProviderSessionId.make("provider-session:test"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+      },
+    };
+    const mcpDeps = Layer.mergeAll(
+      NodeCrypto.layer,
+      NodeServices.layer,
+      Sqlite.layerMemory,
+      ServerSettings.layerTest(),
+      ManagedPolicy.layerTest(),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        namedProjectsRoot: "/projects",
+        isScratchProject: () => Effect.succeed(false),
+      }),
+      Layer.mock(Projects.ProjectService)({
+        getById: (id) =>
+          Effect.succeed(
+            id === projectId
+              ? Option.some({
+                  id: projectId,
+                  title: "Project",
+                  workspaceRoot: "/tmp/project",
+                  defaultModelSelection: null,
+                } as never)
+              : Option.none(),
+          ),
+      }),
+      Layer.mock(Providers.ProviderRegistry)({}),
+      Layer.mock(ProviderAdapters.ProviderAdapterRegistryV2)({}),
+      Layer.mock(Threads.ThreadManagementService)({
+        getThreadShell: (id) =>
+          Effect.succeed(
+            id === callerThreadId
+              ? ({ id: callerThreadId, projectId, archivedAt: null, deletedAt: null } as never)
+              : null,
+          ),
+        getThreadRecords: () =>
+          Effect.succeed({
+            thread: {
+              id: callerThreadId,
+              projectId,
+              modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+            },
+            runs: [],
+          } as never),
+      }),
+      Layer.mock(Launch.ThreadLaunchService)({
+        isNonGitProject: () => Effect.succeed(true),
+      }),
+      Layer.mock(Git.GitVcsDriver)({
+        resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+        resolveDefaultBranchName: () => Effect.succeed("main"),
+        resolveCommit: () => Effect.succeed("deadbeef" as never),
+      }),
+      Layer.mock(Secrets.SecretRequests)({}),
+      Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+      Layer.mock(Scheduler.Scheduler)({ register: () => Effect.void }),
+    );
+    const fullLayer = Mcp.layer.pipe(
+      Layer.provideMerge(Schedules.layer.pipe(Layer.provideMerge(mcpDeps))),
+    );
+
+    return Effect.gen(function* () {
+      const mcp = yield* Mcp.OrchestratorMcpService;
+      const created = yield* mcp.scheduleTask(threadCaller, {
+        prompt: "Check CI silently",
+        schedule: { type: "interval", everyMs: 60_000 },
+        background: true,
+        clientRequestId: "bg-create-1",
+      });
+      expect(created.background).toBe(true);
+      expect(created.boundThreadId).toBeNull();
+
+      // Update omitting background preserves true.
+      const renamed = yield* mcp.updateScheduledTask(threadCaller, {
+        scheduledTaskId: created.scheduledTaskId,
+        title: "Quiet CI check",
+      });
+      expect(renamed.background).toBe(true);
+
+      // Explicit false clears background.
+      const foreground = yield* mcp.updateScheduledTask(threadCaller, {
+        scheduledTaskId: created.scheduledTaskId,
+        background: false,
+      });
+      expect(foreground.background).toBe(false);
+
+      // Replay of clientRequestId without background preserves current stored value.
+      const edited = yield* mcp.updateScheduledTask(threadCaller, {
+        scheduledTaskId: created.scheduledTaskId,
+        background: true,
+      });
+      expect(edited.background).toBe(true);
+      const replayed = yield* mcp.scheduleTask(threadCaller, {
+        prompt: "Check CI silently",
+        schedule: { type: "interval", everyMs: 60_000 },
+        clientRequestId: "bg-create-1",
+      });
+      expect(replayed.background).toBe(true);
+    }).pipe(Effect.provide(fullLayer));
+  },
 );

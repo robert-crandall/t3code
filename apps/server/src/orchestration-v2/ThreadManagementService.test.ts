@@ -15,6 +15,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  ThreadTag,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
@@ -81,6 +82,8 @@ it("stamps authoritative provenance on commands that create threads or messages"
       workflow: "fix",
       step: "write",
     },
+    // Nor server-seeded initial tags.
+    tags: [ThreadTag.make("background")],
   };
 
   const stamped = ThreadManagementService.withCreationProvenance(command, {
@@ -95,6 +98,7 @@ it("stamps authoritative provenance on commands that create threads or messages"
   expect(stamped).not.toHaveProperty("delegatedFrom");
   expect(stamped).not.toHaveProperty("initialMessage");
   expect(stamped).not.toHaveProperty("workflowRun");
+  expect(stamped).not.toHaveProperty("tags");
 });
 
 const layerReceiptsTest = CommandReceiptStore.layer.pipe(

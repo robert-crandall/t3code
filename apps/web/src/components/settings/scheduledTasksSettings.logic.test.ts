@@ -227,6 +227,11 @@ describe("scheduled task destination", () => {
       startFromOrigin: true,
     });
   });
+
+  it("round-trips the background option through taskToDraft", () => {
+    expect(taskToDraft(legacyTask).background).toBe(false);
+    expect(taskToDraft({ ...legacyTask, background: true }).background).toBe(true);
+  });
 });
 
 describe("one-time scheduled tasks", () => {

@@ -29,6 +29,7 @@ import {
   ScheduledTaskId,
   type ServerProvider,
   ThreadId,
+  ThreadTag,
   TextGenerationError,
   ServerSettingsError,
   VcsProcessExitError,
@@ -2746,6 +2747,41 @@ it.effect("creates a strong provider-thread mapping for an imported native sessi
     );
   }).pipe(Effect.provide(harness.layer));
 });
+
+it.effect(
+  "stamps initial tags atomically on thread.created without emitting thread.tags-updated",
+  () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const launched = yield* launches.launch({
+        ...launchInput({
+          command: "command:launch:initial-tags",
+          thread: "thread:launch:initial-tags",
+          message: "Run in background",
+        }),
+        tags: [ThreadTag.make("background"), ThreadTag.make("background")],
+      });
+
+      assert.deepEqual(launched.projection.thread.tags, ["background"]);
+      const shell = yield* threads.getThreadShell(launched.threadId);
+      assert.deepEqual(shell?.tags, ["background"]);
+      const events = yield* threads
+        .streamStoredEventsFrom({ threadId: launched.threadId })
+        .pipe(Stream.take(2), Stream.runCollect);
+      const created = Array.from(events).find((stored) => stored.event.type === "thread.created");
+      assert.isDefined(created);
+      assert.deepEqual(
+        created?.event.type === "thread.created" ? created.event.payload.tags : undefined,
+        ["background"],
+      );
+      assert.isFalse(
+        Array.from(events).some((stored) => stored.event.type === "thread.tags-updated"),
+      );
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
 
 it.effect("shared intake preserves durable attachment bytes after a lost launch result", () => {
   const harness = makeHarness();

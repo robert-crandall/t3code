@@ -300,4 +300,11 @@ describe("scheduled task worktree base", () => {
       checkoutPath: "",
     });
   });
+
+  it("tracks background in draft creation, editing, and dirty checks", () => {
+    const fresh = createDraft(ProjectId.make("project"), null);
+    expect(fresh.background).toBe(false);
+    expect(hasScheduledTaskDraftChanges(fresh, { ...fresh, background: true })).toBe(true);
+    expect(editDraft({ ...rootTask, background: true }).background).toBe(true);
+  });
 });

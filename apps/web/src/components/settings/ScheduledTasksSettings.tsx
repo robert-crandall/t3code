@@ -200,6 +200,7 @@ const EMPTY_DRAFT: DraftState = {
   threadId: "",
   savedThreadId: "",
   threadMode: "new_thread",
+  background: false,
   workspaceMode: "worktree",
   baseRef: "",
   startFromOrigin: true,
@@ -893,6 +894,11 @@ function ScheduledTaskRow({
               gt("Not scheduled")
             )}
           </span>
+          {task.background === true ? (
+            <Badge variant="outline">
+              <T>Background</T>
+            </Badge>
+          ) : null}
           {task.lastRunStatus !== "never" ? (
             <Badge variant={statusVariant(task.lastRunStatus)}>
               {messages(RUN_STATUS_LABELS[task.lastRunStatus])}
@@ -1520,6 +1526,8 @@ function ScheduledTaskEditorForm({
     task?.schedule.type === "cron";
   const offersThreadModes =
     environment?.serverConfig?.environment.capabilities.scheduledTaskThreadModes === true;
+  const offersBackground =
+    environment?.serverConfig?.environment.capabilities.scheduledTaskBackground === true;
   const connected =
     environment?.connection.phase === "connected" && environment.serverConfig !== null;
   const tasksQuery = useEnvironmentQuery(
@@ -1728,6 +1736,7 @@ function ScheduledTaskEditorForm({
       threadId: draft.threadId ? (draft.threadId as ThreadId) : null,
       ...(draft.threadId === "" && draft.savedThreadId !== "" ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
+      ...(offersBackground ? { background: draft.background } : {}),
       workspaceStrategy,
       modelSelection: selection,
       // Tasks have no mode picker; a mode above the administrator's ceiling would fail every run.
@@ -1877,6 +1886,40 @@ function ScheduledTaskEditorForm({
                 : undefined
             }
           />
+
+          {offersBackground ? (
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0 space-y-1">
+                <Label htmlFor="scheduled-task-background">
+                  <T>Run in background</T>
+                </Label>
+                <p
+                  id="scheduled-task-background-description"
+                  className="text-sm text-muted-foreground"
+                >
+                  {draft.threadId ? (
+                    <T>
+                      Applies when this task creates a new thread. Existing threads keep their own
+                      background tag.
+                    </T>
+                  ) : (
+                    <T>
+                      Tag threads this task creates with background so they stay hidden from the
+                      sidebar until you show background threads.
+                    </T>
+                  )}
+                </p>
+              </div>
+              <Switch
+                id="scheduled-task-background"
+                aria-describedby="scheduled-task-background-description"
+                checked={draft.background}
+                onCheckedChange={(background) =>
+                  setDraft((current) => ({ ...current, background }))
+                }
+              />
+            </div>
+          ) : null}
 
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label={gt("Project")} htmlFor="scheduled-task-project">
