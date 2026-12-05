@@ -5,6 +5,9 @@ import * as Schema from "effect/Schema";
 export const AcpRegistryDistributionPreference = Schema.Literals(["auto", "binary", "npx", "uvx"]);
 export type AcpRegistryDistributionPreference = typeof AcpRegistryDistributionPreference.Type;
 
+const MAX_AI_CREDITS_PATTERN = /^(?:|\d+(?:\.\d+)?)$/;
+const MIN_COPILOT_AI_CREDITS = 30;
+
 export const AcpRegistrySettings = makeProviderSettingsSchema(
   {
     source: Schema.Literals(["registry", "local"]).pipe(
@@ -54,6 +57,28 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
         providerSettingsForm: { placeholder: "auto", clearWhenEmpty: "omit" },
       }),
     ),
+    maxAiCredits: TrimmedString.check(
+      Schema.isMaxLength(32),
+      Schema.isPattern(MAX_AI_CREDITS_PATTERN),
+      Schema.makeFilter(
+        (value) =>
+          value === "" ||
+          (Number.isFinite(Number(value)) && Number(value) >= MIN_COPILOT_AI_CREDITS) ||
+          `Max AI credits must be at least ${MIN_COPILOT_AI_CREDITS}.`,
+      ),
+    ).pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "Max AI credits",
+        description:
+          "Soft AI credit limit per Copilot CLI session (minimum 30, requires Copilot CLI 1.0.119+). Leave empty for no limit.",
+        providerSettingsForm: {
+          placeholder: "Optional",
+          clearWhenEmpty: "omit",
+          visibleWhen: { field: "agentId", values: ["github-copilot-cli"] },
+        },
+      }),
+    ),
     distribution: AcpRegistryDistributionPreference.pipe(
       Schema.withDecodingDefault(Effect.succeed("auto")),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
@@ -64,7 +89,7 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
     ),
   },
   {
-    order: ["source", "agentId", "commandPath", "authMethodId"],
+    order: ["source", "agentId", "commandPath", "authMethodId", "maxAiCredits"],
   },
 );
 export type AcpRegistrySettings = typeof AcpRegistrySettings.Type;

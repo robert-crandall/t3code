@@ -1757,6 +1757,135 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "passes --max-ai-credits only to registry Copilot ACP sessions and preserves argument separators",
+    () =>
+      Effect.gen(function* () {
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* (yield* Path.Path).fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
+        const spawnArgsFor = (
+          config: Record<string, unknown>,
+          resolvedArgs: ReadonlyArray<string>,
+        ) =>
+          Effect.gen(function* () {
+            const spawnedArgs: Array<ReadonlyArray<string>> = [];
+            const capturingSpawner = ChildProcessSpawner.make((command) =>
+              Effect.sync(() => {
+                if (command._tag === "StandardCommand") {
+                  spawnedArgs.push(command.args.map(String));
+                }
+              }).pipe(Effect.andThen(spawner.spawn(command))),
+            );
+            const withCapturedSpawns = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+              effect.pipe(
+                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, capturingSpawner),
+              );
+            const instanceId = ProviderInstanceId.make("acp-registry-max-ai-credits");
+            const threadId = ThreadId.make("thread-acp-registry-max-ai-credits");
+            const adapter = yield* withCapturedSpawns(
+              makeAcpRegistryAdapterV2({
+                selfInvocation,
+                instanceId,
+                settings: yield* decodeAcpRegistryAdapterSettings(config),
+                environment: {},
+              }).pipe(
+                Effect.provide(
+                  Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
+                    resolve: () =>
+                      Effect.succeed({
+                        distribution: "local" as const,
+                        spawn: {
+                          command: process.execPath,
+                          args: resolvedArgs,
+                          env: { T3_ACP_SESSION_LIFECYCLE: "1" },
+                        },
+                      }),
+                  }),
+                ),
+              ),
+            );
+            const modelSelection = { instanceId, model: "default" } as const;
+            const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: process.cwd(),
+            });
+            const runtime = yield* withCapturedSpawns(
+              adapter.openSession({
+                threadId,
+                providerSessionId: ProviderSessionId.make(
+                  "provider-session-acp-registry-max-ai-credits",
+                ),
+                modelSelection,
+                runtimePolicy,
+              }),
+            );
+            yield* withCapturedSpawns(
+              runtime.ensureThread({ threadId, modelSelection, runtimePolicy }),
+            );
+            return spawnedArgs.find((args) => args[0] === mockAgentPath);
+          });
+
+        // Legacy configs without maxAiCredits decode to "" and pass args unchanged.
+        assert.equal(
+          (yield* decodeAcpRegistryAdapterSettings({ agentId: "github-copilot-cli" })).maxAiCredits,
+          "",
+        );
+        assert.equal(
+          (yield* decodeAcpRegistryAdapterSettings({
+            agentId: "github-copilot-cli",
+            maxAiCredits: " 30.5 ",
+          })).maxAiCredits,
+          "30.5",
+        );
+        assert.isTrue(
+          yield* decodeAcpRegistryAdapterSettings({
+            agentId: "github-copilot-cli",
+            maxAiCredits: "29",
+          }).pipe(Effect.isFailure),
+        );
+
+        assert.deepEqual(
+          yield* spawnArgsFor({ agentId: "github-copilot-cli", maxAiCredits: " 30.5 " }, [
+            mockAgentPath,
+          ]),
+          [mockAgentPath, "--max-ai-credits=30.5"],
+        );
+        assert.deepEqual(
+          yield* spawnArgsFor({ agentId: "github-copilot-cli", maxAiCredits: "50" }, [
+            mockAgentPath,
+            "--",
+            "--extra",
+          ]),
+          [mockAgentPath, "--max-ai-credits=50", "--", "--extra"],
+        );
+        assert.deepEqual(yield* spawnArgsFor({ agentId: "github-copilot-cli" }, [mockAgentPath]), [
+          mockAgentPath,
+        ]);
+        assert.deepEqual(
+          yield* spawnArgsFor({ agentId: "devin", maxAiCredits: "50" }, [mockAgentPath]),
+          [mockAgentPath],
+        );
+        assert.deepEqual(
+          yield* spawnArgsFor(
+            {
+              source: "local",
+              commandPath: "copilot",
+              commandArgs: [mockAgentPath],
+              agentId: "github-copilot-cli",
+              maxAiCredits: "50",
+            },
+            [mockAgentPath],
+          ),
+          [mockAgentPath],
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["before", "after"] as const)(
     "reconciles a full prompt echo %s acknowledgment",
     (ordering) =>
