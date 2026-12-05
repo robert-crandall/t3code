@@ -5927,6 +5927,213 @@ describe("AcpRegistryAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "projects nested Copilot subagent task tool calls during active turns and carryover without settling the parent subagent",
+    () =>
+      Effect.gen(function* () {
+        const sessionId = "copilot-nested-task-session";
+        const copilotEvent = (type: string, data: Record<string, unknown>, agentId?: string) => ({
+          type: "emit_inbound" as const,
+          frame: {
+            kind: "notification" as const,
+            method: "github.com/copilot/sessionEvent",
+            params: {
+              sessionId,
+              type,
+              ...(agentId === undefined ? {} : { agentId }),
+              data,
+            },
+          },
+        });
+        const update = (sessionUpdate: Record<string, unknown>) =>
+          claudeFrames.update(sessionId, sessionUpdate);
+        const session = yield* openClaudeReplaySession(
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Copilot", version: "1.0.121" },
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            copilotEvent("assistant.turn_start", {}),
+            update({
+              sessionUpdate: "tool_call",
+              toolCallId: "task-bg-1",
+              title: "Manage PR",
+              kind: "other",
+              status: "completed",
+              rawInput: {
+                agent_type: "general-purpose",
+                prompt: "Manage PR #60",
+                description: "Manage PR",
+                mode: "background",
+              },
+            }),
+            copilotEvent("subagent.started", { toolCallId: "task-bg-1" }, "agent-bg-1"),
+            // Nested task invoked while root turn is still active.
+            update({
+              sessionUpdate: "tool_call",
+              toolCallId: "nested-task-active",
+              title: "Pre-check review",
+              kind: "other",
+              status: "in_progress",
+              rawInput: {
+                agent_type: "code-review:main",
+                prompt: "Review pre-check diff",
+                description: "Pre-check review",
+                mode: "sync",
+              },
+              _meta: { "github.com/copilot": { agentId: "agent-bg-1" } },
+            }),
+            update({
+              sessionUpdate: "tool_call_update",
+              toolCallId: "nested-task-active",
+              status: "completed",
+              rawOutput: { content: "No issues" },
+              _meta: { "github.com/copilot": { agentId: "agent-bg-1" } },
+            }),
+            update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Started background subagent." },
+            }),
+            copilotEvent("assistant.idle", {}),
+            update({ sessionUpdate: "session_info_update", title: "after root settle" }),
+            // Nested task invoked after root turn settles (carryover path).
+            update({
+              sessionUpdate: "tool_call",
+              toolCallId: "nested-task-carryover",
+              title: "Local review of PR #60 fix",
+              kind: "other",
+              status: "in_progress",
+              rawInput: {
+                agent_type: "code-review:main",
+                prompt: "Review PR #60 fix",
+                description: "Local review of PR #60 fix",
+                mode: "sync",
+              },
+              _meta: { "github.com/copilot": { agentId: "agent-bg-1" } },
+            }),
+            copilotEvent(
+              "subagent.started",
+              { toolCallId: "nested-task-carryover" },
+              "agent-nested-1",
+            ),
+            update({ sessionUpdate: "session_info_update", title: "after nested carryover start" }),
+            copilotEvent(
+              "subagent.completed",
+              { toolCallId: "nested-task-carryover" },
+              "agent-nested-1",
+            ),
+            update({
+              sessionUpdate: "tool_call_update",
+              toolCallId: "nested-task-carryover",
+              status: "completed",
+              rawOutput: { content: "Clean" },
+              _meta: { "github.com/copilot": { agentId: "agent-bg-1" } },
+            }),
+            update({
+              sessionUpdate: "session_info_update",
+              title: "after nested carryover complete",
+            }),
+            copilotEvent("subagent.completed", { toolCallId: "task-bg-1" }, "agent-bg-1"),
+            update({ sessionUpdate: "session_info_update", title: "after bg complete" }),
+          ],
+          undefined,
+          false,
+          "github-copilot-cli",
+        );
+
+        yield* session.runtime.startTurn(session.turnInput(1));
+        const settled = yield* session.throughMarker("after root settle");
+        const spawnedSubagent = settled.find(
+          (event) => event.type === "subagent.updated" && event.subagent.status === "running",
+        );
+        assert.isDefined(spawnedSubagent);
+        const childThreadId =
+          spawnedSubagent?.type === "subagent.updated"
+            ? spawnedSubagent.subagent.childThreadId
+            : null;
+        assert.isNotNull(childThreadId);
+        assert.isTrue(
+          settled.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === childThreadId &&
+              event.turnItem.type === "dynamic_tool" &&
+              event.turnItem.status === "completed" &&
+              event.turnItem.title === "Pre-check review",
+          ),
+          "nested task invoked during active root turn must project onto the child thread",
+        );
+
+        const nestedStarted = yield* session.throughMarker("after nested carryover start");
+        assert.isTrue(
+          nestedStarted.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === childThreadId &&
+              event.turnItem.type === "dynamic_tool" &&
+              event.turnItem.status === "running" &&
+              event.turnItem.title === "Local review of PR #60 fix",
+          ),
+          "carryover nested task start must project onto the child thread",
+        );
+
+        const nestedDone = yield* session.throughMarker("after nested carryover complete");
+        assert.isTrue(
+          nestedDone.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === childThreadId &&
+              event.turnItem.type === "dynamic_tool" &&
+              event.turnItem.status === "completed" &&
+              event.turnItem.title === "Local review of PR #60 fix",
+          ),
+          "carryover nested task completion must update the child thread tool item",
+        );
+        assert.isFalse(
+          nestedDone.some(
+            (event) => event.type === "subagent.updated" && event.subagent.status === "completed",
+          ),
+          "completing a nested task must not settle the parent background subagent",
+        );
+
+        const bgDone = yield* session.throughMarker("after bg complete");
+        assert.isTrue(
+          bgDone.some(
+            (event) =>
+              event.type === "subagent.updated" &&
+              event.subagent.childThreadId === childThreadId &&
+              event.subagent.status === "completed",
+          ),
+          "parent background subagent must still settle when its own subagent.completed arrives",
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("preserves carryover child projection across an unrelated failed turn", () =>
     Effect.gen(function* () {
       const sessionId = "copilot-carryover-failed-turn";

@@ -7024,10 +7024,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   update.sessionUpdate === "tool_call" ||
                   update.sessionUpdate === "tool_call_update"
                 ) {
+                  const nativeTaskId =
+                    subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id);
                   for (const event of parseSessionUpdateEvent(notification).events) {
                     if (event._tag !== "ToolCallUpdated") continue;
                     const toolCall = flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall;
-                    if (extractSubagentUpdate(toolCall) !== undefined) continue;
+                    const subagentUpdate = extractSubagentUpdate(toolCall);
+                    if (
+                      subagentUpdate !== undefined &&
+                      (subagentUpdate.nativeTaskId === nativeTaskId ||
+                        subagentUpdate.childSessionId === notification.sessionId)
+                    ) {
+                      continue;
+                    }
                     yield* projectSubagentTool(subagent, notification.sessionId, toolCall);
                   }
                   return;
@@ -7062,13 +7071,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 if (event._tag !== "ToolCallUpdated") continue;
                 const toolCall = flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall;
                 const subagentUpdate = extractSubagentUpdate(toolCall);
-                if (subagentUpdate !== undefined) {
-                  if (
-                    subagentUpdate.nativeTaskId === nativeTaskId ||
-                    subagentUpdate.childSessionId === notification.sessionId
-                  ) {
-                    yield* emitSubagent(context, subagentUpdate);
-                  }
+                if (
+                  subagentUpdate !== undefined &&
+                  (subagentUpdate.nativeTaskId === nativeTaskId ||
+                    subagentUpdate.childSessionId === notification.sessionId)
+                ) {
+                  yield* emitSubagent(context, subagentUpdate);
                   continue;
                 }
                 yield* projectSubagentTool(
