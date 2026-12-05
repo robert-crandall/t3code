@@ -2138,6 +2138,297 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "pins Copilot sessions between assistant.idle and session.idle even if session/prompt cancels",
+    () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate([
+          "after-foreground-idle",
+          "after-subagent-idle",
+          "after-cancelled-prompt",
+        ]);
+        const sessionId = "copilot-session";
+        const sessionEvent = (
+          type: string,
+          data: Record<string, unknown> = {},
+          agentId?: string,
+        ) => ({
+          type: "emit_inbound" as const,
+          frame: {
+            kind: "notification" as const,
+            method: "github.com/copilot/sessionEvent",
+            params: {
+              sessionId,
+              type,
+              ...(agentId === undefined ? {} : { agentId }),
+              data,
+            },
+          },
+        });
+        const update = (sessionUpdate: Record<string, unknown>) =>
+          claudeFrames.update(sessionId, sessionUpdate);
+        const session = yield* openClaudeReplaySession(
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Copilot", version: "1.0.121" },
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            update({
+              sessionUpdate: "tool_call",
+              toolCallId: "shell-1",
+              title: "sleep 120",
+              kind: "execute",
+              status: "completed",
+              rawInput: { command: "sleep 120", mode: "async", detach: false },
+            }),
+            update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Running in background." },
+            }),
+            sessionEvent("assistant.idle"),
+            update({ sessionUpdate: "session_info_update", title: "after foreground idle" }),
+            // Subagent session.idle must not clear the root session's pending work.
+            {
+              ...sessionEvent("session.idle", { mode: "interactive" }, "subagent-1"),
+              label: "after-foreground-idle",
+            },
+            update({ sessionUpdate: "session_info_update", title: "after subagent session idle" }),
+            // Cancelling session/prompt leaves attached async shells alive until root session.idle.
+            {
+              type: "emit_inbound",
+              label: "after-subagent-idle",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "cancelled" },
+              },
+            },
+            update({ sessionUpdate: "session_info_update", title: "after cancelled prompt" }),
+            // Shell finishes, wakes the root, and finally emits root session.idle.
+            {
+              ...sessionEvent("assistant.turn_start"),
+              label: "after-cancelled-prompt",
+            },
+            update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Shell finished." },
+            }),
+            sessionEvent("assistant.idle"),
+            sessionEvent("session.idle", { mode: "interactive" }),
+            update({ sessionUpdate: "session_info_update", title: "after root session idle" }),
+          ],
+          gate,
+          true,
+          "github-copilot-cli",
+        );
+
+        yield* session.runtime.startTurn(session.turnInput(1));
+        const foreground = yield* session.throughMarker("after foreground idle");
+        assert.isDefined(foreground.find((event) => event.type === "turn.terminal"));
+        assert.isTrue(
+          yield* session.runtime.hasPendingBackgroundWork!,
+          "attached background shell keeps session pinned after assistant.idle",
+        );
+
+        gate.release("after-foreground-idle");
+        yield* session.throughMarker("after subagent session idle");
+        assert.isTrue(
+          yield* session.runtime.hasPendingBackgroundWork!,
+          "subagent session.idle must not clear root pending work",
+        );
+
+        gate.release("after-subagent-idle");
+        yield* session.throughMarker("after cancelled prompt");
+        assert.isTrue(
+          yield* session.runtime.hasPendingBackgroundWork!,
+          "cancelled session/prompt must keep session pinned until root session.idle",
+        );
+
+        gate.release("after-cancelled-prompt");
+        yield* session.throughMarker("after root session idle");
+        assert.isAbove(session.offers.length, 0);
+        yield* session.runtime.startTurn(session.turnInput(2, { continuation: true }));
+        const continuation = yield* session.until((event) => event.type === "turn.terminal");
+        assert.include(JSON.stringify(continuation), "Shell finished.");
+        assert.isFalse(
+          yield* session.runtime.hasPendingBackgroundWork!,
+          "root session.idle clears pending work once the wake turn drains",
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "clears Copilot pending work on aborted session.idle without settling the turn as completed",
+    () =>
+      Effect.gen(function* () {
+        const sessionId = "copilot-session";
+        const sessionEvent = (type: string, data: Record<string, unknown> = {}) => ({
+          type: "emit_inbound" as const,
+          frame: {
+            kind: "notification" as const,
+            method: "github.com/copilot/sessionEvent",
+            params: { sessionId, type, data },
+          },
+        });
+        const session = yield* openClaudeReplaySession(
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Copilot", version: "1.0.121" },
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            sessionEvent("assistant.idle", { aborted: true }),
+            sessionEvent("session.idle", { aborted: true, mode: "interactive" }),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "cancelled" },
+              },
+            },
+          ],
+          undefined,
+          true,
+          "github-copilot-cli",
+        );
+
+        yield* session.runtime.startTurn(session.turnInput(1));
+        const events = yield* session.until((event) => event.type === "turn.terminal");
+        const terminal = events.find((event) => event.type === "turn.terminal");
+        assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "cancelled");
+        assert.isFalse(
+          yield* session.runtime.hasPendingBackgroundWork!,
+          "aborted session.idle clears pending work when no attached shell survived",
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("settles an aborted Copilot wake turn once session.idle marks the root quiescent", () =>
+    Effect.gen(function* () {
+      const sessionId = "copilot-session";
+      const sessionEvent = (type: string, data: Record<string, unknown> = {}) => ({
+        type: "emit_inbound" as const,
+        frame: {
+          kind: "notification" as const,
+          method: "github.com/copilot/sessionEvent",
+          params: { sessionId, type, data },
+        },
+      });
+      const update = (sessionUpdate: Record<string, unknown>) =>
+        claudeFrames.update(sessionId, sessionUpdate);
+      const session = yield* openClaudeReplaySession(
+        [
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "initialize", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "initialize",
+              result: {
+                protocolVersion: 1,
+                agentInfo: { name: "Copilot", version: "1.0.121" },
+                agentCapabilities: { loadSession: true },
+                authMethods: [],
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/new", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: { kind: "response", method: "session/new", result: { sessionId } },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          sessionEvent("assistant.turn_start"),
+          sessionEvent("assistant.idle"),
+          update({ sessionUpdate: "session_info_update", title: "after turn 1" }),
+          // Background wake streams a chunk, then aborts before a clean assistant.idle.
+          sessionEvent("assistant.turn_start"),
+          update({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Partial wake" },
+          }),
+          sessionEvent("assistant.idle", { aborted: true }),
+          sessionEvent("session.idle", { aborted: true, mode: "interactive" }),
+          update({ sessionUpdate: "session_info_update", title: "after aborted wake" }),
+        ],
+        undefined,
+        true,
+        "github-copilot-cli",
+      );
+
+      yield* session.runtime.startTurn(session.turnInput(1));
+      yield* session.throughMarker("after turn 1");
+      yield* session.throughMarker("after aborted wake");
+      assert.isAbove(session.offers.length, 0);
+
+      yield* session.runtime.startTurn(session.turnInput(2, { continuation: true }));
+      const continuation = yield* session.until((event) => event.type === "turn.terminal");
+      assert.include(JSON.stringify(continuation), "Partial wake");
+      assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   // Copilot wakes its root agent when a background subagent finishes, after the run settled.
   it.effect("does not drop Copilot's root reply when a finished background agent wakes it", () =>
     Effect.gen(function* () {

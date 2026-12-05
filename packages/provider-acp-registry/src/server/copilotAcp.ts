@@ -24,6 +24,7 @@ export const copilotClientCapabilitiesMeta = {
       "session.compaction_complete",
       "assistant.turn_start",
       "assistant.idle",
+      "session.idle",
       "tool.execution_start",
     ],
   },
@@ -192,6 +193,12 @@ export function makeCopilotSubagentRouting() {
               sessionId: event.sessionId,
               state: event.type === "assistant.idle" ? "idle" : "running",
             });
+          }
+          // session.idle fires once the whole session (including attached shells) is quiescent,
+          // including after an aborted turn when no background work survived.
+          case "session.idle": {
+            if (event.agentId !== undefined) return Effect.void;
+            return context.reportSessionIdle(event.sessionId);
           }
           default:
             return Effect.void;

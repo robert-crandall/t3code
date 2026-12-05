@@ -326,6 +326,10 @@ export interface AcpAdapterV2ExtensionContext {
     readonly sessionId: string;
     readonly state: "running" | "idle";
   }) => Effect.Effect<void>;
+  /**
+   * Signals that the session and all attached background work are quiescent.
+   */
+  readonly reportSessionIdle: (sessionId: string) => Effect.Effect<void>;
   readonly requestUserInput: (
     input: AcpAdapterV2UserInputRequest,
     requestContext: EffectAcpProtocol.AcpRequestContext,
@@ -2689,6 +2693,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         > | null = null;
         // The root's last reportForegroundWork state; undefined until the agent reports one.
         let rootForegroundWork: "running" | "idle" | undefined;
+        // True after root foreground activity until reportSessionIdle (or a clean latest prompt
+        // end when the agent never emits session idle), so attached shells pin the session.
+        let rootSessionWorkPending = false;
+        let latestPromptTurn: ActiveAcpTurn | null = null;
         const agentRequests = new Set<object>();
         const nativeChildren = new Map<string, AcpNativeChildSession>();
         const extractSubagentUpdate = (tool: AcpToolCallState) =>
@@ -2770,6 +2778,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
           agentWork = null;
           rootForegroundWork = undefined;
+          rootSessionWorkPending = false;
+          latestPromptTurn = null;
           agentRequests.clear();
           nativeChildren.clear();
           yield* Ref.set(activeSessionSetup, setup);
@@ -8738,6 +8748,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     if (yield* Ref.get(stoppedRunQuarantine)) return;
                     if ((yield* Ref.get(activeSessionId)) === notice.sessionId) {
                       rootForegroundWork = notice.state;
+                      if (notice.state === "running") {
+                        rootSessionWorkPending = true;
+                      }
                     }
                     const context = yield* Ref.get(activeTurn);
                     if (
@@ -8752,6 +8765,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     } else if (context.workAccepted) {
                       yield* Deferred.succeed(context.foregroundIdle, undefined);
                       yield* finalizeTurn(context, "completed");
+                    }
+                  }),
+                ).pipe(Effect.asVoid),
+              reportSessionIdle: (sessionId) =>
+                runRuntimeCallbackAtGeneration(
+                  handlerGeneration,
+                  Effect.gen(function* () {
+                    if (yield* Ref.get(stoppedRunQuarantine)) return;
+                    if ((yield* Ref.get(activeSessionId)) !== sessionId) return;
+                    rootSessionWorkPending = false;
+                    if (rootForegroundWork !== undefined) {
+                      rootForegroundWork = "idle";
                     }
                   }),
                 ).pipe(Effect.asVoid),
@@ -9680,6 +9705,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* Ref.set(runningBackgroundTaskIds, new Set());
               yield* Ref.set(detachedBackgroundCommands, new Map());
               yield* Ref.set(midTurnUnreportedCompletedTaskIds, new Set());
+              rootForegroundWork = undefined;
+              rootSessionWorkPending = false;
+              latestPromptTurn = null;
               const previousCarryover = yield* Ref.getAndSet(carryoverSubagents, null);
               if (previousCarryover !== null) {
                 yield* Effect.forEach(previousCarryover.subagents, stopSubagentTranscriptFollower, {
@@ -10458,6 +10486,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     result.stopReason !== "refusal" &&
                     result.stopReason !== "error"
                   ) {
+                    if (
+                      !superseded() &&
+                      latestPromptTurn === context &&
+                      (yield* Ref.get(activeSessionId)) === context.nativeThreadId
+                    ) {
+                      rootSessionWorkPending = false;
+                    }
                     const promptParts = settle.promptParts;
                     yield* Ref.update(promptInstructionStates, (current) => {
                       if (promptParts?.instructionState === undefined) return current;
@@ -10632,6 +10667,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   // never pending ones; any other failure means its process or pipe is gone.
                   const agentAnswered =
                     Result.isSuccess(error) && error.success._tag === "AcpRequestError";
+                  if (
+                    !agentAnswered &&
+                    latestPromptTurn === context &&
+                    (yield* Ref.get(activeSessionId)) === context.nativeThreadId
+                  ) {
+                    rootSessionWorkPending = false;
+                  }
                   if (!interrupted) {
                     yield* terminalizeOpenForegroundTools(context, "failed", {
                       unstartedOnly: agentAnswered,
@@ -10896,6 +10938,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
                 yield* Ref.set(activeTurn, context);
                 yield* Ref.set(stoppedRunQuarantine, false);
+                if (!isContinuationTurn) {
+                  latestPromptTurn = context;
+                }
                 const runningTurn = providerTurnPayload(context, "running", null);
                 yield* emitProviderEvent({
                   type: "provider_turn.updated",
@@ -11230,6 +11275,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     ).pipe(Effect.forkIn(sessionScope));
                   }
                   const releasedForSteer = context.foregroundIdle;
+                  latestPromptTurn = context;
                   yield* followPrompt(
                     context,
                     (superseded) =>
@@ -11351,6 +11397,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               agentRequests.size > 0)
           )
             return true;
+          if (rootSessionWorkPending) return true;
           if ((yield* Ref.get(wakeBuffer)).length > 0) return true;
           if ((yield* Ref.get(midTurnUnreportedCompletedTaskIds)).size > 0) return true;
           if (yield* Ref.get(continuationRequested)) return true;
