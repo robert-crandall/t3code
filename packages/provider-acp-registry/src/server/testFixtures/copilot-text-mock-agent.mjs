@@ -16,6 +16,7 @@ log({
     argv: process.argv.slice(2),
     cwd: process.cwd(),
     copilotHome: process.env.COPILOT_HOME ?? null,
+    allowProcessSpawn: process.env.COPILOT_ALLOW_PROCESS_SPAWN ?? null,
     copiedConfig: NodeFS.existsSync(configPath) ? NodeFS.readFileSync(configPath, "utf8") : null,
     strippedPresent: ["COPILOT_ALLOW_ALL", "COPILOT_CUSTOM_INSTRUCTIONS_DIRS"].filter(
       (name) => process.env[name] !== undefined,
