@@ -1904,8 +1904,8 @@ function ScheduledTaskEditorForm({
                     </T>
                   ) : (
                     <T>
-                      Tag threads this task creates with background so they stay hidden from the
-                      sidebar until you show background threads.
+                      Tag threads this task creates with background so devices filtering that tag
+                      hide them from the sidebar.
                     </T>
                   )}
                 </p>

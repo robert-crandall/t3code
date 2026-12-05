@@ -212,18 +212,28 @@ it.effect(
       });
       expect(foreground.background).toBe(false);
 
-      // Replay of clientRequestId without background preserves current stored value.
+      // Replaying an earlier create that omitted background preserves a later background: true edit.
+      const unbound = yield* mcp.scheduleTask(threadCaller, {
+        prompt: "Check CI on replay",
+        schedule: { type: "interval", everyMs: 60_000 },
+        bindToCurrentThread: false,
+        clientRequestId: "bg-replay-preserve",
+      });
+      expect(unbound.background).toBe(false);
+      expect(unbound.boundThreadId).toBeNull();
       const edited = yield* mcp.updateScheduledTask(threadCaller, {
-        scheduledTaskId: created.scheduledTaskId,
+        scheduledTaskId: unbound.scheduledTaskId,
         background: true,
       });
       expect(edited.background).toBe(true);
       const replayed = yield* mcp.scheduleTask(threadCaller, {
-        prompt: "Check CI silently",
+        prompt: "Check CI on replay",
         schedule: { type: "interval", everyMs: 60_000 },
-        clientRequestId: "bg-create-1",
+        bindToCurrentThread: false,
+        clientRequestId: "bg-replay-preserve",
       });
       expect(replayed.background).toBe(true);
+      expect(replayed.boundThreadId).toBeNull();
     }).pipe(Effect.provide(fullLayer));
   },
 );
