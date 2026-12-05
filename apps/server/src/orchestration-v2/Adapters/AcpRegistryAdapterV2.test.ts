@@ -2817,6 +2817,261 @@ describe("AcpRegistryAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "does not let a delayed session/prompt callback clear pending work from a newer background wake",
+    () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["after-wake-foreground-idle", "after-delayed-prompt"]);
+        const sessionId = "copilot-session";
+        const sessionEvent = (type: string, data: Record<string, unknown> = {}) => ({
+          type: "emit_inbound" as const,
+          frame: {
+            kind: "notification" as const,
+            method: "github.com/copilot/sessionEvent",
+            params: { sessionId, type, data },
+          },
+        });
+        const update = (sessionUpdate: Record<string, unknown>) =>
+          claudeFrames.update(sessionId, sessionUpdate);
+        const session = yield* openClaudeReplaySession(
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Copilot", version: "1.0.121" },
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            sessionEvent("assistant.idle"),
+            update({ sessionUpdate: "session_info_update", title: "after turn 1" }),
+            // Newer background wake starts another attached shell and becomes foreground-idle
+            // before turn 1's session/prompt callback settles.
+            sessionEvent("assistant.turn_start"),
+            update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Wake started another shell." },
+            }),
+            sessionEvent("assistant.idle"),
+            update({ sessionUpdate: "session_info_update", title: "after wake foreground idle" }),
+            {
+              type: "emit_inbound",
+              label: "after-wake-foreground-idle",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "end_turn" },
+              },
+            },
+            {
+              ...sessionEvent("session.idle", { mode: "interactive" }),
+              label: "after-delayed-prompt",
+            },
+            update({ sessionUpdate: "session_info_update", title: "after root session idle" }),
+          ],
+          gate,
+          true,
+          "github-copilot-cli",
+        );
+
+        yield* session.runtime.startTurn(session.turnInput(1));
+        yield* session.throughMarker("after turn 1");
+        yield* session.throughMarker("after wake foreground idle");
+        assert.isAbove(session.offers.length, 0);
+
+        yield* session.runtime.startTurn(session.turnInput(2, { continuation: true }));
+        const continuation = yield* session.until((event) => event.type === "turn.terminal");
+        assert.include(JSON.stringify(continuation), "Wake started another shell.");
+        assert.isTrue(yield* session.runtime.hasPendingBackgroundWork!);
+
+        gate.release("after-wake-foreground-idle");
+        yield* Queue.take(session.promptSettled);
+        assert.isTrue(
+          yield* session.runtime.hasPendingBackgroundWork!,
+          "delayed session/prompt callback must not clear pending work from a newer background wake",
+        );
+
+        gate.release("after-delayed-prompt");
+        yield* session.throughMarker("after root session idle");
+        assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "clears Copilot pending work on a post-wake lost-session prompt error and restarts cleanly",
+    () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["after-wake-foreground-idle"]);
+        const sessionId = "copilot-session";
+        const sessionEvent = (type: string, data: Record<string, unknown> = {}) => ({
+          type: "emit_inbound" as const,
+          frame: {
+            kind: "notification" as const,
+            method: "github.com/copilot/sessionEvent",
+            params: { sessionId, type, data },
+          },
+        });
+        const update = (sessionUpdate: Record<string, unknown>) =>
+          claudeFrames.update(sessionId, sessionUpdate);
+        const session = yield* openClaudeReplaySession(
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Copilot", version: "1.0.121" },
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            sessionEvent("assistant.idle"),
+            update({ sessionUpdate: "session_info_update", title: "after turn 1" }),
+            sessionEvent("assistant.turn_start"),
+            update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Background wake before lost session." },
+            }),
+            sessionEvent("assistant.idle"),
+            update({ sessionUpdate: "session_info_update", title: "after wake foreground idle" }),
+            {
+              type: "emit_inbound",
+              label: "after-wake-foreground-idle",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                error: {
+                  code: -32603,
+                  message:
+                    "Request session.send failed with message: session event delivery failed: session not found: copilot-session",
+                },
+              },
+            },
+          ],
+          gate,
+          true,
+          "github-copilot-cli",
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Copilot", version: "1.0.121" },
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/new",
+                result: { sessionId: "restarted" },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/load", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/load", result: {} },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            sessionEvent("assistant.idle"),
+            sessionEvent("session.idle", { mode: "interactive" }),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "end_turn" },
+              },
+            },
+          ],
+        );
+
+        yield* session.runtime.startTurn(session.turnInput(1));
+        yield* session.throughMarker("after turn 1");
+        yield* session.throughMarker("after wake foreground idle");
+        yield* session.runtime.startTurn(session.turnInput(2, { continuation: true }));
+        yield* session.until((event) => event.type === "turn.terminal");
+        assert.isTrue(yield* session.runtime.hasPendingBackgroundWork!);
+
+        gate.release("after-wake-foreground-idle");
+        yield* Queue.take(session.promptSettled);
+        assert.isFalse(
+          yield* session.runtime.hasPendingBackgroundWork!,
+          "post-wake lost-session prompt error must clear pending work",
+        );
+
+        yield* session.runtime.startTurn(session.turnInput(3));
+        const turn3 = yield* session.until((event) => event.type === "turn.terminal");
+        const terminal3 = turn3.findLast((event) => event.type === "turn.terminal");
+        assert.equal(terminal3?.type === "turn.terminal" ? terminal3.runOrdinal : null, 3);
+        assert.equal(terminal3?.type === "turn.terminal" ? terminal3.status : null, "completed");
+        assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   // Copilot wakes its root agent when a background subagent finishes, after the run settled.
   it.effect("does not drop Copilot's root reply when a finished background agent wakes it", () =>
     Effect.gen(function* () {

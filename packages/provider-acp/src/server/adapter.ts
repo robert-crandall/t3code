@@ -2696,11 +2696,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         // True after root foreground activity until reportSessionIdle (or a clean latest prompt
         // end when the agent never emits session idle), so attached shells pin the session.
         let rootSessionWorkPending = false;
-        let latestPromptTurn: ActiveAcpTurn | null = null;
+        let rootActivityGeneration = 0;
         const resetRootSessionWork = () => {
           rootForegroundWork = undefined;
           rootSessionWorkPending = false;
-          latestPromptTurn = null;
+          rootActivityGeneration += 1;
         };
         const agentRequests = new Set<object>();
         const nativeChildren = new Map<string, AcpNativeChildSession>();
@@ -8751,20 +8751,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   handlerGeneration,
                   Effect.gen(function* () {
                     if (yield* Ref.get(stoppedRunQuarantine)) return;
+                    const context = yield* Ref.get(activeTurn);
+                    const matchesActiveTurn =
+                      context !== null &&
+                      !context.finalized &&
+                      !context.interrupted &&
+                      context.nativeThreadId === notice.sessionId;
                     if ((yield* Ref.get(activeSessionId)) === notice.sessionId) {
                       rootForegroundWork = notice.state;
                       if (notice.state === "running") {
+                        if (!matchesActiveTurn) {
+                          rootActivityGeneration += 1;
+                        }
                         rootSessionWorkPending = true;
                       }
                     }
-                    const context = yield* Ref.get(activeTurn);
-                    if (
-                      context === null ||
-                      context.finalized ||
-                      context.interrupted ||
-                      context.nativeThreadId !== notice.sessionId
-                    )
-                      return;
+                    if (!matchesActiveTurn) return;
                     if (notice.state === "running") {
                       context.workAccepted = true;
                     } else if (context.workAccepted) {
@@ -10440,6 +10442,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>,
           settle: {
             readonly generation: number;
+            readonly activityGeneration: number;
             readonly checkPromptOutcome:
               | Effect.Success<ReturnType<NonNullable<AcpAdapterV2Flavor["watchPromptOutcome"]>>>
               | undefined;
@@ -10504,7 +10507,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ) {
                     if (
                       !superseded() &&
-                      latestPromptTurn === context &&
+                      rootActivityGeneration === settle.activityGeneration &&
                       (yield* Ref.get(activeSessionId)) === context.nativeThreadId
                     ) {
                       rootSessionWorkPending = false;
@@ -10672,7 +10675,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   if (
                     !superseded() &&
                     (!agentAnswered || restartAfterPromptError) &&
-                    latestPromptTurn === context &&
                     (yield* Ref.get(activeSessionId)) === context.nativeThreadId
                   ) {
                     rootSessionWorkPending = false;
@@ -10941,7 +10943,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               lastProgressAt: 0,
               inactivityWatchdog: undefined,
             };
-            yield* runtimeCallbackPermit.withPermit(
+            const promptActivityGeneration = yield* runtimeCallbackPermit.withPermit(
               Effect.gen(function* () {
                 const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
                 let rehydratedCarryoverSubagents: ReadonlyArray<ActiveAcpSubagent> = [];
@@ -10959,9 +10961,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
                 yield* Ref.set(activeTurn, context);
                 yield* Ref.set(stoppedRunQuarantine, false);
-                if (!isContinuationTurn) {
-                  latestPromptTurn = context;
-                }
+                const activityGeneration = ++rootActivityGeneration;
                 const runningTurn = providerTurnPayload(context, "running", null);
                 yield* emitProviderEvent({
                   type: "provider_turn.updated",
@@ -11033,6 +11033,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     yield* emitCarryoverSubagentSnapshot(subagent);
                   }
                 }
+                return activityGeneration;
               }),
             );
             // Retain projected terminals during wake drain so monotonic guards reject replayed spawns.
@@ -11168,6 +11169,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     ),
               {
                 generation: promptGeneration,
+                activityGeneration: promptActivityGeneration,
                 checkPromptOutcome,
                 promptParts,
                 appContext: initialAppContext,
@@ -11299,7 +11301,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     ).pipe(Effect.forkIn(sessionScope));
                   }
                   const releasedForSteer = context.foregroundIdle;
-                  latestPromptTurn = context;
+                  const steerActivityGeneration = ++rootActivityGeneration;
                   yield* followPrompt(
                     context,
                     (superseded) =>
@@ -11314,6 +11316,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       ),
                     {
                       generation,
+                      activityGeneration: steerActivityGeneration,
                       checkPromptOutcome,
                       promptParts: null,
                       appContext: steerAppContext,
