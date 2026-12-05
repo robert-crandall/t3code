@@ -2813,6 +2813,7 @@ describe("AcpRegistryAdapterV2", () => {
         const terminal2 = turn2.findLast((event) => event.type === "turn.terminal");
         assert.equal(terminal2?.type === "turn.terminal" ? terminal2.runOrdinal : null, 2);
         assert.equal(terminal2?.type === "turn.terminal" ? terminal2.status : null, "completed");
+        yield* Queue.take(session.promptSettled);
         assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
       }).pipe(Effect.provide(layerTest)),
   );
@@ -3068,6 +3069,165 @@ describe("AcpRegistryAdapterV2", () => {
         const terminal3 = turn3.findLast((event) => event.type === "turn.terminal");
         assert.equal(terminal3?.type === "turn.terminal" ? terminal3.runOrdinal : null, 3);
         assert.equal(terminal3?.type === "turn.terminal" ? terminal3.status : null, "completed");
+        yield* Queue.take(session.promptSettled);
+        assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "fails an active Copilot wake continuation on a lost-session prompt error so the next turn restarts cleanly",
+    () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["after-continuation-started"]);
+        const sessionId = "copilot-session";
+        const sessionEvent = (type: string, data: Record<string, unknown> = {}) => ({
+          type: "emit_inbound" as const,
+          frame: {
+            kind: "notification" as const,
+            method: "github.com/copilot/sessionEvent",
+            params: { sessionId, type, data },
+          },
+        });
+        const update = (sessionUpdate: Record<string, unknown>) =>
+          claudeFrames.update(sessionId, sessionUpdate);
+        const session = yield* openClaudeReplaySession(
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Copilot", version: "1.0.121" },
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            sessionEvent("assistant.idle"),
+            update({ sessionUpdate: "session_info_update", title: "after turn 1" }),
+            // Background wake starts and triggers an active continuation turn that never receives idle.
+            sessionEvent("assistant.turn_start"),
+            update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "In-flight wake before lost session." },
+            }),
+            update({ sessionUpdate: "session_info_update", title: "after wake chunk" }),
+            {
+              type: "emit_inbound",
+              label: "after-continuation-started",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                error: {
+                  code: -32603,
+                  message:
+                    "Request session.send failed with message: session event delivery failed: session not found: copilot-session",
+                },
+              },
+            },
+          ],
+          gate,
+          true,
+          "github-copilot-cli",
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Copilot", version: "1.0.121" },
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/new",
+                result: { sessionId: "restarted" },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/load", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/load", result: {} },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            sessionEvent("assistant.idle"),
+            sessionEvent("session.idle", { mode: "interactive" }),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "end_turn" },
+              },
+            },
+          ],
+        );
+
+        yield* session.runtime.startTurn(session.turnInput(1));
+        yield* session.throughMarker("after turn 1");
+        yield* session.throughMarker("after wake chunk");
+
+        yield* session.runtime.startTurn(session.turnInput(2, { continuation: true }));
+        yield* session.until(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "running",
+        );
+
+        gate.release("after-continuation-started");
+        yield* Queue.take(session.promptSettled);
+        const turn2 = yield* session.until((event) => event.type === "turn.terminal");
+        const terminal2 = turn2.findLast((event) => event.type === "turn.terminal");
+        assert.equal(terminal2?.type === "turn.terminal" ? terminal2.runOrdinal : null, 2);
+        assert.equal(terminal2?.type === "turn.terminal" ? terminal2.status : null, "failed");
+        assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+
+        yield* session.runtime.startTurn(session.turnInput(3));
+        const turn3 = yield* session.until((event) => event.type === "turn.terminal");
+        const terminal3 = turn3.findLast((event) => event.type === "turn.terminal");
+        assert.equal(terminal3?.type === "turn.terminal" ? terminal3.runOrdinal : null, 3);
+        assert.equal(terminal3?.type === "turn.terminal" ? terminal3.status : null, "completed");
+        yield* Queue.take(session.promptSettled);
         assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
       }).pipe(Effect.provide(layerTest)),
   );

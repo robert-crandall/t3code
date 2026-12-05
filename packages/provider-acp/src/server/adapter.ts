@@ -10672,15 +10672,39 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     Result.isSuccess(error) && error.success._tag === "AcpRequestError";
                   const restartAfterPromptError =
                     flavor.restartRuntimeAfterPromptError?.(failure) === true;
+                  const activeSessionMatches =
+                    (yield* Ref.get(activeSessionId)) === context.nativeThreadId;
+                  const promptFailure = () =>
+                    flavor.promptFailure?.(failure) ??
+                    makeProviderFailure({ cause: failure, class: "provider_error" });
                   if (
                     !superseded() &&
                     (!agentAnswered || restartAfterPromptError) &&
-                    (yield* Ref.get(activeSessionId)) === context.nativeThreadId
+                    activeSessionMatches
                   ) {
-                    rootSessionWorkPending = false;
+                    resetRootSessionWork();
                   }
-                  if (!superseded() && !context.interrupted && restartAfterPromptError) {
+                  if (!superseded() && restartAfterPromptError) {
                     yield* Ref.set(runtimeRestartRequired, true);
+                    const held =
+                      context.finalized && activeSessionMatches ? yield* Ref.get(activeTurn) : null;
+                    if (
+                      held !== null &&
+                      held !== context &&
+                      !held.finalized &&
+                      held.promptSettled &&
+                      held.nativeThreadId === context.nativeThreadId
+                    ) {
+                      yield* cancelPendingRuntimeRequests();
+                      if (!held.interrupted) {
+                        yield* terminalizeOpenForegroundTools(held, "failed");
+                      }
+                      yield* finalizeTurn(
+                        held,
+                        held.interrupted ? "interrupted" : "failed",
+                        promptFailure(),
+                      );
+                    }
                   }
                   if (context.finalized || superseded()) return;
                   // Native close rejects prompts cancelled before insertion with -32800.
@@ -10691,7 +10715,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       error.success._tag === "AcpRequestError" &&
                       error.success.code === -32800);
                   // A resumed prompt stands in for an outcome failure, which always restarts.
-                  if (!interrupted && (context.outcomeResumed || restartAfterPromptError)) {
+                  if (!interrupted && context.outcomeResumed) {
                     yield* Ref.set(runtimeRestartRequired, true);
                   }
                   if (!interrupted) {
@@ -10702,11 +10726,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* finalizeTurn(
                     context,
                     interrupted ? "interrupted" : "failed",
-                    flavor.promptFailure?.(failure) ??
-                      makeProviderFailure({
-                        cause: failure,
-                        class: "provider_error",
-                      }),
+                    promptFailure(),
                   ).pipe(
                     Effect.andThen(
                       Effect.logWarning("orchestration-v2.acp-prompt-failed", {
