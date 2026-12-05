@@ -6008,6 +6008,16 @@ describe("AcpRegistryAdapterV2", () => {
               },
               _meta: { "github.com/copilot": { agentId: "agent-bg-1" } },
             }),
+            copilotEvent(
+              "subagent.started",
+              { toolCallId: "nested-task-active" },
+              "agent-nested-active",
+            ),
+            copilotEvent(
+              "subagent.completed",
+              { toolCallId: "nested-task-active" },
+              "agent-nested-active",
+            ),
             update({
               sessionUpdate: "tool_call_update",
               toolCallId: "nested-task-active",
@@ -6087,6 +6097,12 @@ describe("AcpRegistryAdapterV2", () => {
               event.turnItem.title === "Pre-check review",
           ),
           "nested task invoked during active root turn must project onto the child thread",
+        );
+        assert.isFalse(
+          settled.some(
+            (event) => event.type === "subagent.updated" && event.subagent.status === "completed",
+          ),
+          "completing a nested task during the active turn must not settle the parent subagent",
         );
 
         const nestedStarted = yield* session.throughMarker("after nested carryover start");
