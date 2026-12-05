@@ -254,6 +254,7 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
   };
   const instanceId = ProviderInstanceId.make("claude-lifecycle");
   const outgoing = yield* Queue.unbounded<unknown>();
+  const promptSettled = yield* Queue.unbounded<void>();
   let onTermination: NonNullable<
     AcpSessionRuntime.AcpSessionRuntimeOptions["onTermination"]
   > = () => Effect.die("Runtime has not started");
@@ -285,7 +286,15 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
               ? Queue.offer(outgoing, JSON.parse(event.payload)).pipe(Effect.asVoid)
               : Effect.void,
         },
-      });
+      }).pipe(
+        Effect.map((runtime) => ({
+          ...runtime,
+          prompt: (...args: Parameters<typeof runtime.prompt>) =>
+            runtime
+              .prompt(...args)
+              .pipe(Effect.ensuring(Queue.offer(promptSettled, undefined).pipe(Effect.asVoid))),
+        })),
+      );
     },
   };
   const adapter = yield* makeAcpRegistryAdapterV2(adapterOptions).pipe(
@@ -395,6 +404,7 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
     offers,
     offered,
     outgoing,
+    promptSettled,
     terminate: () =>
       onTermination(
         new EffectAcpErrors.AcpTransportError({
@@ -2145,6 +2155,7 @@ describe("AcpRegistryAdapterV2", () => {
         const gate = makeProviderReplayGate([
           "after-foreground-idle",
           "after-subagent-idle",
+          "after-cancelled-prompt-settled",
           "after-cancelled-prompt",
         ]);
         const sessionId = "copilot-session";
@@ -2229,7 +2240,10 @@ describe("AcpRegistryAdapterV2", () => {
                 result: { stopReason: "cancelled" },
               },
             },
-            update({ sessionUpdate: "session_info_update", title: "after cancelled prompt" }),
+            {
+              ...update({ sessionUpdate: "session_info_update", title: "after cancelled prompt" }),
+              label: "after-cancelled-prompt-settled",
+            },
             // Shell finishes, wakes the root, and finally emits root session.idle.
             {
               ...sessionEvent("assistant.turn_start"),
@@ -2264,6 +2278,8 @@ describe("AcpRegistryAdapterV2", () => {
         );
 
         gate.release("after-subagent-idle");
+        yield* Queue.take(session.promptSettled);
+        gate.release("after-cancelled-prompt-settled");
         yield* session.throughMarker("after cancelled prompt");
         assert.isTrue(
           yield* session.runtime.hasPendingBackgroundWork!,
@@ -2427,6 +2443,160 @@ describe("AcpRegistryAdapterV2", () => {
       assert.include(JSON.stringify(continuation), "Partial wake");
       assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "finalizes an active Copilot continuation turn when an aborted wake emits session.idle",
+    () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["after-continuation-started"]);
+        const sessionId = "copilot-session";
+        const sessionEvent = (type: string, data: Record<string, unknown> = {}) => ({
+          type: "emit_inbound" as const,
+          frame: {
+            kind: "notification" as const,
+            method: "github.com/copilot/sessionEvent",
+            params: { sessionId, type, data },
+          },
+        });
+        const update = (sessionUpdate: Record<string, unknown>) =>
+          claudeFrames.update(sessionId, sessionUpdate);
+        const session = yield* openClaudeReplaySession(
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Copilot", version: "1.0.121" },
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            sessionEvent("assistant.idle"),
+            update({ sessionUpdate: "session_info_update", title: "after turn 1" }),
+            // Background wake starts and triggers continuation while still running.
+            sessionEvent("assistant.turn_start"),
+            update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Live partial wake" },
+            }),
+            update({ sessionUpdate: "session_info_update", title: "after wake chunk" }),
+            // Wake then aborts after the continuation turn is already active.
+            {
+              ...sessionEvent("assistant.idle", { aborted: true }),
+              label: "after-continuation-started",
+            },
+            sessionEvent("session.idle", { aborted: true, mode: "interactive" }),
+          ],
+          gate,
+          true,
+          "github-copilot-cli",
+        );
+
+        yield* session.runtime.startTurn(session.turnInput(1));
+        yield* session.throughMarker("after turn 1");
+        yield* session.throughMarker("after wake chunk");
+        assert.isAbove(session.offers.length, 0);
+
+        yield* session.runtime.startTurn(session.turnInput(2, { continuation: true }));
+        yield* session.until(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "running",
+        );
+        gate.release("after-continuation-started");
+
+        const continuation = yield* session.until((event) => event.type === "turn.terminal");
+        assert.include(JSON.stringify(continuation), "Live partial wake");
+        assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "clears Copilot pending work if the runtime terminates after assistant.idle before session.idle",
+    () =>
+      Effect.gen(function* () {
+        const sessionId = "copilot-session";
+        const sessionEvent = (type: string, data: Record<string, unknown> = {}) => ({
+          type: "emit_inbound" as const,
+          frame: {
+            kind: "notification" as const,
+            method: "github.com/copilot/sessionEvent",
+            params: { sessionId, type, data },
+          },
+        });
+        const update = (sessionUpdate: Record<string, unknown>) =>
+          claudeFrames.update(sessionId, sessionUpdate);
+        const session = yield* openClaudeReplaySession(
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Copilot", version: "1.0.121" },
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            sessionEvent("assistant.idle"),
+            update({ sessionUpdate: "session_info_update", title: "after foreground idle" }),
+          ],
+          undefined,
+          true,
+          "github-copilot-cli",
+        );
+
+        yield* session.runtime.startTurn(session.turnInput(1));
+        yield* session.throughMarker("after foreground idle");
+        assert.isTrue(yield* session.runtime.hasPendingBackgroundWork!);
+
+        yield* session.terminate();
+        assert.isFalse(
+          yield* session.runtime.hasPendingBackgroundWork!,
+          "runtime termination must release pending work pin when session.idle will never arrive",
+        );
+      }).pipe(Effect.provide(layerTest)),
   );
 
   // Copilot wakes its root agent when a background subagent finishes, after the run settled.

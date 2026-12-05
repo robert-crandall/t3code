@@ -2697,6 +2697,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         // end when the agent never emits session idle), so attached shells pin the session.
         let rootSessionWorkPending = false;
         let latestPromptTurn: ActiveAcpTurn | null = null;
+        const resetRootSessionWork = () => {
+          rootForegroundWork = undefined;
+          rootSessionWorkPending = false;
+          latestPromptTurn = null;
+        };
         const agentRequests = new Set<object>();
         const nativeChildren = new Map<string, AcpNativeChildSession>();
         const extractSubagentUpdate = (tool: AcpToolCallState) =>
@@ -2777,9 +2782,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             setup.initializeResult,
           );
           agentWork = null;
-          rootForegroundWork = undefined;
-          rootSessionWorkPending = false;
-          latestPromptTurn = null;
+          resetRootSessionWork();
           agentRequests.clear();
           nativeChildren.clear();
           yield* Ref.set(activeSessionSetup, setup);
@@ -3380,6 +3383,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             runtimeGeneration,
             Effect.gen(function* () {
               yield* Ref.set(runtimeRestartRequired, true);
+              resetRootSessionWork();
               yield* retireRuntimeSubagents();
               if (flavor.subagentsOwnedByRuntime === true) {
                 const context = yield* Ref.get(activeTurn);
@@ -8778,6 +8782,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     if (rootForegroundWork !== undefined) {
                       rootForegroundWork = "idle";
                     }
+                    const context = yield* Ref.get(activeTurn);
+                    if (
+                      context !== null &&
+                      !context.finalized &&
+                      !context.interrupted &&
+                      context.nativeThreadId === sessionId &&
+                      context.promptSettled &&
+                      context.workAccepted
+                    ) {
+                      yield* finalizeTurn(context, "completed");
+                    }
                   }),
                 ).pipe(Effect.asVoid),
               applyBackgroundTaskMutation: (incoming) =>
@@ -9705,9 +9720,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* Ref.set(runningBackgroundTaskIds, new Set());
               yield* Ref.set(detachedBackgroundCommands, new Map());
               yield* Ref.set(midTurnUnreportedCompletedTaskIds, new Set());
-              rootForegroundWork = undefined;
-              rootSessionWorkPending = false;
-              latestPromptTurn = null;
+              resetRootSessionWork();
               const previousCarryover = yield* Ref.getAndSet(carryoverSubagents, null);
               if (previousCarryover !== null) {
                 yield* Effect.forEach(previousCarryover.subagents, stopSubagentTranscriptFollower, {
@@ -10108,6 +10121,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* quarantineNativeTransportAtGeneration(generation);
               yield* advanceRuntimeCallbackGeneration;
               yield* Ref.set(runtimeRestartRequired, true);
+              resetRootSessionWork();
               yield* cancelPendingRuntimeRequests();
               yield* terminalizeOpenForegroundTools(context, "failed");
               // Bounded: it runs under the transition permit that Stop and the next turn wait on.
@@ -10372,6 +10386,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* Ref.set(runtimeRestartRequired, false);
           yield* Ref.set(activeSessionId, null);
           yield* Ref.set(activeSessionSetup, null);
+          resetRootSessionWork();
           yield* resetPublishedCatalogKey;
           yield* Ref.set(activeSelection, null);
           yield* Ref.set(activeInteractionMode, null);
@@ -10645,8 +10660,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 settle.generation,
                 Effect.gen(function* () {
                   rollbackOfferedAppContext();
-                  if (context.finalized || superseded()) return;
                   const error = Cause.findError(cause);
+                  const failure = Cause.squash(cause);
+                  // An agent that answered with an error may still finish tools it started,
+                  // never pending ones; any other failure means its process or pipe is gone.
+                  const agentAnswered =
+                    Result.isSuccess(error) && error.success._tag === "AcpRequestError";
+                  const lostRuntime =
+                    !agentAnswered || flavor.restartRuntimeAfterPromptError?.(failure) === true;
+                  if (
+                    !superseded() &&
+                    lostRuntime &&
+                    latestPromptTurn === context &&
+                    (yield* Ref.get(activeSessionId)) === context.nativeThreadId
+                  ) {
+                    rootSessionWorkPending = false;
+                  }
+                  if (context.finalized || superseded()) return;
                   // Native close rejects prompts cancelled before insertion with -32800.
                   const interrupted =
                     context.interrupted ||
@@ -10654,7 +10684,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       Result.isSuccess(error) &&
                       error.success._tag === "AcpRequestError" &&
                       error.success.code === -32800);
-                  const failure = Cause.squash(cause);
                   // A resumed prompt stands in for an outcome failure, which always restarts.
                   if (
                     !interrupted &&
@@ -10662,17 +10691,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       flavor.restartRuntimeAfterPromptError?.(failure) === true)
                   ) {
                     yield* Ref.set(runtimeRestartRequired, true);
-                  }
-                  // An agent that answered with an error may still finish tools it started,
-                  // never pending ones; any other failure means its process or pipe is gone.
-                  const agentAnswered =
-                    Result.isSuccess(error) && error.success._tag === "AcpRequestError";
-                  if (
-                    !agentAnswered &&
-                    latestPromptTurn === context &&
-                    (yield* Ref.get(activeSessionId)) === context.nativeThreadId
-                  ) {
-                    rootSessionWorkPending = false;
                   }
                   if (!interrupted) {
                     yield* terminalizeOpenForegroundTools(context, "failed", {
