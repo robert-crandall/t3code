@@ -73,7 +73,13 @@ const harness = (input: {
           : Effect.succeed({
               command,
               // A local install's own arguments must not reach the helper.
-              args: ["--acp", "--additional-mcp-config", "@mcp.json", "--allow-all"],
+              args: [
+                "--acp",
+                "--additional-mcp-config",
+                "@mcp.json",
+                "--allow-all",
+                "--max-ai-credits=30",
+              ],
               cwd,
               env: {
                 ...process.env,

@@ -105,6 +105,84 @@ describe("ProviderSettingsForm helpers", () => {
     ).toEqual({ launchArgs: "--x", autoCompactWindow: "300000" });
   });
 
+  it("shows and validates Copilot maxAiCredits only for github-copilot-cli registry configs", () => {
+    const acpRegistry = providerClients.get(ProviderDriverKind.make("acpRegistry"));
+    expect(acpRegistry).toBeDefined();
+    const keysFor = (value?: unknown) =>
+      deriveProviderSettingsFields(acpRegistry!, value).map((field) => field.key);
+
+    expect(keysFor({ agentId: "github-copilot-cli" })).toEqual([
+      "source",
+      "agentId",
+      "commandPath",
+      "authMethodId",
+      "maxAiCredits",
+    ]);
+    expect(keysFor({ agentId: "devin" })).toEqual([
+      "source",
+      "agentId",
+      "commandPath",
+      "authMethodId",
+    ]);
+    // A saved value stays visible and clearable if the agent ID changes.
+    expect(keysFor({ agentId: "devin", maxAiCredits: "50" })).toContain("maxAiCredits");
+    // Local ACP instances expose raw commandArgs instead of registry-only fields.
+    expect(
+      keysFor({ source: "local", commandPath: "copilot", agentId: "github-copilot-cli" }),
+    ).toEqual(["source", "commandPath"]);
+
+    const maxAiCredits = deriveProviderSettingsFields(acpRegistry!, {
+      agentId: "github-copilot-cli",
+    }).find((field) => field.key === "maxAiCredits");
+    expect(maxAiCredits).toBeDefined();
+
+    for (const invalid of [
+      "0",
+      "0.5",
+      "29",
+      "29.99",
+      "-30",
+      "NaN",
+      "Infinity",
+      "1e2",
+      "30 --allow-all",
+      "1".repeat(33),
+    ]) {
+      expect(
+        nextProviderConfigWithFieldValue({ agentId: "github-copilot-cli" }, maxAiCredits!, invalid),
+      ).toEqual({ agentId: "github-copilot-cli" });
+    }
+
+    for (const valid of ["30", "30.5", "100", " 50 "]) {
+      expect(
+        nextProviderConfigWithFieldValue({ agentId: "github-copilot-cli" }, maxAiCredits!, valid),
+      ).toEqual({ agentId: "github-copilot-cli", maxAiCredits: valid });
+    }
+
+    // Clearing omits maxAiCredits cleanly.
+    expect(
+      nextProviderConfigWithFieldValue(
+        { agentId: "github-copilot-cli", maxAiCredits: "50" },
+        maxAiCredits!,
+        "",
+      ),
+    ).toEqual({ agentId: "github-copilot-cli" });
+
+    // Switching Registry -> Local preserves stored fields without mutating or crashing.
+    const sourceField = deriveProviderSettingsFields(acpRegistry!, {
+      agentId: "github-copilot-cli",
+      maxAiCredits: "50",
+    }).find((field) => field.key === "source");
+    expect(sourceField).toBeDefined();
+    expect(
+      nextProviderConfigWithFieldValue(
+        { agentId: "github-copilot-cli", maxAiCredits: "50" },
+        sourceField!,
+        "local",
+      ),
+    ).toEqual({ source: "local", agentId: "github-copilot-cli", maxAiCredits: "50" });
+  });
+
   it("stores false boolean fields when true is the default", () => {
     const next = nextProviderConfigWithFieldValue(
       undefined,

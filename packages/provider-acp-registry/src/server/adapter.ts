@@ -143,6 +143,24 @@ export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
   });
 }
 
+function withCopilotSessionArgs(
+  settings: AcpRegistrySettings,
+  args: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  if (
+    settings.source !== "registry" ||
+    settings.agentId !== "github-copilot-cli" ||
+    settings.maxAiCredits.length === 0
+  ) {
+    return args;
+  }
+  const flag = `--max-ai-credits=${settings.maxAiCredits}`;
+  const separatorIndex = args.indexOf("--");
+  return separatorIndex === -1
+    ? [...args, flag]
+    : [...args.slice(0, separatorIndex), flag, ...args.slice(separatorIndex)];
+}
+
 function makeAcpRegistryRuntime(
   options: AcpRegistryAdapterV2Options,
   catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"],
@@ -167,16 +185,18 @@ function makeAcpRegistryRuntime(
               }),
           ),
         );
+      const spawnArgs = withCopilotSessionArgs(options.settings, resolved.spawn.args);
+      const spawn = {
+        ...resolved.spawn,
+        args: spawnArgs,
+        ...(processEnvironment === undefined
+          ? {}
+          : { env: { ...resolved.spawn.env, ...processEnvironment } }),
+      };
       const context = yield* Layer.build(
         AcpSessionRuntime.layer({
           ...runtimeInput,
-          spawn:
-            processEnvironment === undefined
-              ? resolved.spawn
-              : {
-                  ...resolved.spawn,
-                  env: { ...resolved.spawn.env, ...processEnvironment },
-                },
+          spawn,
           ...(options.settings.authMethodId ? { authMethodId: options.settings.authMethodId } : {}),
           customModels: readCustomModelEntries(options.settings.customModels).map(
             (entry) => entry.slug,
