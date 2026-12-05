@@ -128,7 +128,11 @@ export const makeCopilotTextGeneration = Effect.fn("makeCopilotTextGeneration")(
             }),
         ),
       );
-      const env: NodeJS.ProcessEnv = { ...resolved.env, COPILOT_HOME: copilotHome };
+      const env: NodeJS.ProcessEnv = {
+        ...resolved.env,
+        COPILOT_HOME: copilotHome,
+        COPILOT_ALLOW_PROCESS_SPAWN: "0",
+      };
       for (const name of STRIPPED_ENVIRONMENT) delete env[name];
       const model = input.modelSelection.model.trim();
       const runtimeContext = yield* Layer.build(

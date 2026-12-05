@@ -34,6 +34,7 @@ interface MockLog {
     readonly argv: ReadonlyArray<string>;
     readonly cwd: string;
     readonly copilotHome: string | null;
+    readonly allowProcessSpawn: string | null;
     readonly copiedConfig: string | null;
     readonly strippedPresent: ReadonlyArray<string>;
   };
@@ -53,6 +54,7 @@ const harness = (input: {
     );
     // The server's own environment must not reach the helper either.
     vi.stubEnv("COPILOT_ALLOW_ALL", "true");
+    vi.stubEnv("COPILOT_ALLOW_PROCESS_SPAWN", "1");
     yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
     const userHome = NodePath.join(root, "user-copilot");
     NodeFS.mkdirSync(userHome);
@@ -80,6 +82,7 @@ const harness = (input: {
                 T3_MOCK_SCENARIO: input.scenario,
                 T3_MOCK_LOG: logPath,
                 COPILOT_ALLOW_ALL: "true",
+                COPILOT_ALLOW_PROCESS_SPAWN: "1",
                 COPILOT_CUSTOM_INSTRUCTIONS_DIRS: userHome,
               },
             }),
@@ -146,6 +149,7 @@ describe("Copilot text generation", () => {
         "--model=gpt-6-luna",
       ]);
       assert.equal(launch?.argv[0], "--acp");
+      assert.equal(launch?.allowProcessSpawn, "0");
       assert.deepEqual(launch?.strippedPresent, []);
       assert.deepEqual(JSON.parse(launch?.copiedConfig ?? "null"), authKeys);
       assert.notEqual(launch?.cwd, process.cwd());
