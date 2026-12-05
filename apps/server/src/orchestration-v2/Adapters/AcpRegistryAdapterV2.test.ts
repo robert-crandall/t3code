@@ -272,6 +272,9 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
     ),
     environment: {},
     ...(continuationEnabled ? { continuationRequests } : {}),
+    testHooks: {
+      afterPromptCallback: () => Queue.offer(promptSettled, undefined).pipe(Effect.asVoid),
+    },
     makeRuntime: (runtimeInput: Parameters<typeof replayRuntime>[0]) => {
       onTermination = runtimeInput.onTermination;
       const replay = started ? replacementRuntime : replayRuntime;
@@ -286,15 +289,7 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
               ? Queue.offer(outgoing, JSON.parse(event.payload)).pipe(Effect.asVoid)
               : Effect.void,
         },
-      }).pipe(
-        Effect.map((runtime) => ({
-          ...runtime,
-          prompt: (...args: Parameters<typeof runtime.prompt>) =>
-            runtime
-              .prompt(...args)
-              .pipe(Effect.ensuring(Queue.offer(promptSettled, undefined).pipe(Effect.asVoid))),
-        })),
-      );
+      });
     },
   };
   const adapter = yield* makeAcpRegistryAdapterV2(adapterOptions).pipe(
@@ -2596,6 +2591,229 @@ describe("AcpRegistryAdapterV2", () => {
           yield* session.runtime.hasPendingBackgroundWork!,
           "runtime termination must release pending work pin when session.idle will never arrive",
         );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "finalizes an active Copilot continuation turn on runtime termination and clears pending work",
+    () =>
+      Effect.gen(function* () {
+        const sessionId = "copilot-session";
+        const sessionEvent = (type: string, data: Record<string, unknown> = {}) => ({
+          type: "emit_inbound" as const,
+          frame: {
+            kind: "notification" as const,
+            method: "github.com/copilot/sessionEvent",
+            params: { sessionId, type, data },
+          },
+        });
+        const update = (sessionUpdate: Record<string, unknown>) =>
+          claudeFrames.update(sessionId, sessionUpdate);
+        const session = yield* openClaudeReplaySession(
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Copilot", version: "1.0.121" },
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            sessionEvent("assistant.idle"),
+            update({ sessionUpdate: "session_info_update", title: "after turn 1" }),
+            sessionEvent("assistant.turn_start"),
+            update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "In-progress wake" },
+            }),
+            update({ sessionUpdate: "session_info_update", title: "after wake chunk" }),
+          ],
+          undefined,
+          true,
+          "github-copilot-cli",
+        );
+
+        yield* session.runtime.startTurn(session.turnInput(1));
+        yield* session.throughMarker("after turn 1");
+        yield* session.throughMarker("after wake chunk");
+
+        yield* session.runtime.startTurn(session.turnInput(2, { continuation: true }));
+        yield* session.until(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "running",
+        );
+
+        yield* session.terminate();
+        const settled = yield* session.until((event) => event.type === "turn.terminal");
+        const terminal = settled.findLast((event) => event.type === "turn.terminal");
+        assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "failed");
+        assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "clears Copilot pending work and restarts the runtime on post-assistant.idle lost-session error",
+    () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["after-foreground-idle"]);
+        const sessionId = "copilot-session";
+        const sessionEvent = (type: string, data: Record<string, unknown> = {}) => ({
+          type: "emit_inbound" as const,
+          frame: {
+            kind: "notification" as const,
+            method: "github.com/copilot/sessionEvent",
+            params: { sessionId, type, data },
+          },
+        });
+        const update = (sessionUpdate: Record<string, unknown>) =>
+          claudeFrames.update(sessionId, sessionUpdate);
+        const session = yield* openClaudeReplaySession(
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Copilot", version: "1.0.121" },
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            sessionEvent("assistant.idle"),
+            update({ sessionUpdate: "session_info_update", title: "after foreground idle" }),
+            {
+              type: "emit_inbound",
+              label: "after-foreground-idle",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                error: {
+                  code: -32603,
+                  message:
+                    "Request session.send failed with message: session event delivery failed: session not found: copilot-session",
+                },
+              },
+            },
+          ],
+          gate,
+          true,
+          "github-copilot-cli",
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Copilot", version: "1.0.121" },
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/new",
+                result: { sessionId: "restarted" },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/load", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/load", result: {} },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            sessionEvent("assistant.idle"),
+            sessionEvent("session.idle", { mode: "interactive" }),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "end_turn" },
+              },
+            },
+          ],
+        );
+
+        yield* session.runtime.startTurn(session.turnInput(1));
+        yield* session.throughMarker("after foreground idle");
+        assert.isTrue(yield* session.runtime.hasPendingBackgroundWork!);
+
+        gate.release("after-foreground-idle");
+        yield* Queue.take(session.promptSettled);
+        assert.isFalse(
+          yield* session.runtime.hasPendingBackgroundWork!,
+          "lost-session prompt error after assistant.idle must clear pending work",
+        );
+
+        // Next turn succeeds on the restarted replacement runtime.
+        yield* session.runtime.startTurn(session.turnInput(2));
+        const turn2 = yield* session.until((event) => event.type === "turn.terminal");
+        const terminal2 = turn2.findLast((event) => event.type === "turn.terminal");
+        assert.equal(terminal2?.type === "turn.terminal" ? terminal2.runOrdinal : null, 2);
+        assert.equal(terminal2?.type === "turn.terminal" ? terminal2.status : null, "completed");
+        assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
       }).pipe(Effect.provide(layerTest)),
   );
 

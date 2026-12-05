@@ -3395,17 +3395,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
               }
               if (!followsAgentWorkState) {
-                // An open prompt fails with its transport. A turn held open for a running tool
-                // has no prompt, so nothing else ends it.
+                // An open prompt fails with its transport. A prompt-settled continuation or held
+                // tool turn has no prompt, so nothing else ends it.
                 const held = yield* Ref.get(activeTurn);
                 if (
-                  flavor.toolOutlivesPrompt === undefined ||
                   held === null ||
                   !held.promptSettled ||
                   held.finalized ||
-                  !hasDeferredBackgroundWork(held)
+                  (!held.workAccepted &&
+                    (flavor.toolOutlivesPrompt === undefined || !hasDeferredBackgroundWork(held)))
                 )
                   return;
+                yield* cancelPendingRuntimeRequests();
                 for (const tool of held.tools.values()) {
                   const status = toolStatus(tool.status);
                   if (status === "pending" || status === "running" || status === "waiting") {
@@ -10666,15 +10667,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   // never pending ones; any other failure means its process or pipe is gone.
                   const agentAnswered =
                     Result.isSuccess(error) && error.success._tag === "AcpRequestError";
-                  const lostRuntime =
-                    !agentAnswered || flavor.restartRuntimeAfterPromptError?.(failure) === true;
+                  const restartAfterPromptError =
+                    flavor.restartRuntimeAfterPromptError?.(failure) === true;
                   if (
                     !superseded() &&
-                    lostRuntime &&
+                    (!agentAnswered || restartAfterPromptError) &&
                     latestPromptTurn === context &&
                     (yield* Ref.get(activeSessionId)) === context.nativeThreadId
                   ) {
                     rootSessionWorkPending = false;
+                  }
+                  if (!superseded() && !context.interrupted && restartAfterPromptError) {
+                    yield* Ref.set(runtimeRestartRequired, true);
                   }
                   if (context.finalized || superseded()) return;
                   // Native close rejects prompts cancelled before insertion with -32800.
@@ -10685,11 +10689,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       error.success._tag === "AcpRequestError" &&
                       error.success.code === -32800);
                   // A resumed prompt stands in for an outcome failure, which always restarts.
-                  if (
-                    !interrupted &&
-                    (context.outcomeResumed ||
-                      flavor.restartRuntimeAfterPromptError?.(failure) === true)
-                  ) {
+                  if (!interrupted && (context.outcomeResumed || restartAfterPromptError)) {
                     yield* Ref.set(runtimeRestartRequired, true);
                   }
                   if (!interrupted) {
@@ -10717,7 +10717,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     ),
                   );
                 }),
-              ).pipe(Effect.asVoid),
+              ).pipe(
+                Effect.andThen(() => options.testHooks?.afterPromptCallback?.() ?? Effect.void),
+                Effect.asVoid,
+              ),
             ),
           );
         };
@@ -11072,10 +11075,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               context.promptSettled = true;
               context.promptSettledStatus = "completed";
               // A root woken after foreground idle ends on its next idle report.
-              if (drainedWakeCount > 0 && rootForegroundWork !== undefined) {
+              if (
+                drainedWakeCount > 0 &&
+                (rootForegroundWork !== undefined || !defersFinalizeForBackgroundWork)
+              ) {
                 yield* runtimeCallbackPermit.withPermit(
                   Effect.suspend(() => {
-                    if (rootForegroundWork === "idle") return finalizeTurn(context, "completed");
+                    if (rootForegroundWork !== "running") return finalizeTurn(context, "completed");
                     context.workAccepted = true;
                     return Effect.void;
                   }),
