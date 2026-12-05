@@ -161,6 +161,14 @@ describe("Copilot text generation", () => {
       assert.notEqual(launch?.cwd, process.cwd());
       assert.isFalse(NodeFS.existsSync(launch!.cwd));
       assert.isFalse(NodeFS.existsSync(launch!.copilotHome!));
+      assert.deepEqual(
+        (
+          requests.find((request) => request.method === "initialize")?.params as
+            | { readonly clientCapabilities?: { readonly _meta?: unknown } }
+            | undefined
+        )?.clientCapabilities?._meta,
+        { "github.com/copilot": { interactive: false } },
+      );
       assert.deepEqual(requests.find((request) => request.method === "session/new")?.params, {
         cwd: launch!.cwd,
         mcpServers: [],

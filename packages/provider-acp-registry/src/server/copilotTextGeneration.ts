@@ -153,6 +153,7 @@ export const makeCopilotTextGeneration = Effect.fn("makeCopilotTextGeneration")(
           clientCapabilities: {
             fs: { readTextFile: false, writeTextFile: false },
             terminal: false,
+            _meta: { "github.com/copilot": { interactive: false } },
           },
           clientInfo: { name: "t3-code-text-generation", version: "0.0.0" },
           authenticateOnAuthRequired: false,
