@@ -716,3 +716,150 @@ describe("sidebar settled pagination", () => {
     expect(screen.container.querySelectorAll("[data-thread-item]")).toHaveLength(loadedRows);
   });
 });
+
+describe("boring sidebar wrap thread titles", () => {
+  const LONG_TITLE =
+    "Investigate intermittent authentication token refresh race condition across linked workspace sessions";
+
+  function setupSidebar(settings: Partial<typeof DEFAULT_CLIENT_SETTINGS>) {
+    const activeProject = project("active");
+    const folderThread = makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      projectId: activeProject.id,
+      id: ThreadId.make("wrap-folder"),
+      title: LONG_TITLE,
+    });
+    const shortThread = makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      projectId: activeProject.id,
+      id: ThreadId.make("wrap-short"),
+      title: "Short title",
+    });
+    const pinnedThread = makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      projectId: activeProject.id,
+      id: ThreadId.make("wrap-pinned"),
+      title: `${LONG_TITLE} (pinned)`,
+      pinnedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const settledThread = makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      projectId: activeProject.id,
+      id: ThreadId.make("wrap-settled"),
+      title: `${LONG_TITLE} (settled)`,
+      settledOverride: "settled",
+      settledAt: "2026-01-01T00:00:00.000Z",
+    });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      ...settings,
+    });
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      folderThread,
+      shortThread,
+      pinnedThread,
+      settledThread,
+    ]);
+    const threadRef = scopeThreadRef(activeProject.environmentId, folderThread.id);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: folderThread,
+      defaultProjectRef: scopeProjectRef(activeProject.environmentId, activeProject.id),
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: threadRef,
+    });
+    return { folderThread, shortThread, pinnedThread, settledThread };
+  }
+
+  it.each([
+    { multilineRows: false, label: "single-line folder rows" },
+    { multilineRows: true, label: "two-line folder rows" },
+  ] as const)(
+    "wraps long titles across rows when Boring sidebar and Wrap thread titles are enabled ($label)",
+    async ({ multilineRows }) => {
+      using stack = new DisposableStack();
+      const previousSettings = getClientSettings();
+      stack.defer(() => __setClientSettingsForTests(previousSettings));
+      const style = document.createElement("style");
+      style.textContent = appCss;
+      document.head.append(style);
+      stack.defer(() => style.remove());
+
+      setupSidebar({
+        boringSidebarEnabled: true,
+        boringSidebarMultilineRows: multilineRows,
+        boringSidebarWrapTitles: true,
+      });
+
+      await using screen = await render(
+        <SidebarProvider>
+          <div className="flex h-[600px] w-[240px] flex-col overflow-hidden">
+            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </div>
+        </SidebarProvider>,
+      );
+
+      const shelf = screen.container.querySelector<HTMLElement>(
+        '[data-sidebar-row="shelf:settled"]',
+      )!;
+      if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
+
+      for (const text of [LONG_TITLE, `${LONG_TITLE} (pinned)`, `${LONG_TITLE} (settled)`]) {
+        const titleEl = screen.getByText(text, { exact: true }).element() as HTMLElement;
+        expect(titleEl.getBoundingClientRect().height, text).toBeGreaterThan(28);
+        expect(titleEl.scrollWidth, text).toBeLessThanOrEqual(titleEl.clientWidth + 1);
+        const rowItem = titleEl.closest<HTMLElement>("[data-thread-item]")!;
+        expect(getComputedStyle(rowItem).contentVisibility, text).toBe("visible");
+      }
+
+      if (!multilineRows) {
+        const shortTitleEl = screen
+          .getByText("Short title", { exact: true })
+          .element() as HTMLElement;
+        const shortRow = shortTitleEl.closest<HTMLElement>("[data-thread-item]")!;
+        expect(shortRow.getBoundingClientRect().height).toBeLessThanOrEqual(38);
+      }
+    },
+  );
+
+  it.each([
+    { boringSidebarEnabled: true, boringSidebarWrapTitles: false, label: "wrap titles disabled" },
+    {
+      boringSidebarEnabled: false,
+      boringSidebarWrapTitles: true,
+      label: "boring sidebar disabled",
+    },
+  ] as const)(
+    "keeps long titles single-line truncated when $label",
+    async ({ boringSidebarEnabled, boringSidebarWrapTitles }) => {
+      using stack = new DisposableStack();
+      const previousSettings = getClientSettings();
+      stack.defer(() => __setClientSettingsForTests(previousSettings));
+      const style = document.createElement("style");
+      style.textContent = appCss;
+      document.head.append(style);
+      stack.defer(() => style.remove());
+
+      setupSidebar({
+        boringSidebarEnabled,
+        boringSidebarWrapTitles,
+      });
+
+      await using screen = await render(
+        <SidebarProvider>
+          <div className="flex h-[600px] w-[240px] flex-col overflow-hidden">
+            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </div>
+        </SidebarProvider>,
+      );
+
+      const titleEl = screen.getByText(LONG_TITLE, { exact: true }).element() as HTMLElement;
+      expect(titleEl.getBoundingClientRect().height).toBeLessThanOrEqual(24);
+      expect(titleEl.scrollWidth).toBeGreaterThan(titleEl.clientWidth);
+    },
+  );
+});

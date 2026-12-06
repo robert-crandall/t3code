@@ -76,6 +76,7 @@ function BoringSidebarRow() {
       {settings.boringSidebarEnabled ? (
         <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
           <BoringSidebarMultilineRow />
+          <BoringSidebarWrapTitlesRow />
         </div>
       ) : null}
     </SettingsRow>
@@ -102,6 +103,30 @@ function BoringSidebarMultilineRow() {
             updateSettings({ boringSidebarMultilineRows: Boolean(checked) })
           }
           aria-label={gt("Two-line folder rows")}
+        />
+      }
+    />
+  );
+}
+
+function BoringSidebarWrapTitlesRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("boring-sidebar-wrap-titles")}
+      devicePreference
+      className="px-0 py-2 sm:px-0"
+      description={gt("Wrap long thread titles across multiple lines instead of truncating them.")}
+      control={
+        <Switch
+          checked={settings.boringSidebarWrapTitles}
+          onCheckedChange={(checked) =>
+            updateSettings({ boringSidebarWrapTitles: Boolean(checked) })
+          }
+          aria-label={gt("Wrap thread titles")}
         />
       }
     />

@@ -609,6 +609,7 @@ type SidebarThreadRowProps = {
   // "folder" is a one-line row inside a boring sidebar project folder;
   // "folder-multiline" adds the card's environment and PR line under it.
   variant: "card" | "slim" | "folder" | "folder-multiline";
+  wrapTitle?: boolean | undefined;
   navigationParent?: string | undefined;
   variantAction: SidebarSweepAction;
   settlementSupported: boolean;
@@ -669,6 +670,7 @@ function ThreadRenameInput(props: {
   onTitleChange: (title: string) => void;
   onCommit: () => void;
   onCancel: () => void;
+  className?: string | undefined;
 }) {
   // Enter and Escape blur the input as it unmounts; that blur must not commit again.
   const settledRef = useRef(false);
@@ -700,7 +702,10 @@ function ThreadRenameInput(props: {
       }}
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
-      className="-mx-1 min-w-0 flex-1 rounded-sm bg-card px-1 text-sm font-medium text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground"
+      className={cn(
+        "-mx-1 min-w-0 flex-1 rounded-sm bg-card px-1 text-sm font-medium text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground",
+        props.className,
+      )}
     />
   );
 }
@@ -1082,6 +1087,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         ...sortable.listeners,
       }
     : {};
+  const wrapTitle = props.wrapTitle === true;
   const destinationVerb = sortable?.isDragging
     ? props.dropVerb
     : props.sweepAction === "unsnooze"
@@ -1091,7 +1097,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     destinationVerb !== null ? (
       <span
         role="status"
-        className="pointer-events-none ml-auto inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 text-2xs font-medium text-primary"
+        className={cn(
+          "pointer-events-none ml-auto inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 text-2xs font-medium text-primary",
+          variant !== "card" && wrapTitle && "my-0.5",
+        )}
       >
         {dropVerbBadge[destinationVerb]}
       </span>
@@ -1104,12 +1113,20 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     isActive: props.isActive,
   });
 
+  const titleWrapClassName = wrapTitle
+    ? cn("wrap-break-word whitespace-normal leading-5", variant !== "card" && "my-0.5")
+    : "truncate";
+  const shimmerWrapClassName = wrapTitle
+    ? "wrap-break-word whitespace-normal leading-5"
+    : "truncate";
+
   const title = isRenaming ? (
     <ThreadRenameInput
       title={renamingTitle}
       onTitleChange={onRenameTitleChange}
       onCommit={() => onCommitRename(threadRef, renamingTitle)}
       onCancel={onCancelRename}
+      className={variant !== "card" && wrapTitle ? "my-0.5" : undefined}
     />
   ) : (
     <span
@@ -1118,10 +1135,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         "min-w-0 flex-1 text-start text-sm transition-opacity motion-reduce:transition-none",
         shouldRecede ? "font-normal" : "font-medium",
         isRegeneratingTitle
-          ? "relative truncate text-muted-foreground"
+          ? cn("relative overflow-hidden text-muted-foreground", titleWrapClassName)
           : variant !== "slim"
             ? cn(
-                "truncate",
+                titleWrapClassName,
                 shouldRecede
                   ? "text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground"
                   : status === "failed" && !isUnread && !isWoke
@@ -1129,7 +1146,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     : "text-foreground",
               )
             : cn(
-                "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
+                titleWrapClassName,
+                "group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
                 shouldRecede
                   ? "text-secondary-label"
                   : props.isActive || isWoke || status === "input" || status === "request"
@@ -1143,7 +1161,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     >
       {thread.title}
       {isRegeneratingTitle ? (
-        <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
+        <ActivityShimmerOverlay className={shimmerWrapClassName}>
+          {thread.title}
+        </ActivityShimmerOverlay>
       ) : null}
     </span>
   );
@@ -1234,7 +1254,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           role="img"
           aria-label={gt("Unsent draft")}
           data-testid={`sidebar-draft-indicator-${thread.id}`}
-          className="inline-flex shrink-0 items-center"
+          className={cn(
+            "inline-flex shrink-0 items-center",
+            variant !== "card" && wrapTitle && "h-6",
+          )}
         />
       }
       label={
@@ -1256,7 +1279,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             type="button"
             aria-label={gt("Unpin thread")}
             onClick={handleUnpinClick}
-            className="group/unpin inline-flex cursor-pointer items-center rounded-sm text-muted-foreground/65 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className={cn(
+              "group/unpin inline-flex cursor-pointer items-center rounded-sm text-muted-foreground/65 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              variant !== "card" && wrapTitle && "my-1.5",
+            )}
           />
         }
         label={
@@ -1278,7 +1304,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       <PinIcon
         aria-label={gt("Pinned")}
         role="img"
-        className="size-3 shrink-0 text-muted-foreground/65"
+        className={cn(
+          "size-3 shrink-0 text-muted-foreground/65",
+          variant !== "card" && wrapTitle && "my-1.5",
+        )}
       />
     )
   ) : null;
@@ -1326,7 +1355,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     </div>
   );
   const titleLineIcons = metaLineEmpty ? (
-    <span aria-hidden className="inline-flex shrink-0 items-center gap-1">
+    <span
+      aria-hidden
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1",
+        wrapTitle && (variant === "card" ? "h-5" : "h-6"),
+      )}
+    >
       <SidebarProviderStack
         thread={thread}
         providerEntryByInstanceId={props.providerEntryByInstanceId}
@@ -1343,8 +1378,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
         className={cn(
-          "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
-          metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
+          "list-none",
+          !wrapTitle && "[content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
+          !wrapTitle &&
+            metaLine !== null &&
+            multiline &&
+            "[contain-intrinsic-size:auto_--spacing(13.5)]",
           sortable?.isDragging && "relative z-20",
         )}
       >
@@ -1366,7 +1405,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 rowSurfaceClassName,
                 multiline
                   ? "flex flex-col justify-center px-2.5 py-1.5"
-                  : "flex h-9 items-center gap-2.5 px-2.5",
+                  : wrapTitle
+                    ? "flex min-h-9 items-start gap-2.5 px-2.5 py-1.5"
+                    : "flex h-9 items-center gap-2.5 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon.
                 inFolder && "ps-9",
               )}
@@ -1381,11 +1422,18 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           }
         >
           {/* `contents` keeps one-line rows a single flex row. */}
-          <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
+          <div
+            className={
+              multiline
+                ? cn("flex min-w-0 gap-2.5", wrapTitle ? "min-h-6 items-start" : "h-6 items-center")
+                : "contents"
+            }
+          >
             {inFolder ? null : (
               <span
                 className={cn(
                   "flex shrink-0 items-center transition-opacity",
+                  wrapTitle && "h-6",
                   (!props.isActive || variantAction === "unsettle") &&
                     "opacity-40 grayscale group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
                 )}
@@ -1399,8 +1447,16 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             {title}
             {multiline ? titleLineIcons : null}
             {pinIndicator}
-            {multiline ? null : terminalStatusIcon}
-            {multiline ? null : issueBadge}
+            {multiline || runningTerminalIds.length === 0 ? null : wrapTitle ? (
+              <span className="inline-flex h-6 shrink-0 items-center">{terminalStatusIcon}</span>
+            ) : (
+              terminalStatusIcon
+            )}
+            {multiline || issueBadge === null ? null : wrapTitle ? (
+              <span className="inline-flex h-6 shrink-0 items-center">{issueBadge}</span>
+            ) : (
+              issueBadge
+            )}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
                 <T>Regenerating title</T>
@@ -1557,8 +1613,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
       // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
-        "list-none py-0.5 [content-visibility:auto] [contain-intrinsic-size:auto_78px]",
-        metaLineEmpty && "[contain-intrinsic-size:auto_60px]",
+        "list-none py-0.5",
+        !wrapTitle && "[content-visibility:auto] [contain-intrinsic-size:auto_78px]",
+        !wrapTitle && metaLineEmpty && "[contain-intrinsic-size:auto_60px]",
         sortable?.isDragging && "relative z-20",
       )}
     >
@@ -1589,8 +1646,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       >
         <div
           className={cn(
-            "relative z-10 h-[4.875rem] px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
-            metaLineEmpty && "h-auto",
+            "relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
+            metaLineEmpty ? "h-auto" : wrapTitle ? "min-h-[4.875rem]" : "h-[4.875rem]",
           )}
         >
           <div className="flex h-5 min-w-0 items-center gap-1.5">
@@ -1753,7 +1810,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             )}
             {props.sweepAction !== null ? dragDestination : null}
           </div>
-          <div className="mt-1 flex min-w-0 items-center gap-1.5">
+          <div
+            className={cn("mt-1 flex min-w-0 gap-1.5", wrapTitle ? "items-start" : "items-center")}
+          >
             {title}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
@@ -1786,6 +1845,7 @@ const scrollHighlightedResultIntoView = (node: HTMLLIElement | null) => {
 export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props: {
   isSettled: boolean;
   thread: SidebarThreadSummary;
+  wrapTitle?: boolean | undefined;
   project: EnvironmentProject | null;
   projectDisplayName: string | null;
   environmentLabel: string | null;
@@ -1934,7 +1994,8 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               );
             }}
             className={cn(
-              "group/sidebar-row group/v2-row flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm outline-none",
+              "group/sidebar-row group/v2-row flex min-h-9 w-full cursor-pointer gap-2.5 rounded-md px-2.5 text-left text-sm outline-none",
+              props.wrapTitle ? "items-start py-1.5" : "items-center py-1",
               props.isHighlighted || props.isRouteActive
                 ? "bg-sidebar-row-active text-sidebar-foreground"
                 : "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
@@ -1949,6 +2010,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             project={props.project}
             className={cn(
               "size-4 shrink-0 transition-opacity",
+              props.wrapTitle && "mt-0.5",
               props.isSettled &&
                 !props.isRouteActive &&
                 !props.isHighlighted &&
@@ -1957,14 +2019,17 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
           />
         ) : null}
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 items-center gap-2.5">
+          <span
+            className={cn("flex min-w-0 gap-2.5", props.wrapTitle ? "items-start" : "items-center")}
+          >
             <span
               ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
               className={cn(
-                "min-w-0 flex-1 truncate",
+                "min-w-0 flex-1",
+                props.wrapTitle ? "wrap-break-word whitespace-normal leading-5" : "truncate",
                 props.isSettled ? "font-normal" : "font-medium",
                 isRegeneratingTitle
-                  ? "relative text-muted-foreground"
+                  ? "relative overflow-hidden text-muted-foreground"
                   : props.isSettled && !props.isHighlighted && !props.isRouteActive
                     ? "text-secondary-label/70 group-hover/sidebar-row:text-foreground"
                     : "text-foreground",
@@ -1972,7 +2037,13 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             >
               {thread.title}
               {isRegeneratingTitle ? (
-                <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
+                <ActivityShimmerOverlay
+                  className={
+                    props.wrapTitle ? "wrap-break-word whitespace-normal leading-5" : "truncate"
+                  }
+                >
+                  {thread.title}
+                </ActivityShimmerOverlay>
               ) : null}
             </span>
             <span id={`${props.resultId}-pr`} className="contents">
@@ -1983,7 +2054,12 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 settled={props.isSettled}
               />
             </span>
-            <span className="min-w-8 shrink-0 text-right text-xs text-muted-foreground/55 tabular-nums">
+            <span
+              className={cn(
+                "min-w-8 shrink-0 text-right text-xs text-muted-foreground/55 tabular-nums",
+                props.wrapTitle && "leading-5",
+              )}
+            >
               <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
             </span>
           </span>

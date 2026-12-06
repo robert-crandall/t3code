@@ -11,6 +11,7 @@ test(
 
     await screen.getByRole("switch", "Boring sidebar (group by project)").check();
     await expect(screen.getByRole("switch", "Two-line folder rows")).toBeVisible();
+    await expect(screen.getByRole("switch", "Wrap thread titles")).toBeVisible();
 
     await screen.getByRole("button", "Project scope: All projects").tap();
     await screen.getByRole("menuitemradio").filter({ hasText: "demo" }).tap();
@@ -22,5 +23,6 @@ test(
       browser.locator('[inert] [aria-label="Boring sidebar (group by project)"]'),
     ).toBeVisible();
     await expect(browser.locator('[inert] [aria-label="Two-line folder rows"]')).toBeVisible();
+    await expect(browser.locator('[inert] [aria-label="Wrap thread titles"]')).toBeVisible();
   },
 );
