@@ -812,6 +812,8 @@ describe("boring sidebar wrap thread titles", () => {
         const titleEl = screen.getByText(text, { exact: true }).element() as HTMLElement;
         expect(titleEl.getBoundingClientRect().height, text).toBeGreaterThan(28);
         expect(titleEl.scrollWidth, text).toBeLessThanOrEqual(titleEl.clientWidth + 1);
+        const rowItem = titleEl.closest<HTMLElement>("[data-thread-item]")!;
+        expect(getComputedStyle(rowItem).contentVisibility, text).toBe("visible");
       }
 
       if (!multilineRows) {

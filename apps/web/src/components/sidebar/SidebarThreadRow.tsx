@@ -1135,7 +1135,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         "min-w-0 flex-1 text-start text-sm transition-opacity motion-reduce:transition-none",
         shouldRecede ? "font-normal" : "font-medium",
         isRegeneratingTitle
-          ? cn("relative text-muted-foreground", titleWrapClassName)
+          ? cn("relative overflow-hidden text-muted-foreground", titleWrapClassName)
           : variant !== "slim"
             ? cn(
                 titleWrapClassName,
@@ -1378,8 +1378,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
         className={cn(
-          "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
-          metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
+          "list-none",
+          !wrapTitle && "[content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
+          !wrapTitle &&
+            metaLine !== null &&
+            multiline &&
+            "[contain-intrinsic-size:auto_--spacing(13.5)]",
           sortable?.isDragging && "relative z-20",
         )}
       >
@@ -1609,8 +1613,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
       // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
-        "list-none py-0.5 [content-visibility:auto] [contain-intrinsic-size:auto_78px]",
-        metaLineEmpty && "[contain-intrinsic-size:auto_60px]",
+        "list-none py-0.5",
+        !wrapTitle && "[content-visibility:auto] [contain-intrinsic-size:auto_78px]",
+        !wrapTitle && metaLineEmpty && "[contain-intrinsic-size:auto_60px]",
         sortable?.isDragging && "relative z-20",
       )}
     >
@@ -2024,7 +2029,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 props.wrapTitle ? "wrap-break-word whitespace-normal leading-5" : "truncate",
                 props.isSettled ? "font-normal" : "font-medium",
                 isRegeneratingTitle
-                  ? "relative text-muted-foreground"
+                  ? "relative overflow-hidden text-muted-foreground"
                   : props.isSettled && !props.isHighlighted && !props.isRouteActive
                     ? "text-secondary-label/70 group-hover/sidebar-row:text-foreground"
                     : "text-foreground",
