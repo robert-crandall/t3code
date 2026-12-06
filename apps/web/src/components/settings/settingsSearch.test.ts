@@ -298,9 +298,15 @@ describe("searchSettings", () => {
       ["CODEX_HOME path", "providers"],
       ["Shadow home path", "providers"],
       ["Your dictionary", "speech-dictionary"],
+      ["Wrap thread titles", "boring-sidebar-wrap-titles"],
     ] as const) {
       expect(searchSettings(title)[0]?.id, title).toBe(id);
     }
+    expect(searchSettings("Wrap thread titles")[0]).toMatchObject({
+      id: "boring-sidebar-wrap-titles",
+      to: "/settings/labs",
+      targetId: "boring-sidebar",
+    });
   });
 
   it("keeps catalog result ids unique", () => {

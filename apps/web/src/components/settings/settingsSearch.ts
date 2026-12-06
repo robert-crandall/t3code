@@ -532,6 +532,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     targetId: "boring-sidebar",
     searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
   },
+  {
+    id: "boring-sidebar-wrap-titles",
+    title: msg("Wrap thread titles"),
+    to: "/settings/labs",
+    // Shown inside the boring sidebar row only while it is on, so search lands on the parent.
+    targetId: "boring-sidebar",
+    searchTerms: [msg("beta boring sidebar wrap titles multiline lines truncate")],
+  },
 
   {
     id: "tool-call-visibility",
