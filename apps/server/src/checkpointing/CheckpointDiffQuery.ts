@@ -434,12 +434,19 @@ export const make = Effect.gen(function* () {
                 Number.POSITIVE_INFINITY,
               );
             if (Number.isFinite(earliestReadyOrdinal)) {
+              const earliestReady = projection.checkpoints.find(
+                (checkpoint) =>
+                  checkpoint.status === "ready" &&
+                  checkpoint.scopeId === toCheckpoint.scopeId &&
+                  checkpoint.ordinalWithinScope === earliestReadyOrdinal,
+              );
               fromCheckpointRef =
-                earliestReadyOrdinal > 1
+                (earliestReadyOrdinal > 1
                   ? yield* existingScopeBaselineRef(toCheckpoint.scopeId, earliestReadyOrdinal - 1)
-                  : toCheckpoint.ordinalWithinScope > earliestReadyOrdinal
-                    ? yield* existingScopeBaselineRef(toCheckpoint.scopeId, earliestReadyOrdinal)
-                    : undefined;
+                  : undefined) ??
+                (toCheckpoint.ordinalWithinScope > earliestReadyOrdinal
+                  ? earliestReady?.ref
+                  : undefined);
             }
           }
         }

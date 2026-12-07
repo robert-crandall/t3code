@@ -626,5 +626,18 @@ it.effect(
       const run2Full = yield* midRun1Query.getFullThreadDiff({ threadId, toTurnCount: 2 });
       assert.strictEqual(run2Full.diff, "full diff");
       assert.strictEqual(diffCheckpoints.mock.calls[1]?.[0].fromCheckpointRef, run1Ref);
+
+      // Promoted mid-run-2 (or after a failed run 2): ref 1 is absent, so run 3 falls back to ref 2.
+      const midRun2Layer = layerFor({
+        projection: Effect.succeed(interruptedProjection),
+        diffCheckpoints,
+        hasCheckpointRef: () => Effect.succeed(false),
+      });
+      const midRun2Query = yield* CheckpointDiffQuery.CheckpointDiffQuery.pipe(
+        Effect.provide(midRun2Layer),
+      );
+      const run3Full = yield* midRun2Query.getFullThreadDiff({ threadId, toTurnCount: 3 });
+      assert.strictEqual(run3Full.diff, "full diff");
+      assert.strictEqual(diffCheckpoints.mock.calls[2]?.[0].fromCheckpointRef, secondRef);
     }).pipe(Effect.provide(NodeCrypto.layer)),
 );
