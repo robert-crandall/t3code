@@ -5747,5 +5747,6 @@
   "955c72bef3234e8a": "Cron",
   "09df32e4bd12631e": "Ausdruck ({zone})",
   "bbe0bd35701f926d": "Ausdruck",
-  "11212b8e06082d19": "5 Felder: Minute, Stunde, Tag, Monat, Wochentag. Beispiel: 0 9-17 * * 1-5 (stündlich an Werktagen, 9:00 bis 17:00)."
+  "11212b8e06082d19": "5 Felder: Minute, Stunde, Tag, Monat, Wochentag. Beispiel: 0 9-17 * * 1-5 (stündlich an Werktagen, 9:00 bis 17:00).",
+  "2702c02e3486dd1b": "Zu Thread hochstufen"
 }

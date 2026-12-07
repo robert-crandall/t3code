@@ -390,24 +390,75 @@ export const make = Effect.gen(function* () {
             )
           : undefined;
 
+      // Promoted side chats record earlier runs as missing checkpoints, then capture a pre-turn
+      // baseline ref before the first post-promotion run; fall back to that ref when present.
+      const existingScopeBaselineRef = (scopeId: typeof toCheckpoint.scopeId, ordinal: number) =>
+        checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: ordinal }).pipe(
+          Effect.provideService(Digest.Digest, digest),
+          Effect.flatMap((checkpointRef) =>
+            checkpointStore
+              .hasCheckpointRef({ cwd: toScope.cwd, checkpointRef })
+              .pipe(Effect.map((exists) => (exists ? checkpointRef : undefined))),
+          ),
+        );
+
       const firstScope =
         input.fromTurnCount === 0
           ? projection.checkpointScopes.find((scope) => scope.kind === "root_run")
           : undefined;
-      const fromCheckpointRef =
-        input.fromTurnCount === 0
-          ? firstScope === undefined
-            ? undefined
-            : yield* checkpointRefForScopeOrdinal({
-                scopeId: firstScope.id,
-                ordinalWithinScope: 0,
-              }).pipe(Effect.provideService(Digest.Digest, digest))
-          : (
-              parentCheckpoint ??
-              readyCheckpoints.find(
-                (checkpoint) => checkpoint.appRunOrdinal === input.fromTurnCount,
-              )
-            )?.ref;
+      let fromCheckpointRef: CheckpointRef | undefined;
+      if (input.fromTurnCount === 0) {
+        if (firstScope !== undefined) {
+          const zeroRef = yield* checkpointRefForScopeOrdinal({
+            scopeId: firstScope.id,
+            ordinalWithinScope: 0,
+          }).pipe(Effect.provideService(Digest.Digest, digest));
+          const hasMissingZero = projection.checkpoints.some(
+            (checkpoint) =>
+              checkpoint.status === "missing" &&
+              checkpoint.scopeId === toCheckpoint.scopeId &&
+              checkpoint.ordinalWithinScope === 0,
+          );
+          if (!hasMissingZero) {
+            fromCheckpointRef = zeroRef;
+          } else {
+            const earliestReadyOrdinal = readyCheckpoints
+              .filter((checkpoint) => checkpoint.scopeId === toCheckpoint.scopeId)
+              .reduce(
+                (min, checkpoint) => Math.min(min, checkpoint.ordinalWithinScope),
+                Number.POSITIVE_INFINITY,
+              );
+            fromCheckpointRef =
+              Number.isFinite(earliestReadyOrdinal) && earliestReadyOrdinal > 1
+                ? ((yield* existingScopeBaselineRef(
+                    toCheckpoint.scopeId,
+                    earliestReadyOrdinal - 1,
+                  )) ?? zeroRef)
+                : zeroRef;
+          }
+        }
+      } else {
+        fromCheckpointRef = (
+          parentCheckpoint ??
+          readyCheckpoints.find((checkpoint) => checkpoint.appRunOrdinal === input.fromTurnCount)
+        )?.ref;
+        if (
+          fromCheckpointRef === undefined &&
+          input.fromTurnCount === input.toTurnCount - 1 &&
+          toCheckpoint.ordinalWithinScope > 0 &&
+          projection.checkpoints.some(
+            (checkpoint) =>
+              checkpoint.status === "missing" &&
+              checkpoint.scopeId === toCheckpoint.scopeId &&
+              checkpoint.ordinalWithinScope === toCheckpoint.ordinalWithinScope - 1,
+          )
+        ) {
+          fromCheckpointRef = yield* existingScopeBaselineRef(
+            toCheckpoint.scopeId,
+            toCheckpoint.ordinalWithinScope - 1,
+          );
+        }
+      }
       if (fromCheckpointRef === undefined) {
         return yield* new CheckpointRefUnavailableError({
           operation,

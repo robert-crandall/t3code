@@ -1429,6 +1429,124 @@ describe("AgentAwarenessRelay", () => {
         );
       }),
   );
+
+  it.effect(
+    "suppresses historical completion when promoting a completed side chat, and re-parents waiting subagents",
+    () =>
+      Effect.gen(function* () {
+        const now = DateTime.makeUnsafe(NOW);
+        const sideChatId = ThreadId.make("thread:side-chat-promoted");
+        const grandchildId = ThreadId.make("thread:side-chat-subagent");
+        const shells = yield* Ref.make(
+          new Map<ThreadId, OrchestrationV2ThreadShell>([
+            [THREAD_ID, shell({ status: "completed" })],
+            [
+              sideChatId,
+              shell({
+                id: sideChatId,
+                status: "completed",
+                latestRunId: RunId.make("run:side-chat-1"),
+                latestRunCompletedAt: DateTime.makeUnsafe("2026-09-04T12:00:05.000Z"),
+                lineage: {
+                  parentThreadId: THREAD_ID,
+                  relationshipToParent: "fork",
+                  rootThreadId: THREAD_ID,
+                  sideChat: true,
+                },
+              }),
+            ],
+            [
+              grandchildId,
+              waitingChild({
+                id: grandchildId,
+                lineage: {
+                  parentThreadId: sideChatId,
+                  relationshipToParent: "subagent",
+                  rootThreadId: THREAD_ID,
+                },
+              }),
+            ],
+          ]),
+        );
+        const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+        const pulls = yield* Queue.unbounded<void>();
+        const { relay, publications } = yield* makeTestRelay({
+          readShell: (threadId) =>
+            Ref.get(shells).pipe(Effect.map((current) => current.get(threadId) ?? null)),
+          domainEvents: Stream.fromEffectRepeat(
+            Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
+          ),
+        });
+        yield* relay.start();
+        yield* Queue.take(pulls);
+
+        // Waiting subagent under the side chat initially rolls up to the parent thread.
+        yield* relay.publishThread(grandchildId);
+        yield* relay.drain;
+        assert.equal(publications.at(-1)?.state?.threadId, THREAD_ID);
+        assert.equal(publications.at(-1)?.state?.phase, "waiting_for_approval");
+
+        // Promote the side chat while its subagent is waiting: the approval moves to the promoted
+        // thread, and the old parent clears its waiting state.
+        yield* Ref.update(shells, (current) => {
+          const next = new Map(current);
+          const existing = next.get(sideChatId)!;
+          const { sideChat: _sideChat, ...promotedLineage } = existing.lineage;
+          next.set(sideChatId, { ...existing, lineage: promotedLineage });
+          return next;
+        });
+        yield* Queue.offer(events, {
+          id: EventId.make("event:promote-side-chat"),
+          type: "thread.metadata-updated",
+          threadId: sideChatId,
+          occurredAt: now,
+          payload: {} as never,
+        });
+        yield* Queue.take(pulls);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+        const promotedPub = publications.find((pub) => pub.state?.threadId === sideChatId);
+        assert.equal(promotedPub?.state?.phase, "waiting_for_approval");
+        const oldParentLast = [...publications]
+          .reverse()
+          .find((pub) => pub.url.endsWith(`/${encodeURIComponent(THREAD_ID)}`));
+        assert.notEqual(oldParentLast?.state?.phase, "waiting_for_approval");
+
+        // Promoting a completed side chat with no waiting subagent does not alert its old completion.
+        const quietSideChatId = ThreadId.make("thread:side-chat-quiet");
+        yield* Ref.update(shells, (current) => {
+          const next = new Map(current);
+          next.set(
+            quietSideChatId,
+            shell({
+              id: quietSideChatId,
+              status: "completed",
+              latestRunId: RunId.make("run:quiet-1"),
+              latestRunCompletedAt: DateTime.makeUnsafe("2026-09-04T12:00:05.000Z"),
+              lineage: {
+                parentThreadId: THREAD_ID,
+                relationshipToParent: "fork",
+                rootThreadId: THREAD_ID,
+              },
+            }),
+          );
+          return next;
+        });
+        yield* Queue.offer(events, {
+          id: EventId.make("event:promote-quiet-side-chat"),
+          type: "thread.metadata-updated",
+          threadId: quietSideChatId,
+          occurredAt: now,
+          payload: {} as never,
+        });
+        yield* Queue.take(pulls);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+        assert.isUndefined(
+          publications.find((pub) => pub.url.endsWith(`/${encodeURIComponent(quietSideChatId)}`)),
+        );
+      }),
+  );
 });
 
 it.effect("catches up after startup without polling after success", () =>

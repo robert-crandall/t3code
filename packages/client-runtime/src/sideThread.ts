@@ -92,3 +92,23 @@ export function resolveMobileSideThreadPresentation(input: {
 }): "inspector" | "full-screen" {
   return input.inspectorAvailable ? "inspector" : "full-screen";
 }
+
+export function canPromoteSideChat(
+  thread:
+    | {
+        readonly lineage: Pick<OrchestrationV2AppThread["lineage"], "sideChat">;
+        readonly archivedAt: unknown;
+        readonly deletedAt: unknown;
+        readonly latestUserMessageAt: unknown;
+      }
+    | null
+    | undefined,
+): boolean {
+  return (
+    thread != null &&
+    thread.lineage.sideChat === true &&
+    thread.archivedAt == null &&
+    thread.deletedAt == null &&
+    thread.latestUserMessageAt != null
+  );
+}

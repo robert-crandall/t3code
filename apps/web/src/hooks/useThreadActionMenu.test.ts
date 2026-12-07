@@ -121,6 +121,7 @@ vi.mock("./useSettings", () => ({
     }),
 }));
 vi.mock("./useThreadActions", () => ({
+  canPromoteSideChatThread: () => false,
   canTurnThreadIntoProject: () => false,
   useThreadActions: () =>
     Object.fromEntries(
@@ -134,6 +135,7 @@ vi.mock("./useThreadActions", () => ({
         "confirmAndUnpinThread",
         "archiveThread",
         "deleteThread",
+        "promoteSideChat",
       ].map((action) => [
         action,
         async () => {

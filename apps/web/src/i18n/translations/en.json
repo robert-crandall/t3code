@@ -13096,5 +13096,9 @@
   "a4c9ab5361faefe7": "Cron ({expression})",
   "0002755575f2658f": "Cron ({expression}) {zone}",
   "eda6a4ccc66dea8a": "Invalid cron expression",
-  "b51451a5469abdfb": "Use 5 fields: minute, hour, day, month, weekday (for example, 0 9-17 * * 1-5)."
+  "b51451a5469abdfb": "Use 5 fields: minute, hour, day, month, weekday (for example, 0 9-17 * * 1-5).",
+  "2702c02e3486dd1b": "Promote to thread",
+  "4e0f32efd6048022": "Promote to thread",
+  "92df39e8a99e12f6": "Could not promote the side chat",
+  "e02708fd7d7756f7": "Turns this side chat into a full thread in the sidebar."
 }

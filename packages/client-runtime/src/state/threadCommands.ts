@@ -464,6 +464,15 @@ export function createThreadEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => JSON.stringify([environmentId, input.sourceThreadId]),
       },
     }),
+    promoteSideChat: rowAction(
+      createEnvironmentCommand(runtime, {
+        label: "environment-data:commands:thread:promote-side-chat",
+        execute: (input: Pick<UpdateThreadMetadataInput, "threadId" | "commandId">) =>
+          updateThreadMetadata({ ...input, promoteSideChat: true }),
+        scheduler,
+        concurrency,
+      }),
+    ),
     mergeBack: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:merge-back",
       execute: mergeThreadBack,

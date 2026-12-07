@@ -13088,5 +13088,9 @@
   "a4c9ab5361faefe7": "Cron ({expression})",
   "0002755575f2658f": "Cron ({expression}) {zone}",
   "eda6a4ccc66dea8a": "Expression cron invalide",
-  "b51451a5469abdfb": "Utilisez 5 champs : minute, heure, jour, mois, jour de la semaine (par exemple, 0 9-17 * * 1-5)."
+  "b51451a5469abdfb": "Utilisez 5 champs : minute, heure, jour, mois, jour de la semaine (par exemple, 0 9-17 * * 1-5).",
+  "2702c02e3486dd1b": "Promouvoir en fil",
+  "4e0f32efd6048022": "Promouvoir en fil",
+  "92df39e8a99e12f6": "Impossible de promouvoir la discussion annexe",
+  "e02708fd7d7756f7": "Transforme cette discussion annexe en un fil complet dans la barre latérale."
 }

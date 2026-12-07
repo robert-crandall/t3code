@@ -50,6 +50,7 @@ function makeProjection(): ProjectionCheckpointContext {
 function layerFor(input: {
   readonly projection: Effect.Effect<ProjectionCheckpointContext, OrchestratorProjectionError>;
   readonly diffCheckpoints?: CheckpointStore.CheckpointStore["Service"]["diffCheckpoints"];
+  readonly hasCheckpointRef?: CheckpointStore.CheckpointStore["Service"]["hasCheckpointRef"];
   readonly authoredPaths?: ReadonlySet<string>;
 }) {
   return CheckpointDiffQuery.layer.pipe(
@@ -60,6 +61,9 @@ function layerFor(input: {
         }),
         Layer.mock(CheckpointStore.CheckpointStore)({
           diffCheckpoints: input.diffCheckpoints ?? (() => Effect.succeed("diff")),
+          ...(input.hasCheckpointRef === undefined
+            ? {}
+            : { hasCheckpointRef: input.hasCheckpointRef }),
           listAuthoredPaths: () => Effect.succeed(input.authoredPaths ?? null),
         }),
       ),
@@ -433,3 +437,66 @@ it.effect("answers a turn in a folder that is not a repository with an empty pat
     assert.isUndefined(result.repositories);
   }).pipe(Effect.provide(layer));
 });
+
+it.effect(
+  "diffs a post-promotion turn against its pre-turn baseline ref after missing side-chat checkpoints",
+  () => {
+    const diffCheckpoints = vi.fn<CheckpointStore.CheckpointStore["Service"]["diffCheckpoints"]>(
+      () => Effect.succeed("promoted diff"),
+    );
+    const projection: ProjectionCheckpointContext = {
+      runs: [
+        { id: firstRunId, ordinal: 1, status: "completed" },
+        { id: secondRunId, ordinal: 2, status: "completed" },
+      ],
+      checkpointScopes: [{ id: firstScopeId, runId: firstRunId, kind: "root_run", cwd: "/repo" }],
+      checkpoints: [
+        {
+          scopeId: firstScopeId,
+          runId: null,
+          ordinalWithinScope: 0,
+          appRunOrdinal: null,
+          status: "missing",
+          ref: CheckpointRef.make("refs/t3/test/missing-0"),
+        },
+        {
+          scopeId: firstScopeId,
+          runId: firstRunId,
+          ordinalWithinScope: 1,
+          appRunOrdinal: 1,
+          status: "missing",
+          ref: CheckpointRef.make("refs/t3/test/missing-1"),
+        },
+        {
+          scopeId: firstScopeId,
+          runId: secondRunId,
+          ordinalWithinScope: 2,
+          appRunOrdinal: 2,
+          status: "ready",
+          ref: secondRef,
+        },
+      ],
+    };
+
+    return Effect.gen(function* () {
+      const expectedBaselineRef = yield* checkpointRefForScopeOrdinal({
+        scopeId: firstScopeId,
+        ordinalWithinScope: 1,
+      });
+      const layer = layerFor({
+        projection: Effect.succeed(projection),
+        diffCheckpoints,
+        hasCheckpointRef: ({ checkpointRef }) =>
+          Effect.succeed(checkpointRef === expectedBaselineRef),
+      });
+      const query = yield* CheckpointDiffQuery.CheckpointDiffQuery.pipe(Effect.provide(layer));
+      const turnDiff = yield* query.getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 });
+      const fullDiff = yield* query.getFullThreadDiff({ threadId, toTurnCount: 2 });
+
+      assert.strictEqual(turnDiff.diff, "promoted diff");
+      assert.strictEqual(fullDiff.diff, "promoted diff");
+      assert.strictEqual(diffCheckpoints.mock.calls[0]?.[0].fromCheckpointRef, expectedBaselineRef);
+      assert.strictEqual(diffCheckpoints.mock.calls[1]?.[0].fromCheckpointRef, expectedBaselineRef);
+    }).pipe(Effect.provide(NodeCrypto.layer));
+  },
+);

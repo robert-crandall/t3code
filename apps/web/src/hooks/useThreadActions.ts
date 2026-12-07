@@ -6,6 +6,7 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { canPromoteSideChat } from "@t3tools/client-runtime/side-thread";
 import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
@@ -288,6 +289,18 @@ export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
   return project !== null && isScratchProject(project, config.scratchWorkspaceRoot);
 }
 
+/** A side chat after its first message, on a server that supports promoting it to a full thread. */
+export function canPromoteSideChatThread(threadRef: ScopedThreadRef): boolean {
+  if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) {
+    return false;
+  }
+  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(threadRef.environmentId);
+  if (config?.environment.capabilities.sideChatPromote !== true) {
+    return false;
+  }
+  return canPromoteSideChat(readThreadShell(threadRef));
+}
+
 function threadOperationFailure(target: ScopedThreadRef) {
   return readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope)
     ? null
@@ -306,6 +319,9 @@ export function useThreadActions() {
     reportFailure: false,
   });
   const unarchiveThreadMutation = useOrchestrationCommand(threadEnvironment.unarchive, {
+    reportFailure: false,
+  });
+  const promoteSideChatMutation = useOrchestrationCommand(threadEnvironment.promoteSideChat, {
     reportFailure: false,
   });
   const deleteThreadMutation = useOrchestrationCommand(threadEnvironment.delete, {
@@ -1108,6 +1124,11 @@ export function useThreadActions() {
     setThreadBackground,
     turnThreadIntoProject: (target: ScopedThreadRef) =>
       createProjectFromThread({
+        environmentId: target.environmentId,
+        input: { threadId: target.threadId },
+      }),
+    promoteSideChat: (target: ScopedThreadRef) =>
+      promoteSideChatMutation({
         environmentId: target.environmentId,
         input: { threadId: target.threadId },
       }),

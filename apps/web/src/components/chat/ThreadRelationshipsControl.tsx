@@ -87,6 +87,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { AgentElapsed } from "./AgentElapsed";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
+import { canPromoteSideChatThread, usePromoteSideChat } from "../../hooks/usePromoteSideChat";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 
@@ -524,6 +525,7 @@ export function ThreadRelationshipsPanel(props: {
   const parentProjection = useQuietThreadProjection(parentRef)?.projection;
   const navigate = useNavigate();
   const trigger = useSideThreadTrigger();
+  const { promote: promoteSideChat } = usePromoteSideChat();
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack);
   const stopSession = useAtomCommand(threadEnvironment.stopSession);
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn);
@@ -865,9 +867,15 @@ export function ThreadRelationshipsPanel(props: {
     const project = projects.find((project) => project.id === node?.thread?.projectId);
     const isSideChat = node?.thread?.lineage.sideChat === true && !isParent;
     const hint = relationshipHint(edge, props.threadId, isSideChat, m);
+    const sideChatRef = isSideChat ? scopeThreadRef(props.environmentId, threadId) : null;
     const openProps =
       isSideChat || (isSubagent && !isParent)
-        ? trigger((intent) => openSideThreadRow(threadId, intent))
+        ? trigger((intent) => openSideThreadRow(threadId, intent), {
+            onPromote:
+              sideChatRef !== null && canPromoteSideChatThread(sideChatRef)
+                ? () => void promoteSideChat(sideChatRef, { panelRef: ref })
+                : undefined,
+          })
         : { onClick: () => openThread(threadId) };
     const RelationshipPopup = agent ? ThreadHoverCardPopup : TooltipPopup;
     const relationshipTooltip = agent ? (

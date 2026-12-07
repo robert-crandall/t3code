@@ -50,6 +50,7 @@ import {
   revertThreadCheckpoint,
   resumeThreadQueue,
   startThreadTurn,
+  updateThreadMetadata,
 } from "./commands.ts";
 
 const layerTestRandom = Layer.succeed(
@@ -1017,6 +1018,29 @@ describe("V2 environment commands", () => {
           type: "thread.stop",
           commandId: "stop-outside-history-window",
           threadId: v2ThreadId,
+        },
+      ]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("dispatches promoteSideChat through thread.metadata.update", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+
+      const result = yield* updateThreadMetadata({
+        commandId: CommandId.make("promote-side-chat-1"),
+        threadId: v2ThreadId,
+        promoteSideChat: true,
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+      expect(result).toEqual({ sequence: 1 });
+      expect(commands).toEqual([
+        {
+          type: "thread.metadata.update",
+          commandId: "promote-side-chat-1",
+          threadId: v2ThreadId,
+          promoteSideChat: true,
         },
       ]);
     }).pipe(Effect.provide(layerTestRandom)),

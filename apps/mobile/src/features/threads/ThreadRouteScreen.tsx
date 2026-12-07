@@ -1,5 +1,6 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { canPromoteSideChat } from "@t3tools/client-runtime/side-thread";
 import { useRememberThreadProject } from "./useRememberThreadProject";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
@@ -467,6 +468,8 @@ function ThreadRouteContent(
   const selectDetail = useSelectWorkspaceDetail();
   const openPullRequest = useOpenPullRequest();
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack, "merge thread back");
+  const promoteSideChat = useAtomCommand(threadEnvironment.promoteSideChat, "promote side chat");
+  const [promotingSideChat, setPromotingSideChat] = useState(false);
   const mergeBackTargetThreadId = resolveMergeBackTargetThreadId(selectedThreadDetail);
   const mergeBackRun =
     selectedThreadDetail === null ? null : resolveLatestMergeBackRun(selectedThreadDetail);
@@ -525,6 +528,23 @@ function ThreadRouteContent(
     if (previewTarget) revealPreview();
   }, [previewTarget]);
   const routeEnvironmentRuntime = useRemoteEnvironmentRuntime(environmentId);
+  const canPromoteSelectedSideChat =
+    canOperateThread &&
+    routeEnvironmentRuntime?.serverConfig?.environment.capabilities.sideChatPromote === true &&
+    canPromoteSideChat(selectedThread);
+  const handlePromoteSideChat = async () => {
+    if (promotingSideChat || !selectedThread || !canPromoteSelectedSideChat) return;
+    setPromotingSideChat(true);
+    const result = await promoteSideChat({
+      environmentId: selectedThread.environmentId,
+      input: { threadId: selectedThread.id },
+    });
+    setPromotingSideChat(false);
+    if (result._tag !== "Success") return;
+    if (props.inspectorPresentation && "onMaximize" in props.inspectorPresentation) {
+      props.inspectorPresentation.onMaximize();
+    }
+  };
   const routeConnectionState =
     routeEnvironmentRuntime?.connectionState ?? (environmentId ? "available" : connectionState);
   const routeConnectionError = routeEnvironmentRuntime
@@ -1016,6 +1036,10 @@ function ThreadRouteContent(
     <ThreadInspectorHeader
       title={selectedThread?.title ?? gt("Thread")}
       subtitle={threadStatusLabel ?? undefined}
+      onPromoteSideChat={
+        canPromoteSelectedSideChat ? () => void handlePromoteSideChat() : undefined
+      }
+      promotingSideChat={promotingSideChat}
       {...props.inspectorPresentation}
     />
   ) : null;
@@ -1059,6 +1083,10 @@ function ThreadRouteContent(
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}
+              onPromoteSideChat={
+                canPromoteSelectedSideChat ? () => void handlePromoteSideChat() : undefined
+              }
+              promotingSideChat={promotingSideChat}
             />
           )
         }
