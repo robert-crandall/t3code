@@ -273,13 +273,17 @@ function makeForkDeltaSummary(input: {
 
 const SIDE_CHAT_CONTEXT_MAX_CHARS = 8_000;
 
+const SIDE_CHAT_CONTEXT_FRAMING =
+  "You are in a side chat beside the main thread. The main thread may still be running in the same worktree. Answer the user's questions; do not continue or redo the main thread's task.";
+const PROMOTED_SIDE_CHAT_CONTEXT_FRAMING =
+  "This thread was promoted from a side chat beside its parent thread. The parent thread may still be running in the same worktree.";
+
 /** Oldest first; raw parent items are summarized only until the context cap is reached. */
 export function makeSideChatContext(input: {
   readonly parentThreadId: ThreadId;
   readonly digest: ReadonlyArray<string | OrchestrationV2TurnItem>;
 }): string {
-  const framing =
-    "You are in a side chat beside the main thread. The main thread may still be running in the same worktree. Answer the user's questions; do not continue or redo the main thread's task.";
+  const framing = SIDE_CHAT_CONTEXT_FRAMING;
   const header = "Main thread activity since this side chat's starting point:";
   const truncated = "- Earlier items truncated.";
   const footer = `Use t3_thread_read on thread ${input.parentThreadId} to see the main thread's live state.`;
@@ -310,6 +314,11 @@ export function makeSideChatContext(input: {
 /** Side chat context is prepended to the provider prompt, never replayed as budgeted history. */
 export const isSideChatContextHandoff = (handoff: OrchestrationV2ContextHandoff): boolean =>
   handoff.strategy === "manual_context" && handoff.transferId != null;
+
+export const formatSideChatContextForThread = (summaryText: string, sideChat: boolean): string =>
+  !sideChat && summaryText.startsWith(SIDE_CHAT_CONTEXT_FRAMING)
+    ? `${PROMOTED_SIDE_CHAT_CONTEXT_FRAMING}${summaryText.slice(SIDE_CHAT_CONTEXT_FRAMING.length)}`
+    : summaryText;
 
 function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>): string {
   const sections = items.flatMap((item) => {

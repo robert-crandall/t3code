@@ -106,4 +106,22 @@ describe("buildThreadActionMenuItems", () => {
     });
     expect(markedReadOnly.find((item) => item.id === "background-unmark")?.disabled).toBe(true);
   });
+
+  it("shows Promote to thread for promotable side chats and disables it without operate permission", () => {
+    const defaultItems = buildThreadActionMenuItems(baseState);
+    expect(defaultItems.find((item) => item.id === "promote-side-chat")).toBeUndefined();
+
+    const promotable = buildThreadActionMenuItems({
+      ...baseState,
+      canPromoteSideChat: true,
+    });
+    expect(promotable.find((item) => item.id === "promote-side-chat")?.disabled).toBeFalsy();
+
+    const readOnly = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      canPromoteSideChat: true,
+    });
+    expect(readOnly.find((item) => item.id === "promote-side-chat")?.disabled).toBe(true);
+  });
 });

@@ -186,6 +186,7 @@ import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider"
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import { PopoverCreateHandle } from "./ui/popover";
 import {
+  type ThreadSurface,
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
   selectThreadPanelOpen,
@@ -327,6 +328,7 @@ import { ChatHeader } from "./chat/ChatHeader";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
+import { canPromoteSideChatThread, usePromoteSideChat } from "../hooks/usePromoteSideChat";
 import { useRemoteOpenState } from "~/remoteOpen";
 import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
 import { useOpenFavoriteEditorShortcut } from "./chat/OpenInPickerShortcut";
@@ -3068,6 +3070,19 @@ export default function ChatView(props: ChatViewProps) {
                 : null;
   const openSideChatStable = useStableCallback(() => void sideChat.open());
   const openSurfaceInMainView = useOpenSurfaceInMainView(activeThreadRef);
+  const { promote: promoteSideChat } = usePromoteSideChat();
+  const canPromoteSideChatSurface = useStableCallback(
+    (surface: ThreadSurface) =>
+      activeThreadRef !== null &&
+      canPromoteSideChatThread(scopeThreadRef(activeThreadRef.environmentId, surface.threadId)),
+  );
+  const promoteSideChatSurface = useStableCallback((surface: ThreadSurface) => {
+    if (activeThreadRef === null) return;
+    void promoteSideChat(scopeThreadRef(activeThreadRef.environmentId, surface.threadId), {
+      panelRef: activeThreadRef,
+      surfaceId: surface.id,
+    });
+  });
   const sendSideChatStable = useStableCallback(sideChat.open);
   const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
     useTimelineRewind({
@@ -4277,6 +4292,8 @@ export default function ChatView(props: ChatViewProps) {
           onCloseSurface={closeRightPanelSurfaceStable}
           onCloseSelectedSurfaces={closeSelectedRightPanelSurfaces}
           onOpenInMainView={openSurfaceInMainView}
+          canPromoteSideChat={canPromoteSideChatSurface}
+          onPromoteSideChat={promoteSideChatSurface}
           onRenameDevice={(surfaceId, title) => {
             if (activeThreadRef)
               useRightPanelStore.getState().renameDevice(activeThreadRef, surfaceId, title);

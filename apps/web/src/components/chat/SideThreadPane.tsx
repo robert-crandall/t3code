@@ -1,5 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
+import { canPromoteSideChat, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
   isAtomCommandInterrupted,
@@ -14,6 +15,7 @@ import { useEffect, useState } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { ComposerHandleContext } from "../../composerHandleContext";
+import { usePromoteSideChat } from "../../hooks/usePromoteSideChat";
 import { useClientSettings } from "../../hooks/useSettings";
 import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
@@ -25,6 +27,7 @@ import {
   useRightPanelStore,
 } from "../../rightPanelStore";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
+import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentShellStatus } from "../../state/shell";
 import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
@@ -92,11 +95,16 @@ export default function SideThreadPane(props: {
   const kind = sideThreadKindOf(thread) ?? "subagent";
   const isSideChat = kind === "side-chat";
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(parentRef.environmentId));
+  const supportsSideChatPromote = serverConfig?.environment.capabilities.sideChatPromote === true;
+  const { promote: promoteSideChat, promoting } = usePromoteSideChat();
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
   const [deleting, setDeleting] = useState(false);
   // Closing an unused side chat deletes it, which would leave the link unreadable.
   const canAddToChat = shell !== null && shell.latestUserMessageAt !== null;
+  const canPromote =
+    supportsSideChatPromote && canOperate && canPromoteSideChat(shell) && !promoting;
   const addToChat = () => {
     if (!canAddToChat) return;
     useComposerDraftStore
@@ -104,6 +112,10 @@ export default function SideThreadPane(props: {
       .addThreadContexts(parentRef, [threadContextRecord(threadRef, shell.title)], {
         insertAtCaret: false,
       });
+  };
+  const promoteToThread = () => {
+    if (!canPromote) return;
+    void promoteSideChat(threadRef, { panelRef: parentRef, surfaceId: surface.id });
   };
 
   const deleteSideChat = async () => {
@@ -178,6 +190,26 @@ export default function SideThreadPane(props: {
             }
             side="bottom"
           />
+          {supportsSideChatPromote ? (
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  aria-disabled={!canPromote || undefined}
+                  onClick={promoteToThread}
+                >
+                  <T>Promote to thread</T>
+                </Button>
+              }
+              label={
+                canPromote
+                  ? gt("Turns this side chat into a full thread in the sidebar.")
+                  : gt("Available after the first message.")
+              }
+              side="bottom"
+            />
+          ) : null}
           <Button
             variant="ghost"
             size="icon-xs"

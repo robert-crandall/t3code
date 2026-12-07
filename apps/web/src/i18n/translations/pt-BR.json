@@ -13088,5 +13088,9 @@
   "a4c9ab5361faefe7": "Cron ({expression})",
   "0002755575f2658f": "Cron ({expression}) {zone}",
   "eda6a4ccc66dea8a": "Expressão cron inválida",
-  "b51451a5469abdfb": "Use 5 campos: minuto, hora, dia, mês, dia da semana (por exemplo, 0 9-17 * * 1-5)."
+  "b51451a5469abdfb": "Use 5 campos: minuto, hora, dia, mês, dia da semana (por exemplo, 0 9-17 * * 1-5).",
+  "2702c02e3486dd1b": "Promover para thread",
+  "4e0f32efd6048022": "Promover para thread",
+  "92df39e8a99e12f6": "Não foi possível promover o chat paralelo",
+  "e02708fd7d7756f7": "Transforma este chat paralelo em uma thread completa na barra lateral."
 }

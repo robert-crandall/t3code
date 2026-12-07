@@ -75,8 +75,15 @@ export const layer: Layer.Layer<
       readonly scopeId: CheckpointScopeId;
     }) {
       const context = yield* projections.getCheckpointCaptureContext(input.threadId, input);
-      const { run, rootNode, scope, providerThread, preservedCheckpointOrdinals, sideChat } =
-        context;
+      const {
+        run,
+        rootNode,
+        scope,
+        providerThread,
+        preservedCheckpointOrdinals,
+        missingBaselineCheckpoint,
+        sideChat,
+      } = context;
       // Runs settle before capture; `waiting` is a run persisted before captures ran after settling.
       const settled =
         run?.status === "completed" || run?.status === "interrupted" || run?.status === "cancelled";
@@ -141,7 +148,20 @@ export const layer: Layer.Layer<
         const threadStartCheckpoint =
           baselineOrdinalWithinScope === 0 || isPreserved(0) ? null : yield* materializeBaseline(0);
         const baselineCheckpoint = isPreserved(baselineOrdinalWithinScope)
-          ? null
+          ? !sideChat && missingBaselineCheckpoint !== undefined
+            ? yield* materializeBaseline(baselineOrdinalWithinScope).pipe(
+                Effect.map((materialized) =>
+                  materialized.status === "ready"
+                    ? {
+                        ...missingBaselineCheckpoint,
+                        ref: materialized.ref,
+                        status: "ready" as const,
+                        capturedAt: materialized.capturedAt,
+                      }
+                    : null,
+                ),
+              )
+            : null
           : yield* materializeBaseline(baselineOrdinalWithinScope);
         const checkpoint = yield* checkpoints.capture({
           scope,
@@ -309,6 +329,9 @@ export const layer: Layer.Layer<
                       id: yield* ids.allocate.event({ threadId: input.threadId, commandId }),
                       type: "checkpoint.captured" as const,
                       threadId: input.threadId,
+                      ...(baselineCheckpoint.runId === null
+                        ? {}
+                        : { runId: baselineCheckpoint.runId }),
                       nodeId: baselineCheckpoint.nodeId,
                       driver: providerThread.driver,
                       providerInstanceId: run.providerInstanceId,

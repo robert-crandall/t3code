@@ -498,3 +498,17 @@ it.effect("portable fork history keeps history past a restarted scheduled fresh 
     ]);
   }),
 );
+
+it("formatSideChatContextForThread swaps side-chat framing after promotion while keeping digest", () => {
+  const parentId = ThreadId.make("thread:parent-context");
+  const summary = ContextHandoffService.makeSideChatContext({
+    parentThreadId: parentId,
+    digest: ["- User: Check the migration plan"],
+  });
+  assert.strictEqual(ContextHandoffService.formatSideChatContextForThread(summary, true), summary);
+  const promoted = ContextHandoffService.formatSideChatContextForThread(summary, false);
+  assert.notInclude(promoted, "do not continue or redo the main thread's task");
+  assert.include(promoted, "promoted from a side chat");
+  assert.include(promoted, "- User: Check the migration plan");
+  assert.include(promoted, parentId);
+});

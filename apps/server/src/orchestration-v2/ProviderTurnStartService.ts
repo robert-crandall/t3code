@@ -727,7 +727,6 @@ export const layer: Layer.Layer<
                     ))),
             )));
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
-        projection.thread.lineage.sideChat === true &&
         ContextHandoffService.isSideChatContextHandoff(handoff);
       const handoffs = projection.contextHandoffs.filter(
         (handoff) =>
@@ -2433,7 +2432,10 @@ export const layer: Layer.Layer<
           const sideChatContext =
             sideChatHandoff === undefined || compact || slashCommand
               ? ""
-              : sideChatHandoff.summaryText;
+              : ContextHandoffService.formatSideChatContextForThread(
+                  sideChatHandoff.summaryText,
+                  projection.thread.lineage.sideChat === true,
+                );
           // Record inline handoffs before startTurn so an immediate dropped terminal can restore them.
           inlineDeliveredHandoffs = [
             ...delivery.inlineHandoffs.map((handoff) =>

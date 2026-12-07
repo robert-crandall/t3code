@@ -151,7 +151,7 @@ export function projectThreadAwarenessV2(
   };
 }
 
-function resolveThreadAwarenessPhaseV2(
+export function resolveThreadAwarenessPhaseV2(
   thread: ProjectThreadAwarenessV2Input["thread"],
   subagentRequest: SubagentRequestAwareness | null,
 ): AgentAwarenessPhase | null {

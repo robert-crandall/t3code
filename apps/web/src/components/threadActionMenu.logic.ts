@@ -6,6 +6,7 @@ import { m, type MessageResolver } from "../i18n/messages";
 
 export type ThreadActionMenuId =
   | "find"
+  | "promote-side-chat"
   | "new-thread-on-branch"
   | "filter-by-project"
   | "turn-into-project"
@@ -131,6 +132,8 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** A side chat after its first message, on a server that supports promotion. */
+  readonly canPromoteSideChat?: boolean;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -176,6 +179,15 @@ export function buildThreadActionMenuItems(
   const items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.canFind
       ? [{ id: "find" as const, label: resolve(msg("Find in thread")), icon: "text-search" }]
+      : []),
+    ...(state.canPromoteSideChat
+      ? [
+          {
+            id: "promote-side-chat" as const,
+            label: resolve(msg("Promote to thread")),
+            icon: "message-square-plus",
+          },
+        ]
       : []),
     ...(state.branch
       ? [

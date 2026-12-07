@@ -2,6 +2,7 @@ import { ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  canPromoteSideChat,
   resolveMobileSideThreadPresentation,
   resolveSideThreadOpenTarget,
   sideThreadComposer,
@@ -104,5 +105,27 @@ describe("resolveMobileSideThreadPresentation", () => {
   it("uses the inspector wherever the layout has one, else the full screen", () => {
     expect(resolveMobileSideThreadPresentation({ inspectorAvailable: true })).toBe("inspector");
     expect(resolveMobileSideThreadPresentation({ inspectorAvailable: false })).toBe("full-screen");
+  });
+});
+
+describe("canPromoteSideChat", () => {
+  const base = {
+    lineage: { sideChat: true },
+    archivedAt: null,
+    deletedAt: null,
+    latestUserMessageAt: "2026-01-01T00:00:00.000Z",
+  };
+
+  it("allows live side chats after the first message", () => {
+    expect(canPromoteSideChat(base)).toBe(true);
+  });
+
+  it("rejects empty, archived, deleted, or non-side-chat threads", () => {
+    expect(canPromoteSideChat(null)).toBe(false);
+    expect(canPromoteSideChat({ ...base, latestUserMessageAt: null })).toBe(false);
+    expect(canPromoteSideChat({ ...base, archivedAt: "2026-01-01T00:00:00.000Z" })).toBe(false);
+    expect(canPromoteSideChat({ ...base, deletedAt: "2026-01-01T00:00:00.000Z" })).toBe(false);
+    expect(canPromoteSideChat({ ...base, lineage: { sideChat: false } })).toBe(false);
+    expect(canPromoteSideChat({ ...base, lineage: {} })).toBe(false);
   });
 });

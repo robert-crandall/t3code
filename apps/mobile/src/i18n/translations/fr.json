@@ -5741,5 +5741,6 @@
   "955c72bef3234e8a": "Cron",
   "09df32e4bd12631e": "Expression ({zone})",
   "bbe0bd35701f926d": "Expression",
-  "11212b8e06082d19": "5 champs : minute, heure, jour, mois, jour de la semaine. Exemple : 0 9-17 * * 1-5 (toutes les heures en semaine, de 9 h à 17 h)."
+  "11212b8e06082d19": "5 champs : minute, heure, jour, mois, jour de la semaine. Exemple : 0 9-17 * * 1-5 (toutes les heures en semaine, de 9 h à 17 h).",
+  "2702c02e3486dd1b": "Promouvoir en fil"
 }

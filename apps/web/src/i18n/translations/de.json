@@ -13088,5 +13088,9 @@
   "a4c9ab5361faefe7": "Cron ({expression})",
   "0002755575f2658f": "Cron ({expression}) {zone}",
   "eda6a4ccc66dea8a": "Ungültiger Cron-Ausdruck",
-  "b51451a5469abdfb": "Verwende 5 Felder: Minute, Stunde, Tag, Monat, Wochentag (zum Beispiel 0 9-17 * * 1-5)."
+  "b51451a5469abdfb": "Verwende 5 Felder: Minute, Stunde, Tag, Monat, Wochentag (zum Beispiel 0 9-17 * * 1-5).",
+  "2702c02e3486dd1b": "Zu Thread hochstufen",
+  "4e0f32efd6048022": "Zu Thread hochstufen",
+  "92df39e8a99e12f6": "Nebenchat konnte nicht hochgestuft werden",
+  "e02708fd7d7756f7": "Wandelt diesen Nebenchat in einen vollständigen Thread in der Seitenleiste um."
 }

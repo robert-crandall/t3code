@@ -13095,5 +13095,9 @@
   "a4c9ab5361faefe7": "Cron ({expression})",
   "0002755575f2658f": "Cron ({expression}) {zone}",
   "eda6a4ccc66dea8a": "Ogiltigt cron-uttryck",
-  "b51451a5469abdfb": "Använd 5 fält: minut, timme, dag, månad, veckodag (till exempel 0 9-17 * * 1-5)."
+  "b51451a5469abdfb": "Använd 5 fält: minut, timme, dag, månad, veckodag (till exempel 0 9-17 * * 1-5).",
+  "2702c02e3486dd1b": "Gör till tråd",
+  "4e0f32efd6048022": "Gör till tråd",
+  "92df39e8a99e12f6": "Det gick inte att göra sidochatten till en tråd",
+  "e02708fd7d7756f7": "Omvandlar den här sidochatten till en fullständig tråd i sidofältet."
 }

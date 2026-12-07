@@ -5741,5 +5741,6 @@
   "955c72bef3234e8a": "Cron",
   "09df32e4bd12631e": "Expressão ({zone})",
   "bbe0bd35701f926d": "Expressão",
-  "11212b8e06082d19": "5 campos: minuto, hora, dia, mês, dia da semana. Exemplo: 0 9-17 * * 1-5 (a cada hora em dias úteis, das 9:00 às 17:00)."
+  "11212b8e06082d19": "5 campos: minuto, hora, dia, mês, dia da semana. Exemplo: 0 9-17 * * 1-5 (a cada hora em dias úteis, das 9:00 às 17:00).",
+  "2702c02e3486dd1b": "Promover para thread"
 }

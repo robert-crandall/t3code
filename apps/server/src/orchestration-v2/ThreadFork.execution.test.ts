@@ -1996,3 +1996,88 @@ it.effect("a native fork that fails before its last attempt still forks natively
     assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "native_fork");
   }),
 );
+
+it.effect(
+  "promoting a side chat clears sideChat and forkedFrom, preserves local timeline, and breaks parent delete cascade",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const parentId = ThreadId.make("promote-side-chat-parent");
+      const parentRunId = RunId.make("promote-side-chat-parent-run");
+      const sideChatId = ThreadId.make("promote-side-chat-child");
+      const sideChatRunId = RunId.make("promote-side-chat-child-run");
+
+      yield* createParent(parentId);
+      yield* writeParentRun({
+        threadId: parentId,
+        runId: parentRunId,
+        ordinal: 1,
+        status: "completed",
+        text: "Parent turn",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("promote-side-chat-fork"),
+        sourceThreadId: parentId,
+        targetThreadId: sideChatId,
+        sourcePoint: { type: "run", runId: parentRunId },
+        sideChat: true,
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      const emptyRejected = yield* orchestrator
+        .dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("promote-side-chat-empty"),
+          threadId: sideChatId,
+          promoteSideChat: true,
+        })
+        .pipe(Effect.flip);
+      assert.equal(emptyRejected._tag, "OrchestratorDispatchError");
+
+      yield* writeParentRun({
+        threadId: sideChatId,
+        runId: sideChatRunId,
+        ordinal: 1,
+        status: "completed",
+        text: "Side chat question",
+      });
+
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("promote-side-chat-now"),
+        threadId: sideChatId,
+        promoteSideChat: true,
+      });
+
+      const promoted = yield* orchestrator.getThreadProjection(sideChatId);
+      assert.isUndefined(promoted.thread.lineage.sideChat);
+      assert.equal(promoted.thread.lineage.parentThreadId, parentId);
+      assert.equal(promoted.thread.lineage.relationshipToParent, "fork");
+      assert.isNull(promoted.thread.forkedFrom);
+      assert.equal(promoted.thread.promotedTerminalRunId, sideChatRunId);
+      assert.deepEqual(
+        promoted.turnItems.flatMap((item) => (item.type === "user_message" ? [item.text] : [])),
+        ["Side chat question"],
+      );
+
+      const secondPromote = yield* orchestrator
+        .dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("promote-side-chat-again"),
+          threadId: sideChatId,
+          promoteSideChat: true,
+        })
+        .pipe(Effect.flip);
+      assert.equal(secondPromote._tag, "OrchestratorDispatchError");
+
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("promote-side-chat-delete-parent"),
+        threadId: parentId,
+      });
+      const stillAlive = yield* orchestrator.getThreadProjection(sideChatId);
+      assert.isNull(stillAlive.thread.deletedAt);
+    }).pipe(Effect.provide(forkCases[0]!.layer)),
+);

@@ -159,6 +159,10 @@ export interface RightPanelTabsProps {
   onOpenInMainView?: (
     surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" }>,
   ) => void;
+  /** Whether a side-chat tab can be promoted into a full thread. */
+  canPromoteSideChat?: (surface: Extract<RightPanelSurface, { kind: "thread" }>) => boolean;
+  /** Promotes a side-chat tab into a full thread and opens it in the main view. */
+  onPromoteSideChat?: (surface: Extract<RightPanelSurface, { kind: "thread" }>) => void;
   onCloseOtherSurfaces: (surface: RightPanelSurface) => void;
   onCloseSurfacesToRight: (surface: RightPanelSurface) => void;
   onCloseAllSurfaces: () => void;
@@ -242,6 +246,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
 
 type TabContextMenuAction =
   | "open-in-main-view"
+  | "promote-to-thread"
   | "rename"
   | "copy-path"
   | "duplicate"
@@ -1399,6 +1404,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     if ((surface.kind === "thread" || surface.kind === "linked-thread") && props.onOpenInMainView) {
       items.push({ id: "open-in-main-view", label: gt("Open in main view") });
     }
+    if (
+      surface.kind === "thread" &&
+      props.onPromoteSideChat &&
+      props.canPromoteSideChat?.(surface)
+    ) {
+      items.push({ id: "promote-to-thread", label: gt("Promote to thread") });
+    }
     if (surface.kind === "device" && props.onRenameDevice)
       items.push({ id: "rename", label: gt("Rename") });
     if (surface.kind === "file" && surface.attachment === undefined) {
@@ -1454,6 +1466,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       case "open-in-main-view":
         if (surface.kind === "thread" || surface.kind === "linked-thread") {
           props.onOpenInMainView?.(surface);
+        }
+        break;
+      case "promote-to-thread":
+        if (surface.kind === "thread") {
+          props.onPromoteSideChat?.(surface);
         }
         break;
       case "rename":

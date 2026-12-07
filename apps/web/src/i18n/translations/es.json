@@ -13083,5 +13083,9 @@
   "a4c9ab5361faefe7": "Cron ({expression})",
   "0002755575f2658f": "Cron ({expression}) {zone}",
   "eda6a4ccc66dea8a": "Expresión cron no válida",
-  "b51451a5469abdfb": "Usa 5 campos: minuto, hora, día, mes, día de la semana (por ejemplo, 0 9-17 * * 1-5)."
+  "b51451a5469abdfb": "Usa 5 campos: minuto, hora, día, mes, día de la semana (por ejemplo, 0 9-17 * * 1-5).",
+  "2702c02e3486dd1b": "Promover a hilo",
+  "4e0f32efd6048022": "Promover a hilo",
+  "92df39e8a99e12f6": "No se pudo promover el chat lateral",
+  "e02708fd7d7756f7": "Convierte este chat lateral en un hilo completo en la barra lateral."
 }

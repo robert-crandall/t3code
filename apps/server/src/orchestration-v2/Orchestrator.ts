@@ -6,6 +6,7 @@ import type {
   OrchestrationV2ThreadHistoryPage,
   ProjectId,
 } from "@t3tools/contracts";
+import { resolveThreadAwarenessPhaseV2 } from "@t3tools/shared/agentAwareness";
 import {
   latestExecutedRun,
   latestRootProviderFailure,
@@ -4637,6 +4638,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} is no longer empty.`,
         });
     }
+    let promotedTerminalRunId: RunId | null = null;
+    if (command.type === "thread.metadata.update" && command.promoteSideChat === true) {
+      if (thread.archivedAt !== null) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Archived side chat ${command.threadId} cannot be promoted.`,
+        });
+      }
+      if (thread.lineage.sideChat !== true) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} is not a side chat.`,
+        });
+      }
+      const records = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs"])
+        .pipe(mapDispatchError(command));
+      const messageCount = yield* projectionStore
+        .getMessageCount(command.threadId)
+        .pipe(mapDispatchError(command));
+      if (messageCount === 0 && records.runs.length === 0) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Side chat ${command.threadId} cannot be promoted before its first message.`,
+        });
+      }
+      const awarenessSnapshot = yield* projectionStore
+        .getAgentAwarenessSnapshot(command.threadId)
+        .pipe(mapDispatchError(command));
+      const awarenessThread = awarenessSnapshot.threads[0];
+      const awarenessPhase =
+        awarenessThread === undefined ? null : resolveThreadAwarenessPhaseV2(awarenessThread, null);
+      promotedTerminalRunId =
+        awarenessThread !== undefined &&
+        (awarenessPhase === "completed" || awarenessPhase === "failed")
+          ? awarenessThread.latestRunId
+          : null;
+    }
     if (command.type === "thread.archive" && thread.archivedAt !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -5324,6 +5366,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : command.regenerateTitle === false || command.title !== undefined
                 ? { titleRegeneration: null }
                 : {}),
+            ...(command.promoteSideChat === true
+              ? (() => {
+                  const { sideChat: _sideChat, ...promotedLineage } = thread.lineage;
+                  return {
+                    lineage: promotedLineage,
+                    forkedFrom: null,
+                    promotedTerminalRunId,
+                  };
+                })()
+              : {}),
             updatedAt: now,
           };
         }
@@ -16249,9 +16301,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         }
         // The dispatch wrapper holds each side chat's lock, so none can commit after this plan.
+        // Recheck sideChat under lock in case a child promoted before its lock was acquired.
+        const activeSideChatIds = yield* Effect.filter(sideChatIds, (threadId) =>
+          findThread(threadId).pipe(
+            Effect.map((child) => child?.lineage.sideChat === true && child.deletedAt === null),
+          ),
+        );
         const plans = [
           yield* planDeletion(command),
-          ...(yield* Effect.forEach(sideChatIds, (threadId) =>
+          ...(yield* Effect.forEach(activeSideChatIds, (threadId) =>
             planDeletion({
               ...command,
               commandId: CommandId.make(`${command.commandId}:side-chat:${threadId}`),
@@ -16275,7 +16333,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchThreadMutation(command, events, effects);
         // Unarchive restores the side chats this parent's archive took, not ones archived before it.
         for (const threadId of sideChatIds) {
-          const sideChatArchivedAt = (yield* findThread(threadId))?.archivedAt ?? null;
+          const sideChat = yield* findThread(threadId);
+          if (sideChat?.lineage.sideChat !== true) continue;
+          const sideChatArchivedAt = sideChat.archivedAt ?? null;
           const follows =
             command.type === "thread.archive"
               ? sideChatArchivedAt === null
