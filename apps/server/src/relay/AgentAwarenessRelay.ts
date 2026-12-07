@@ -502,6 +502,7 @@ export const make = Effect.gen(function* () {
   // Remember suppressed terminal results so retries stay silent and later events do not replay them.
   const suppressedTerminalIdentity = new Map<ThreadId, string>();
   const metadataOnlyPublishThreads = new Set<ThreadId>();
+  const metadataUpdatedThreads = new Set<ThreadId>();
   const pendingNonMetadataEvents = new Set<ThreadId>();
   let desktopResume: { timer: Fiber.Fiber<void> | undefined } | undefined;
   const cancelDesktopResume = Effect.suspend(() => {
@@ -533,6 +534,7 @@ export const make = Effect.gen(function* () {
     suppressedThreads.clear();
     suppressedTerminalIdentity.clear();
     metadataOnlyPublishThreads.clear();
+    metadataUpdatedThreads.clear();
     pendingNonMetadataEvents.clear();
     yield* cancelDesktopResume;
     yield* Ref.set(publishedStateByThreadRef, new Map());
@@ -540,6 +542,7 @@ export const make = Effect.gen(function* () {
 
   const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
     const metadataOnly = metadataOnlyPublishThreads.delete(threadId);
+    const metadataUpdated = metadataUpdatedThreads.delete(threadId);
     pendingNonMetadataEvents.delete(threadId);
     const publishAgentActivity = yield* readPublishAgentActivityEnabled;
     if (!publishAgentActivity) {
@@ -627,7 +630,7 @@ export const make = Effect.gen(function* () {
       // Subagents and side chats have no relay rows to clear; per-event tombstones would needlessly redeliver user aggregates.
       return;
     }
-    if (threadShell !== null && isListedThreadLineage(threadShell.lineage)) {
+    if (metadataUpdated && threadShell !== null && isListedThreadLineage(threadShell.lineage)) {
       yield* reparentSubagentRequestsFor(threadId);
     }
     const thread =
@@ -714,12 +717,18 @@ export const make = Effect.gen(function* () {
       (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") &&
       !hasLivePublishedState(publishedStateByThread, threadId)
     ) {
+      const suppressHistoricalMetadataOnly =
+        metadataOnly &&
+        !heldCompletions.has(threadId) &&
+        !publishConfirmDeadlines.has(threadId) &&
+        !publishRetries.has(threadId);
       if (
-        metadataOnly ||
+        suppressHistoricalMetadataOnly ||
         Option.isNone(thread) ||
         !terminalWorkSinceStart(thread.value, startedAt)
       ) {
-        if (metadataOnly) suppressedTerminalIdentity.set(threadId, terminalIdentity);
+        if (suppressHistoricalMetadataOnly)
+          suppressedTerminalIdentity.set(threadId, terminalIdentity);
         return;
       }
     }
@@ -1159,7 +1168,13 @@ export const make = Effect.gen(function* () {
             return Effect.void;
           }
           if (event.type === "thread.metadata-updated") {
-            if (!pendingNonMetadataEvents.has(threadId)) {
+            metadataUpdatedThreads.add(threadId);
+            if (
+              !pendingNonMetadataEvents.has(threadId) &&
+              !heldCompletions.has(threadId) &&
+              !publishConfirmDeadlines.has(threadId) &&
+              !publishRetries.has(threadId)
+            ) {
               metadataOnlyPublishThreads.add(threadId);
             }
           } else {

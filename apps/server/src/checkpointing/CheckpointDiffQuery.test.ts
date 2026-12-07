@@ -500,3 +500,131 @@ it.effect(
     }).pipe(Effect.provide(NodeCrypto.layer));
   },
 );
+
+it.effect(
+  "full-thread diff includes interrupted post-promotion runs and returns CheckpointRefUnavailableError when run 1 lacks baseline 0",
+  () =>
+    Effect.gen(function* () {
+      const thirdRunId = RunId.make("run:checkpoint-diff-v2:3");
+      const thirdRef = CheckpointRef.make("refs/t3/test/third");
+      const diffCheckpoints = vi.fn<CheckpointStore.CheckpointStore["Service"]["diffCheckpoints"]>(
+        () => Effect.succeed("full diff"),
+      );
+      const baselineBeforeInterrupted = yield* checkpointRefForScopeOrdinal({
+        scopeId: firstScopeId,
+        ordinalWithinScope: 1,
+      });
+      const interruptedProjection: ProjectionCheckpointContext = {
+        runs: [
+          { id: firstRunId, ordinal: 1, status: "completed" },
+          { id: secondRunId, ordinal: 2, status: "interrupted" },
+          { id: thirdRunId, ordinal: 3, status: "completed" },
+        ],
+        checkpointScopes: [{ id: firstScopeId, runId: firstRunId, kind: "root_run", cwd: "/repo" }],
+        checkpoints: [
+          {
+            scopeId: firstScopeId,
+            runId: null,
+            ordinalWithinScope: 0,
+            appRunOrdinal: null,
+            status: "missing",
+            ref: CheckpointRef.make("refs/t3/test/missing-0"),
+          },
+          {
+            scopeId: firstScopeId,
+            runId: firstRunId,
+            ordinalWithinScope: 1,
+            appRunOrdinal: 1,
+            status: "missing",
+            ref: CheckpointRef.make("refs/t3/test/missing-1"),
+          },
+          {
+            scopeId: firstScopeId,
+            runId: secondRunId,
+            ordinalWithinScope: 2,
+            appRunOrdinal: 2,
+            status: "ready",
+            ref: secondRef,
+          },
+          {
+            scopeId: firstScopeId,
+            runId: thirdRunId,
+            ordinalWithinScope: 3,
+            appRunOrdinal: 3,
+            status: "ready",
+            ref: thirdRef,
+          },
+        ],
+      };
+      const interruptedLayer = layerFor({
+        projection: Effect.succeed(interruptedProjection),
+        diffCheckpoints,
+        hasCheckpointRef: ({ checkpointRef }) =>
+          Effect.succeed(checkpointRef === baselineBeforeInterrupted),
+      });
+      const interruptedQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery.pipe(
+        Effect.provide(interruptedLayer),
+      );
+      const result = yield* interruptedQuery.getFullThreadDiff({ threadId, toTurnCount: 3 });
+      assert.strictEqual(result.diff, "full diff");
+      assert.strictEqual(
+        diffCheckpoints.mock.calls[0]?.[0].fromCheckpointRef,
+        baselineBeforeInterrupted,
+      );
+
+      // Promoted mid-run-1: ordinal 0 is missing and run 1 itself captured ready at ordinal 1.
+      const run1Ref = yield* checkpointRefForScopeOrdinal({
+        scopeId: firstScopeId,
+        ordinalWithinScope: 1,
+      });
+      const midRun1Projection: ProjectionCheckpointContext = {
+        runs: [
+          { id: firstRunId, ordinal: 1, status: "completed" },
+          { id: secondRunId, ordinal: 2, status: "completed" },
+        ],
+        checkpointScopes: [{ id: firstScopeId, runId: firstRunId, kind: "root_run", cwd: "/repo" }],
+        checkpoints: [
+          {
+            scopeId: firstScopeId,
+            runId: null,
+            ordinalWithinScope: 0,
+            appRunOrdinal: null,
+            status: "missing",
+            ref: CheckpointRef.make("refs/t3/test/missing-0"),
+          },
+          {
+            scopeId: firstScopeId,
+            runId: firstRunId,
+            ordinalWithinScope: 1,
+            appRunOrdinal: 1,
+            status: "ready",
+            ref: run1Ref,
+          },
+          {
+            scopeId: firstScopeId,
+            runId: secondRunId,
+            ordinalWithinScope: 2,
+            appRunOrdinal: 2,
+            status: "ready",
+            ref: secondRef,
+          },
+        ],
+      };
+      const midRun1Layer = layerFor({
+        projection: Effect.succeed(midRun1Projection),
+        diffCheckpoints,
+        hasCheckpointRef: ({ checkpointRef }) => Effect.succeed(checkpointRef === run1Ref),
+      });
+      const midRun1Query = yield* CheckpointDiffQuery.CheckpointDiffQuery.pipe(
+        Effect.provide(midRun1Layer),
+      );
+      const err = yield* midRun1Query
+        .getFullThreadDiff({ threadId, toTurnCount: 1 })
+        .pipe(Effect.flip);
+      assert.instanceOf(err, CheckpointRefUnavailableError);
+
+      const run2Full = yield* midRun1Query.getFullThreadDiff({ threadId, toTurnCount: 2 });
+      assert.strictEqual(run2Full.diff, "full diff");
+      assert.strictEqual(diffCheckpoints.mock.calls[1]?.[0].fromCheckpointRef, run1Ref);
+    }).pipe(Effect.provide(NodeCrypto.layer)),
+);

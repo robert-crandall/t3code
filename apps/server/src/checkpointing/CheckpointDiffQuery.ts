@@ -422,19 +422,25 @@ export const make = Effect.gen(function* () {
           if (!hasMissingZero) {
             fromCheckpointRef = zeroRef;
           } else {
-            const earliestReadyOrdinal = readyCheckpoints
-              .filter((checkpoint) => checkpoint.scopeId === toCheckpoint.scopeId)
+            const earliestReadyOrdinal = projection.checkpoints
+              .filter(
+                (checkpoint) =>
+                  checkpoint.status === "ready" &&
+                  checkpoint.scopeId === toCheckpoint.scopeId &&
+                  checkpoint.ordinalWithinScope > 0,
+              )
               .reduce(
                 (min, checkpoint) => Math.min(min, checkpoint.ordinalWithinScope),
                 Number.POSITIVE_INFINITY,
               );
-            fromCheckpointRef =
-              Number.isFinite(earliestReadyOrdinal) && earliestReadyOrdinal > 1
-                ? ((yield* existingScopeBaselineRef(
-                    toCheckpoint.scopeId,
-                    earliestReadyOrdinal - 1,
-                  )) ?? zeroRef)
-                : zeroRef;
+            if (Number.isFinite(earliestReadyOrdinal)) {
+              fromCheckpointRef =
+                earliestReadyOrdinal > 1
+                  ? yield* existingScopeBaselineRef(toCheckpoint.scopeId, earliestReadyOrdinal - 1)
+                  : toCheckpoint.ordinalWithinScope > earliestReadyOrdinal
+                    ? yield* existingScopeBaselineRef(toCheckpoint.scopeId, earliestReadyOrdinal)
+                    : undefined;
+            }
           }
         }
       } else {

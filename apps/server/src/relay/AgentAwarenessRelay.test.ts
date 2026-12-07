@@ -1545,6 +1545,51 @@ describe("AgentAwarenessRelay", () => {
         assert.isUndefined(
           publications.find((pub) => pub.url.endsWith(`/${encodeURIComponent(quietSideChatId)}`)),
         );
+
+        // A metadata update during a normal thread's 5-second completion hold must not drop it.
+        const normalThreadId = ThreadId.make("thread:normal-completion-with-rename");
+        yield* Ref.update(shells, (current) => {
+          const next = new Map(current);
+          next.set(
+            normalThreadId,
+            shell({
+              id: normalThreadId,
+              status: "completed",
+              latestRunId: RunId.make("run:normal-1"),
+              latestRunCompletedAt: DateTime.makeUnsafe("2026-09-04T12:00:15.000Z"),
+              lineage: {
+                parentThreadId: null,
+                relationshipToParent: null,
+                rootThreadId: normalThreadId,
+              },
+            }),
+          );
+          return next;
+        });
+        yield* Queue.offer(events, {
+          id: EventId.make("event:normal-run-completed"),
+          type: "run.updated",
+          threadId: normalThreadId,
+          runId: RunId.make("run:normal-1"),
+          occurredAt: now,
+          payload: {} as never,
+        });
+        yield* Queue.take(pulls);
+        yield* relay.drain;
+        yield* Queue.offer(events, {
+          id: EventId.make("event:normal-rename-during-hold"),
+          type: "thread.metadata-updated",
+          threadId: normalThreadId,
+          occurredAt: now,
+          payload: {} as never,
+        });
+        yield* Queue.take(pulls);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+        assert.equal(
+          publications.find((pub) => pub.state?.threadId === normalThreadId)?.state?.phase,
+          "completed",
+        );
       }),
   );
 });
