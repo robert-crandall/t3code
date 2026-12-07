@@ -292,6 +292,11 @@ export interface ProjectionCheckpointCaptureContext {
    * a run. Without file snapshots that run link is what rewind uses. Stale rows are rebaselined.
    */
   readonly preservedCheckpointOrdinals: ReadonlyArray<number>;
+  /**
+   * Run-pinned `missing` checkpoint at `run.ordinal - 1`, reconciled to `ready` once a promoted
+   * side chat captures a real baseline ref for that ordinal.
+   */
+  readonly missingBaselineCheckpoint: OrchestrationV2Checkpoint | undefined;
   /** Side chats share their parent's worktree and never snapshot it. */
   readonly sideChat: boolean;
   /** What resolves the tracked folders the thread reaches. */
@@ -6484,11 +6489,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 ? undefined
                 : yield* decodeRunPayload(runRows[0].payload_json);
             const preservedCheckpoint = sql`(status = 'ready' OR (status IN ('missing', 'error') AND run_id IS NOT NULL))`;
+            const baselineOrdinal = Math.max(0, (run?.ordinal ?? 0) - 1);
             const [
               nodeRows,
               scopeRows,
               providerRows,
               preservedRows,
+              missingBaselineRows,
               repositoryScopeRows,
               repositoryBaselineRows,
             ] = yield* Effect.all([
@@ -6505,12 +6512,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             FROM orchestration_v2_projection_checkpoints
             WHERE thread_id = ${threadId} AND scope_id = ${target.scopeId}
               AND ${preservedCheckpoint}`,
+              sql<PayloadRow>`SELECT payload_json
+            FROM orchestration_v2_projection_checkpoints
+            WHERE thread_id = ${threadId} AND scope_id = ${target.scopeId}
+              AND ordinal_within_scope = ${baselineOrdinal}
+              AND status = 'missing' AND run_id IS NOT NULL
+            LIMIT 1`,
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes
             WHERE thread_id = ${threadId} AND kind = 'manual' ORDER BY scope_id ASC`,
               sql<{ readonly scope_id: CheckpointScopeId }>`SELECT scope_id
             FROM orchestration_v2_projection_checkpoints
             WHERE thread_id = ${threadId}
-              AND ordinal_within_scope = ${Math.max(0, (run?.ordinal ?? 0) - 1)}
+              AND ordinal_within_scope = ${baselineOrdinal}
               AND scope_id IN (SELECT scope_id FROM orchestration_v2_projection_checkpoint_scopes
                 WHERE thread_id = ${threadId} AND kind = 'manual')
               AND ${preservedCheckpoint}`,
@@ -6530,6 +6543,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   ? undefined
                   : yield* decodeProviderThreadPayload(providerRows[0].payload_json),
               preservedCheckpointOrdinals: preservedRows.map(({ ordinal }) => ordinal),
+              missingBaselineCheckpoint:
+                missingBaselineRows[0] === undefined
+                  ? undefined
+                  : yield* decodeCheckpointPayload(missingBaselineRows[0].payload_json),
               sideChat: threadRows[0].side_chat === 1,
               thread: {
                 projectId: threadRows[0].project_id,

@@ -1424,6 +1424,133 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       assert.equal(runs[0]?.status, "completed");
       const checkpoint = checkpoints.find((candidate) => candidate.id === runs[0]?.checkpointId);
       assert.equal(checkpoint?.status, "missing");
+
+      // Promote the side chat, then capture a second turn once a baseline ref exists at ordinal 1:
+      // run 1's checkpoint reconciles to ready while preserving its id, runId, nodeId, and ordinal.
+      const promotedThread = yield* projectionStore.getThread(sideChatThreadId);
+      const { sideChat: _sideChat, ...promotedLineage } = promotedThread.lineage;
+      const run2Id = RunId.make("run:checkpoint-capture-side-chat:2");
+      const run2RootNodeId = NodeId.make("node:checkpoint-capture-side-chat-root:2");
+      const run2RequestedAt = DateTime.add(now, { seconds: 5 });
+      yield* Effect.forEach(
+        [
+          {
+            ...event,
+            id: EventId.make("event:checkpoint-capture-side-chat:promote"),
+            type: "thread.metadata-updated" as const,
+            payload: { ...promotedThread, lineage: promotedLineage, forkedFrom: null },
+          },
+          {
+            ...event,
+            id: EventId.make("event:checkpoint-capture-side-chat:run2"),
+            type: "run.updated" as const,
+            runId: run2Id,
+            payload: {
+              id: run2Id,
+              threadId: sideChatThreadId,
+              ordinal: 2,
+              providerInstanceId,
+              modelSelection,
+              providerThreadId: sideChatProviderThreadId,
+              userMessageId: MessageId.make("message:checkpoint-capture-side-chat:2"),
+              rootNodeId: run2RootNodeId,
+              activeAttemptId: null,
+              status: "completed" as const,
+              requestedAt: run2RequestedAt,
+              startedAt: run2RequestedAt,
+              completedAt: run2RequestedAt,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+          {
+            ...event,
+            id: EventId.make("event:checkpoint-capture-side-chat:node2"),
+            type: "node.updated" as const,
+            runId: run2Id,
+            nodeId: run2RootNodeId,
+            payload: {
+              id: run2RootNodeId,
+              threadId: sideChatThreadId,
+              runId: run2Id,
+              parentNodeId: null,
+              rootNodeId: run2RootNodeId,
+              kind: "root_turn" as const,
+              status: "completed" as const,
+              countsForRun: true,
+              providerThreadId: sideChatProviderThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              runtimeRequestId: null,
+              checkpointScopeId: sideChatScopeId,
+              startedAt: run2RequestedAt,
+              completedAt: run2RequestedAt,
+            },
+          },
+        ],
+        (candidate) => projectionStore.apply(candidate),
+      );
+
+      const capturedRefs = new Set<string>([checkpoint!.ref]);
+      const layerPromotedCapture = CheckpointCaptureService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            CheckpointService.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  IdAllocator.layer,
+                  NodeCrypto.layer,
+                  layerNoTrackedFolders,
+                  Layer.mock(CheckpointStore.CheckpointStore)({
+                    isGitRepository: () => Effect.succeed(true),
+                    hasCheckpointRef: ({ checkpointRef }) =>
+                      Effect.succeed(capturedRefs.has(checkpointRef)),
+                    captureCheckpoint: ({ checkpointRef }) =>
+                      Effect.sync(() => {
+                        capturedRefs.add(checkpointRef);
+                        return null;
+                      }),
+                    diffCheckpoints: () => Effect.succeed(""),
+                    listAuthoredPaths: () => Effect.succeed(null),
+                  }),
+                ),
+              ),
+            ),
+            Layer.mock(EventSink.EventSinkV2)({
+              commitCommand: (input) =>
+                Effect.forEach(input.events, (committed) => projectionStore.apply(committed)).pipe(
+                  Effect.as({ committed: true } as never),
+                  Effect.orDie,
+                ),
+            }),
+          ),
+        ),
+      );
+
+      yield* CheckpointCaptureService.CheckpointCaptureServiceV2.use((service) =>
+        service.execute({
+          threadId: sideChatThreadId,
+          runId: run2Id,
+          scopeId: sideChatScopeId,
+        }),
+      ).pipe(Effect.provide(layerPromotedCapture));
+
+      const afterPromotion = yield* projectionStore.getThreadRecords(sideChatThreadId, [
+        "checkpoints",
+      ]);
+      const reconciled = afterPromotion.checkpoints.find(
+        (candidate) => candidate.id === checkpoint!.id,
+      );
+      assert.equal(reconciled?.status, "ready");
+      assert.equal(reconciled?.runId, sideChatRunId);
+      assert.equal(reconciled?.nodeId, sideChatRootNodeId);
+      assert.equal(reconciled?.appRunOrdinal, 1);
+      assert.equal(reconciled?.ordinalWithinScope, 1);
+      const turn2Checkpoint = afterPromotion.checkpoints.find(
+        (candidate) => candidate.runId === run2Id,
+      );
+      assert.equal(turn2Checkpoint?.status, "ready");
     }),
   );
 
