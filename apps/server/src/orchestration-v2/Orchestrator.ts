@@ -6,6 +6,7 @@ import type {
   OrchestrationV2ThreadHistoryPage,
   ProjectId,
 } from "@t3tools/contracts";
+import { resolveThreadAwarenessPhaseV2 } from "@t3tools/shared/agentAwareness";
 import {
   latestExecutedRun,
   latestRootProviderFailure,
@@ -4637,6 +4638,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} is no longer empty.`,
         });
     }
+    let promotedTerminalRunId: RunId | null = null;
     if (command.type === "thread.metadata.update" && command.promoteSideChat === true) {
       if (thread.archivedAt !== null) {
         return yield* new OrchestratorDispatchError({
@@ -4665,6 +4667,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Side chat ${command.threadId} cannot be promoted before its first message.`,
         });
       }
+      const awarenessSnapshot = yield* projectionStore
+        .getAgentAwarenessSnapshot(command.threadId)
+        .pipe(mapDispatchError(command));
+      const awarenessThread = awarenessSnapshot.threads[0];
+      const awarenessPhase =
+        awarenessThread === undefined ? null : resolveThreadAwarenessPhaseV2(awarenessThread, null);
+      promotedTerminalRunId =
+        awarenessThread !== undefined &&
+        (awarenessPhase === "completed" || awarenessPhase === "failed")
+          ? awarenessThread.latestRunId
+          : null;
     }
     if (command.type === "thread.archive" && thread.archivedAt !== null) {
       return yield* new OrchestratorDispatchError({
@@ -5356,7 +5369,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.promoteSideChat === true
               ? (() => {
                   const { sideChat: _sideChat, ...promotedLineage } = thread.lineage;
-                  return { lineage: promotedLineage, forkedFrom: null };
+                  return {
+                    lineage: promotedLineage,
+                    forkedFrom: null,
+                    promotedTerminalRunId,
+                  };
                 })()
               : {}),
             updatedAt: now,

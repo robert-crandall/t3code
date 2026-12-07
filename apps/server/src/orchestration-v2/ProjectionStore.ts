@@ -1263,7 +1263,8 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "activeRunId"
     | "latestRunId"
     | "hasActionableProposedPlan"
-  >;
+  > &
+  Pick<OrchestrationV2AppThread, "promotedTerminalRunId">;
 
 type ShellThreadRow = {
   readonly fork_run_ids_json: string | null;
@@ -9620,6 +9621,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               pendingGuestMessageCount: pendingGuestMessageCount(state.thread.guestShare),
               activeRunId: state.activeRunId,
               latestRunId: state.latestRunId,
+              promotedTerminalRunId: state.thread.promotedTerminalRunId ?? null,
               hasActionableProposedPlan: state.hasActionableProposedPlan,
               title: state.thread.title,
               lineage: state.thread.lineage,

@@ -170,9 +170,11 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly respond?: (attempt: number) => Response;
     readonly failSecretRead?: (name: string) => boolean;
     readonly linked?: boolean;
-    readonly readShell?: (threadId: ThreadId) => Effect.Effect<OrchestrationV2ThreadShell | null>;
+    readonly readShell?: (
+      threadId: ThreadId,
+    ) => Effect.Effect<ProjectionStore.AgentAwarenessThread | null>;
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
-    readonly catchUpThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
+    readonly catchUpThreads?: ReadonlyArray<ProjectionStore.AgentAwarenessThread>;
     readonly desktopActive?: boolean;
   } = {},
 ) {
@@ -219,7 +221,13 @@ const makeTestRelay = Effect.fnUntraced(function* (
             return { snapshotSequence: 1, threads: options.catchUpThreads ?? [] };
           })
         : Effect.sync(() => shellReads.push(threadId)).pipe(
-            Effect.andThen(options.readShell?.(threadId) ?? Ref.get(currentShell)),
+            Effect.andThen(
+              options.readShell
+                ? options.readShell(threadId)
+                : Ref.get(currentShell).pipe(
+                    Effect.map((thread): ProjectionStore.AgentAwarenessThread | null => thread),
+                  ),
+            ),
             Effect.map((thread) => ({
               snapshotSequence: 1,
               threads: thread === null ? [] : [thread],
@@ -1437,15 +1445,16 @@ describe("AgentAwarenessRelay", () => {
         const now = DateTime.makeUnsafe(NOW);
         const sideChatId = ThreadId.make("thread:side-chat-promoted");
         const grandchildId = ThreadId.make("thread:side-chat-subagent");
+        const sideChatRunId = RunId.make("run:side-chat-1");
         const shells = yield* Ref.make(
-          new Map<ThreadId, OrchestrationV2ThreadShell>([
+          new Map<ThreadId, ProjectionStore.AgentAwarenessThread>([
             [THREAD_ID, shell({ status: "completed" })],
             [
               sideChatId,
               shell({
                 id: sideChatId,
                 status: "completed",
-                latestRunId: RunId.make("run:side-chat-1"),
+                latestRunId: sideChatRunId,
                 latestRunCompletedAt: DateTime.makeUnsafe("2026-09-04T12:00:05.000Z"),
                 lineage: {
                   parentThreadId: THREAD_ID,
@@ -1492,7 +1501,11 @@ describe("AgentAwarenessRelay", () => {
           const next = new Map(current);
           const existing = next.get(sideChatId)!;
           const { sideChat: _sideChat, ...promotedLineage } = existing.lineage;
-          next.set(sideChatId, { ...existing, lineage: promotedLineage });
+          next.set(sideChatId, {
+            ...existing,
+            lineage: promotedLineage,
+            promotedTerminalRunId: sideChatRunId,
+          });
           return next;
         });
         yield* Queue.offer(events, {
@@ -1512,16 +1525,32 @@ describe("AgentAwarenessRelay", () => {
           .find((pub) => pub.url.endsWith(`/${encodeURIComponent(THREAD_ID)}`));
         assert.notEqual(oldParentLast?.state?.phase, "waiting_for_approval");
 
-        // Promoting a completed side chat with no waiting subagent does not alert its old completion.
-        const quietSideChatId = ThreadId.make("thread:side-chat-quiet");
+        // Once the subagent stops waiting, the promoted thread clears instead of alerting its
+        // pre-promotion completion.
         yield* Ref.update(shells, (current) => {
           const next = new Map(current);
-          next.set(
-            quietSideChatId,
-            shell({
+          const existing = next.get(grandchildId)!;
+          next.set(grandchildId, { ...existing, pendingRuntimeRequest: null });
+          return next;
+        });
+        yield* relay.publishThread(grandchildId);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+        const promotedLast = [...publications]
+          .reverse()
+          .find((pub) => pub.url.endsWith(`/${encodeURIComponent(sideChatId)}`));
+        assert.isNull(promotedLast?.state ?? null);
+
+        // Promoting a completed side chat with no waiting subagent does not alert its old completion.
+        const quietSideChatId = ThreadId.make("thread:side-chat-quiet");
+        const quietRunId = RunId.make("run:quiet-1");
+        yield* Ref.update(shells, (current) => {
+          const next = new Map(current);
+          next.set(quietSideChatId, {
+            ...shell({
               id: quietSideChatId,
               status: "completed",
-              latestRunId: RunId.make("run:quiet-1"),
+              latestRunId: quietRunId,
               latestRunCompletedAt: DateTime.makeUnsafe("2026-09-04T12:00:05.000Z"),
               lineage: {
                 parentThreadId: THREAD_ID,
@@ -1529,7 +1558,8 @@ describe("AgentAwarenessRelay", () => {
                 rootThreadId: THREAD_ID,
               },
             }),
-          );
+            promotedTerminalRunId: quietRunId,
+          });
           return next;
         });
         yield* Queue.offer(events, {
@@ -1545,6 +1575,15 @@ describe("AgentAwarenessRelay", () => {
         assert.isUndefined(
           publications.find((pub) => pub.url.endsWith(`/${encodeURIComponent(quietSideChatId)}`)),
         );
+
+        // Startup catch-up also ignores pre-promotion terminal runs.
+        const activeIds = AgentAwarenessRelay.resolveAgentAwarenessRelayActiveThreadIds({
+          environmentId: EnvironmentId.make("relay-env"),
+          startedAt: DateTime.toEpochMillis(now),
+          projects: [{ id: PROJECT_ID, title: "Project" }],
+          threads: [(yield* Ref.get(shells)).get(quietSideChatId)!],
+        });
+        assert.deepEqual(activeIds, []);
 
         // A metadata update during a normal thread's 5-second completion hold must not drop it.
         const normalThreadId = ThreadId.make("thread:normal-completion-with-rename");
@@ -1591,6 +1630,325 @@ describe("AgentAwarenessRelay", () => {
           "completed",
         );
       }),
+  );
+
+  it.effect(
+    "preserves promotion suppression and subagent reparenting across a failed first publish",
+    () =>
+      Effect.gen(function* () {
+        const waitingSideChatId = ThreadId.make("thread:retry-waiting-side-chat");
+        const quietSideChatId = ThreadId.make("thread:retry-quiet-side-chat");
+        const grandchildId = ThreadId.make("thread:retry-grandchild");
+        const quietRunId = RunId.make("run:retry-quiet-1");
+        const shells = yield* Ref.make(
+          new Map<ThreadId, ProjectionStore.AgentAwarenessThread>([
+            [THREAD_ID, shell({ status: "completed" })],
+            [
+              waitingSideChatId,
+              shell({
+                id: waitingSideChatId,
+                status: "completed",
+                latestRunId: RunId.make("run:retry-waiting-1"),
+                latestRunCompletedAt: DateTime.makeUnsafe("2026-09-04T12:00:05.000Z"),
+                lineage: {
+                  parentThreadId: THREAD_ID,
+                  relationshipToParent: "fork",
+                  rootThreadId: THREAD_ID,
+                  sideChat: true,
+                },
+              }),
+            ],
+            [
+              grandchildId,
+              waitingChild({
+                id: grandchildId,
+                lineage: {
+                  parentThreadId: waitingSideChatId,
+                  relationshipToParent: "subagent",
+                  rootThreadId: THREAD_ID,
+                },
+              }),
+            ],
+            [
+              quietSideChatId,
+              {
+                ...shell({
+                  id: quietSideChatId,
+                  status: "completed",
+                  latestRunId: quietRunId,
+                  latestRunCompletedAt: DateTime.makeUnsafe("2026-09-04T12:00:05.000Z"),
+                  lineage: {
+                    parentThreadId: THREAD_ID,
+                    relationshipToParent: "fork",
+                    rootThreadId: THREAD_ID,
+                  },
+                }),
+                promotedTerminalRunId: quietRunId,
+              },
+            ],
+          ]),
+        );
+        let failConfigReads = false;
+        const { relay, publications } = yield* makeTestRelay({
+          failSecretRead: (name) => failConfigReads && name === RELAY_URL_SECRET,
+          readShell: (threadId) =>
+            Ref.get(shells).pipe(Effect.map((current) => current.get(threadId) ?? null)),
+        });
+
+        // Track waiting subagent under the side chat before promotion.
+        yield* relay.publishThread(grandchildId);
+        yield* relay.drain;
+        assert.equal(publications.at(-1)?.state?.threadId, THREAD_ID);
+        assert.equal(publications.at(-1)?.state?.phase, "waiting_for_approval");
+
+        // Promote the waiting side chat and fail the first config read for both promoted threads.
+        yield* Ref.update(shells, (current) => {
+          const next = new Map(current);
+          const existing = next.get(waitingSideChatId)!;
+          const { sideChat: _sideChat, ...promotedLineage } = existing.lineage;
+          next.set(waitingSideChatId, {
+            ...existing,
+            lineage: promotedLineage,
+            promotedTerminalRunId: existing.latestRunId,
+          });
+          return next;
+        });
+        failConfigReads = true;
+        yield* relay.publishThread(waitingSideChatId);
+        yield* relay.publishThread(quietSideChatId);
+        yield* relay.drain;
+
+        // Recover config reads and let scheduled retries run.
+        failConfigReads = false;
+        yield* TestClock.adjust("1 second");
+        yield* relay.drain;
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+
+        assert.equal(
+          publications.find((pub) => pub.state?.threadId === waitingSideChatId)?.state?.phase,
+          "waiting_for_approval",
+        );
+        const oldParentLast = [...publications]
+          .reverse()
+          .find((pub) => pub.url.endsWith(`/${encodeURIComponent(THREAD_ID)}`));
+        assert.notEqual(oldParentLast?.state?.phase, "waiting_for_approval");
+        assert.isUndefined(
+          publications.find((pub) => pub.url.endsWith(`/${encodeURIComponent(quietSideChatId)}`)),
+        );
+      }),
+  );
+
+  it.effect(
+    "does not scan unrelated waiting subagents on ordinary listed-thread metadata updates",
+    () =>
+      Effect.gen(function* () {
+        const now = DateTime.makeUnsafe(NOW);
+        const otherThreadId = ThreadId.make("thread:other-listed");
+        const unrelatedChildId = ThreadId.make("thread:unrelated-waiting-subagent");
+        const shells = yield* Ref.make(
+          new Map<ThreadId, ProjectionStore.AgentAwarenessThread>([
+            [THREAD_ID, shell({ status: "running" })],
+            [otherThreadId, shell({ id: otherThreadId, status: "running" })],
+            [
+              unrelatedChildId,
+              waitingChild({
+                id: unrelatedChildId,
+                lineage: {
+                  parentThreadId: THREAD_ID,
+                  relationshipToParent: "subagent",
+                  rootThreadId: THREAD_ID,
+                },
+              }),
+            ],
+          ]),
+        );
+        const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+        const pulls = yield* Queue.unbounded<void>();
+        const { relay, shellReads } = yield* makeTestRelay({
+          readShell: (threadId) =>
+            Ref.get(shells).pipe(Effect.map((current) => current.get(threadId) ?? null)),
+          domainEvents: Stream.fromEffectRepeat(
+            Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
+          ),
+        });
+        yield* relay.start();
+        yield* Queue.take(pulls);
+
+        yield* relay.publishThread(unrelatedChildId);
+        yield* relay.drain;
+        shellReads.length = 0;
+
+        yield* Queue.offer(events, {
+          id: EventId.make("event:ordinary-rename"),
+          type: "thread.metadata-updated",
+          threadId: otherThreadId,
+          occurredAt: now,
+          payload: {} as never,
+        });
+        yield* Queue.take(pulls);
+        yield* relay.drain;
+
+        assert.deepEqual(shellReads, [otherThreadId]);
+      }),
+  );
+
+  it.effect("handles completions queued before promotion and arriving during promotion reads", () =>
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe(NOW);
+      const blockerId = ThreadId.make("thread:queue-blocker");
+      const preQueuedId = ThreadId.make("thread:completed-before-promotion");
+      const postReadId = ThreadId.make("thread:completed-during-promotion-read");
+      const preRunId = RunId.make("run:pre-promotion-1");
+      const postRun1 = RunId.make("run:post-read-1");
+      const postRun2 = RunId.make("run:post-read-2");
+      const blockerEntered = yield* Deferred.make<void>();
+      const releaseBlocker = yield* Deferred.make<void>();
+      const postReadEntered = yield* Deferred.make<void>();
+      const releasePostRead = yield* Deferred.make<void>();
+      let postReadCount = 0;
+
+      const shells = yield* Ref.make(
+        new Map<ThreadId, ProjectionStore.AgentAwarenessThread>([
+          [blockerId, shell({ id: blockerId, status: "running" })],
+          [
+            preQueuedId,
+            {
+              ...shell({
+                id: preQueuedId,
+                status: "completed",
+                latestRunId: preRunId,
+                latestRunCompletedAt: DateTime.makeUnsafe("2026-09-04T12:00:05.000Z"),
+                lineage: {
+                  parentThreadId: THREAD_ID,
+                  relationshipToParent: "fork",
+                  rootThreadId: THREAD_ID,
+                },
+              }),
+              promotedTerminalRunId: preRunId,
+            },
+          ],
+          [
+            postReadId,
+            {
+              ...shell({
+                id: postReadId,
+                status: "completed",
+                latestRunId: postRun1,
+                latestRunCompletedAt: DateTime.makeUnsafe("2026-09-04T12:00:05.000Z"),
+                lineage: {
+                  parentThreadId: THREAD_ID,
+                  relationshipToParent: "fork",
+                  rootThreadId: THREAD_ID,
+                },
+              }),
+              promotedTerminalRunId: postRun1,
+            },
+          ],
+        ]),
+      );
+      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const pulls = yield* Queue.unbounded<void>();
+      const { relay, publications } = yield* makeTestRelay({
+        readShell: (threadId) =>
+          Effect.gen(function* () {
+            if (threadId === blockerId) {
+              yield* Deferred.succeed(blockerEntered, undefined);
+              yield* Deferred.await(releaseBlocker);
+            }
+            if (threadId === postReadId && postReadCount === 0) {
+              postReadCount += 1;
+              yield* Deferred.succeed(postReadEntered, undefined);
+              yield* Deferred.await(releasePostRead);
+            }
+            return (yield* Ref.get(shells)).get(threadId) ?? null;
+          }),
+        domainEvents: Stream.fromEffectRepeat(
+          Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
+        ),
+      });
+      yield* relay.start();
+      yield* Queue.take(pulls);
+
+      // Ordering A: pre-promotion run.updated and promotion thread.metadata-updated coalesce
+      // while the worker is busy; the pre-promotion run stays suppressed.
+      yield* Queue.offer(events, {
+        id: EventId.make("event:blocker"),
+        type: "run.updated",
+        threadId: blockerId,
+        runId: RunId.make("run:blocker"),
+        occurredAt: now,
+        payload: {} as never,
+      });
+      yield* Queue.take(pulls);
+      yield* Deferred.await(blockerEntered);
+
+      yield* Queue.offer(events, {
+        id: EventId.make("event:pre-run-completed"),
+        type: "run.updated",
+        threadId: preQueuedId,
+        runId: preRunId,
+        occurredAt: now,
+        payload: {} as never,
+      });
+      yield* Queue.take(pulls);
+      yield* Queue.offer(events, {
+        id: EventId.make("event:pre-promoted"),
+        type: "thread.metadata-updated",
+        threadId: preQueuedId,
+        occurredAt: now,
+        payload: {} as never,
+      });
+      yield* Queue.take(pulls);
+
+      yield* Deferred.succeed(releaseBlocker, undefined);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.isUndefined(
+        publications.find((pub) => pub.url.endsWith(`/${encodeURIComponent(preQueuedId)}`)),
+      );
+
+      // Ordering B: a post-promotion completion arrives while promotion's awaited read is in
+      // flight; the newer run must still notify.
+      yield* Queue.offer(events, {
+        id: EventId.make("event:post-promoted"),
+        type: "thread.metadata-updated",
+        threadId: postReadId,
+        occurredAt: now,
+        payload: {} as never,
+      });
+      yield* Queue.take(pulls);
+      yield* Deferred.await(postReadEntered);
+
+      yield* Ref.update(shells, (current) => {
+        const next = new Map(current);
+        const existing = next.get(postReadId)!;
+        next.set(postReadId, {
+          ...existing,
+          latestRunId: postRun2,
+          latestRunCompletedAt: DateTime.makeUnsafe("2026-09-04T12:00:10.000Z"),
+        });
+        return next;
+      });
+      yield* Queue.offer(events, {
+        id: EventId.make("event:post-run-completed"),
+        type: "run.updated",
+        threadId: postReadId,
+        runId: postRun2,
+        occurredAt: now,
+        payload: {} as never,
+      });
+      yield* Queue.take(pulls);
+
+      yield* Deferred.succeed(releasePostRead, undefined);
+      yield* relay.drain;
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(
+        publications.find((pub) => pub.state?.threadId === postReadId)?.state?.phase,
+        "completed",
+      );
+    }),
   );
 });
 

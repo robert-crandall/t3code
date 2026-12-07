@@ -328,6 +328,7 @@ function describeThreadShellForAwareness(
 interface SubagentRequest {
   readonly topLevelThreadId: ThreadId;
   readonly requestId: RuntimeRequestId;
+  readonly ancestorThreadIds: ReadonlySet<ThreadId>;
 }
 
 interface SubagentAlert {
@@ -340,6 +341,17 @@ const waitingApprovalId = (thread: AgentAwarenessThread | null) =>
     ? thread.pendingRuntimeRequest?.id
     : undefined;
 
+function prePromotionTerminalResult(
+  thread: AgentAwarenessThread,
+  state: { readonly phase: string } | null,
+): boolean {
+  return (
+    (state?.phase === "completed" || state?.phase === "failed") &&
+    thread.promotedTerminalRunId != null &&
+    thread.latestRunId === thread.promotedTerminalRunId
+  );
+}
+
 function resolveAgentAwarenessRelayPublishSnapshot(input: {
   readonly environmentId: EnvironmentId;
   readonly thread: Option.Option<AgentAwarenessThread>;
@@ -350,6 +362,7 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   readonly state: RelayAgentActivityState | null;
   /** The child request behind the state's wait, when the parent isn't waiting itself. */
   readonly subagentWait: SubagentRequestAwareness | null;
+  readonly suppressedPrePromotion: boolean;
   readonly reason: "snapshot" | "thread-not-found" | "project-not-found";
 } {
   if (Option.isNone(input.thread)) {
@@ -357,6 +370,7 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
       projectId: null,
       state: null,
       subagentWait: null,
+      suppressedPrePromotion: false,
       reason: "thread-not-found",
     };
   }
@@ -365,6 +379,7 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
       projectId: input.thread.value.projectId,
       state: null,
       subagentWait: null,
+      suppressedPrePromotion: false,
       reason: "project-not-found",
     };
   }
@@ -380,12 +395,15 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   const childDrivesWait =
     input.pendingSubagentRequest !== null &&
     state?.phase !== projectThreadAwarenessV2(awarenessInput)?.phase;
+  const suppressedPrePromotion = prePromotionTerminalResult(input.thread.value, state);
   return {
     projectId: input.thread.value.projectId,
-    state: snoozedCompletion(input.thread.value, state)
-      ? null
-      : sanitizeRelayAgentActivityState(state),
+    state:
+      suppressedPrePromotion || snoozedCompletion(input.thread.value, state)
+        ? null
+        : sanitizeRelayAgentActivityState(state),
     subagentWait: childDrivesWait ? input.pendingSubagentRequest : null,
+    suppressedPrePromotion,
     reason: "snapshot",
   };
 }
@@ -434,7 +452,8 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
         state !== null &&
         (state.phase !== "completed" && state.phase !== "failed"
           ? true
-          : terminalWorkSinceStart(thread, input.startedAt))
+          : terminalWorkSinceStart(thread, input.startedAt) &&
+            !prePromotionTerminalResult(thread, state))
       );
     })
     .map((thread) => thread.id);
@@ -501,9 +520,6 @@ export const make = Effect.gen(function* () {
   const suppressedThreads = new Set<ThreadId>();
   // Remember suppressed terminal results so retries stay silent and later events do not replay them.
   const suppressedTerminalIdentity = new Map<ThreadId, string>();
-  const metadataOnlyPublishThreads = new Set<ThreadId>();
-  const metadataUpdatedThreads = new Set<ThreadId>();
-  const pendingNonMetadataEvents = new Set<ThreadId>();
   let desktopResume: { timer: Fiber.Fiber<void> | undefined } | undefined;
   const cancelDesktopResume = Effect.suspend(() => {
     const current = desktopResume;
@@ -533,17 +549,11 @@ export const make = Effect.gen(function* () {
     heldCompletions.clear();
     suppressedThreads.clear();
     suppressedTerminalIdentity.clear();
-    metadataOnlyPublishThreads.clear();
-    metadataUpdatedThreads.clear();
-    pendingNonMetadataEvents.clear();
     yield* cancelDesktopResume;
     yield* Ref.set(publishedStateByThreadRef, new Map());
   });
 
   const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
-    const metadataOnly = metadataOnlyPublishThreads.delete(threadId);
-    const metadataUpdated = metadataUpdatedThreads.delete(threadId);
-    pendingNonMetadataEvents.delete(threadId);
     const publishAgentActivity = yield* readPublishAgentActivityEnabled;
     if (!publishAgentActivity) {
       yield* cancelPublishRetries;
@@ -630,7 +640,7 @@ export const make = Effect.gen(function* () {
       // Subagents and side chats have no relay rows to clear; per-event tombstones would needlessly redeliver user aggregates.
       return;
     }
-    if (metadataUpdated && threadShell !== null && isListedThreadLineage(threadShell.lineage)) {
+    if (threadShell !== null && isListedThreadLineage(threadShell.lineage)) {
       yield* reparentSubagentRequestsFor(threadId);
     }
     const thread =
@@ -654,6 +664,14 @@ export const make = Effect.gen(function* () {
         ? `${snapshot.state.phase}:${thread.value.latestRunId ?? ""}:${thread.value.latestRunCompletedAt != null ? DateTime.toEpochMillis(thread.value.latestRunCompletedAt) : ""}`
         : publishIdentity;
     const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
+    if (
+      snapshot.suppressedPrePromotion &&
+      !hasLivePublishedState(publishedStateByThread, threadId)
+    ) {
+      publishConfirmDeadlines.delete(threadId);
+      heldCompletions.delete(threadId);
+      return;
+    }
     const desktopRemainingMs = yield* backgroundPolicy.desktopActivityRemainingMs();
     const isSuppressedTerminal = suppressedTerminalIdentity.get(threadId) === terminalIdentity;
     if (desktopRemainingMs > 0 || isSuppressedTerminal) {
@@ -717,20 +735,7 @@ export const make = Effect.gen(function* () {
       (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") &&
       !hasLivePublishedState(publishedStateByThread, threadId)
     ) {
-      const suppressHistoricalMetadataOnly =
-        metadataOnly &&
-        !heldCompletions.has(threadId) &&
-        !publishConfirmDeadlines.has(threadId) &&
-        !publishRetries.has(threadId);
-      if (
-        suppressHistoricalMetadataOnly ||
-        Option.isNone(thread) ||
-        !terminalWorkSinceStart(thread.value, startedAt)
-      ) {
-        if (suppressHistoricalMetadataOnly)
-          suppressedTerminalIdentity.set(threadId, terminalIdentity);
-        return;
-      }
+      if (Option.isNone(thread) || !terminalWorkSinceStart(thread.value, startedAt)) return;
     }
     if (
       publishedStateByThread.get(threadId) === publishIdentity &&
@@ -855,19 +860,21 @@ export const make = Effect.gen(function* () {
 
   // The subagent helpers below are untraced: they run per event inside
   // publishThreadUnsafe, whose span already covers them.
-  const findTopLevelThreadId = Effect.fnUntraced(function* (child: AgentAwarenessThread) {
+  const findTopLevelThread = Effect.fnUntraced(function* (child: AgentAwarenessThread) {
     const seen = new Set<ThreadId>([child.id]);
+    const ancestorThreadIds = new Set<ThreadId>();
     let current: AgentAwarenessThread | null = child;
     while (
       current?.lineage.relationshipToParent === "subagent" ||
       current?.lineage.sideChat === true
     ) {
+      if (current.id !== child.id) ancestorThreadIds.add(current.id);
       const parentId: ThreadId | null = current.lineage.parentThreadId;
       if (parentId === null || seen.has(parentId)) return null;
       seen.add(parentId);
       current = yield* readAwarenessThread(parentId);
     }
-    return current?.id ?? null;
+    return current === null ? null : { topLevelThreadId: current.id, ancestorThreadIds };
   });
 
   const trackSubagentRequest = Effect.fnUntraced(function* (
@@ -883,36 +890,47 @@ export const make = Effect.gen(function* () {
       yield* enqueueTopLevelPublish(previous.topLevelThreadId);
       return;
     }
-    const topLevelThreadId = yield* findTopLevelThreadId(threadShell);
-    if (previous !== undefined && previous.topLevelThreadId !== topLevelThreadId) {
+    const resolved = yield* findTopLevelThread(threadShell);
+    if (previous !== undefined && previous.topLevelThreadId !== resolved?.topLevelThreadId) {
       subagentRequests.delete(threadId);
       yield* enqueueTopLevelPublish(previous.topLevelThreadId);
     }
-    if (topLevelThreadId === null) return;
-    subagentRequests.set(threadId, { topLevelThreadId, requestId });
-    yield* enqueueTopLevelPublish(topLevelThreadId);
+    if (resolved === null) return;
+    subagentRequests.set(threadId, {
+      topLevelThreadId: resolved.topLevelThreadId,
+      requestId,
+      ancestorThreadIds: resolved.ancestorThreadIds,
+    });
+    yield* enqueueTopLevelPublish(resolved.topLevelThreadId);
   });
 
   // Promoting a side chat moves its waiting descendants off the old parent's roll-up.
   const reparentSubagentRequestsFor = Effect.fnUntraced(function* (promotedThreadId: ThreadId) {
     for (const [childId, entry] of subagentRequests) {
-      if (entry.topLevelThreadId === promotedThreadId) continue;
+      if (!entry.ancestorThreadIds.has(promotedThreadId)) continue;
       const child = yield* readAwarenessThread(childId);
-      if (child === null || waitingApprovalId(child) === undefined) {
+      const requestId = waitingApprovalId(child);
+      if (child === null || requestId === undefined) {
         subagentRequests.delete(childId);
         yield* enqueueTopLevelPublish(entry.topLevelThreadId);
         continue;
       }
-      const nextTopLevel = yield* findTopLevelThreadId(child);
-      if (nextTopLevel === entry.topLevelThreadId) continue;
+      const nextTopLevel = yield* findTopLevelThread(child);
       if (nextTopLevel === null) {
         subagentRequests.delete(childId);
-      } else {
-        subagentRequests.set(childId, { ...entry, topLevelThreadId: nextTopLevel });
+        yield* enqueueTopLevelPublish(entry.topLevelThreadId);
+        continue;
       }
-      yield* enqueueTopLevelPublish(entry.topLevelThreadId);
-      if (nextTopLevel !== null && nextTopLevel !== promotedThreadId) {
-        yield* enqueueTopLevelPublish(nextTopLevel);
+      subagentRequests.set(childId, {
+        topLevelThreadId: nextTopLevel.topLevelThreadId,
+        requestId,
+        ancestorThreadIds: nextTopLevel.ancestorThreadIds,
+      });
+      if (nextTopLevel.topLevelThreadId !== entry.topLevelThreadId) {
+        yield* enqueueTopLevelPublish(entry.topLevelThreadId);
+        if (nextTopLevel.topLevelThreadId !== promotedThreadId) {
+          yield* enqueueTopLevelPublish(nextTopLevel.topLevelThreadId);
+        }
       }
     }
   });
@@ -1166,20 +1184,6 @@ export const make = Effect.gen(function* () {
           const threadId = eventThreadId(event);
           if (!shouldPublishAgentAwarenessEvent(event)) {
             return Effect.void;
-          }
-          if (event.type === "thread.metadata-updated") {
-            metadataUpdatedThreads.add(threadId);
-            if (
-              !pendingNonMetadataEvents.has(threadId) &&
-              !heldCompletions.has(threadId) &&
-              !publishConfirmDeadlines.has(threadId) &&
-              !publishRetries.has(threadId)
-            ) {
-              metadataOnlyPublishThreads.add(threadId);
-            }
-          } else {
-            pendingNonMetadataEvents.add(threadId);
-            metadataOnlyPublishThreads.delete(threadId);
           }
           return Effect.logDebug("agent activity publishing queued thread publish", {
             eventType: event.type,

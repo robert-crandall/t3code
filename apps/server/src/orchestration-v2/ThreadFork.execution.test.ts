@@ -2056,6 +2056,7 @@ it.effect(
       assert.equal(promoted.thread.lineage.parentThreadId, parentId);
       assert.equal(promoted.thread.lineage.relationshipToParent, "fork");
       assert.isNull(promoted.thread.forkedFrom);
+      assert.equal(promoted.thread.promotedTerminalRunId, sideChatRunId);
       assert.deepEqual(
         promoted.turnItems.flatMap((item) => (item.type === "user_message" ? [item.text] : [])),
         ["Side chat question"],
