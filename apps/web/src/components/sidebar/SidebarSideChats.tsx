@@ -1,4 +1,8 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  parseScopedThreadKey,
+  scopedThreadKey,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
@@ -12,6 +16,7 @@ import {
   ShieldQuestionIcon,
 } from "lucide-react";
 import { memo, useLayoutEffect, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { canPromoteSideChatThread, usePromoteSideChat } from "../../hooks/usePromoteSideChat";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
@@ -29,7 +34,6 @@ export interface SidebarSideChatsProps {
   readonly parentRowKey: string;
   readonly inFolder: boolean;
   readonly allowOlderDisclosure: boolean;
-  readonly isParentRouteThread: boolean;
   readonly routeThreadKey: string | null;
   readonly isDragging: boolean;
   readonly onNavigateToThread: (threadRef: ScopedThreadRef) => void;
@@ -163,11 +167,28 @@ function SidebarSideChatsList(
   const [expanded, setExpanded] = useState(false);
   const userToggledRef = useRef(false);
   const { promote: promoteSideChat } = usePromoteSideChat();
-  const lastVisitedAtByThreadKey = useUiStateStore((state) => state.threadLastVisitedAtById);
+  const lastVisitedAtByThreadKey = useUiStateStore(
+    useShallow((state) => {
+      const relevant: Record<string, string> = {};
+      for (const sideChat of props.sideChats) {
+        if (sideChat.lastVisitedAt !== undefined) continue;
+        const key = scopedThreadKey(scopeThreadRef(sideChat.environmentId, sideChat.id));
+        const local = state.threadLastVisitedAtById[key];
+        if (local !== undefined) {
+          relevant[key] = local;
+        }
+      }
+      return relevant;
+    }),
+  );
+  const routeRef = props.routeThreadKey ? parseScopedThreadKey(props.routeThreadKey) : null;
   const activeRightPanelThreadId = useRightPanelStore((state) => {
-    if (!props.isParentRouteThread) return null;
-    const surface = selectActiveRightPanelSurface(state.byThreadKey, props.parentRef);
-    return surface?.kind === "thread" ? surface.threadId : null;
+    if (routeRef === null || routeRef.environmentId !== props.environmentId) return null;
+    const surface = selectActiveRightPanelSurface(state.byThreadKey, routeRef);
+    if (surface?.kind !== "thread") return null;
+    return props.sideChats.some((sideChat) => sideChat.id === surface.threadId)
+      ? surface.threadId
+      : null;
   });
 
   const partition = partitionSidebarSideChats(props.sideChats, {
