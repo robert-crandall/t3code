@@ -577,3 +577,45 @@ it("notifies side chat completion and failure without duplicating approvals, sup
   );
   expect(TestNotification.sent).toHaveLength(1);
 });
+
+it("suppresses a delayed background-wake side-chat completion if the parent is snoozed before the grace window fires", async () => {
+  await using app = setup();
+  using _timers = fakeTimers();
+  const parent = { id: "parent", title: "Parent thread" };
+  const sideChatRunning = { id: "side-wake", title: "Background side chat", sideChatOf: "parent" };
+  state.shells.set("one", shell(parent, sideChatRunning));
+  app.start();
+
+  const completedChild = {
+    ...toV2ThreadShell({
+      ...thread,
+      ...sideChatRunning,
+      latestTurn: {
+        turnId: "turn-wake",
+        state: "completed",
+        completedAt: "2026-09-13T07:09:00.000Z",
+      },
+    }),
+    latestRunBackgroundWake: true,
+  };
+  state.shells.set("one", {
+    status: "live",
+    snapshot: Option.some({
+      threads: [toV2ThreadShell({ ...thread, ...parent }), completedChild],
+    }),
+  });
+  expect(TestNotification.sent).toHaveLength(0);
+
+  // Snooze only the parent (keeping the child object identical) before the 5s grace fires.
+  state.shells.set("one", {
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        toV2ThreadShell({ ...thread, ...parent, snoozedUntil: "2099-01-01T00:00:00.000Z" }),
+        completedChild,
+      ],
+    }),
+  });
+  vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
+  expect(TestNotification.sent).toHaveLength(0);
+});

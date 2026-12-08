@@ -31,6 +31,7 @@ export interface SidebarSideChatsProps {
   readonly allowOlderDisclosure: boolean;
   readonly isParentRouteThread: boolean;
   readonly routeThreadKey: string | null;
+  readonly isDragging: boolean;
   readonly onNavigateToThread: (threadRef: ScopedThreadRef) => void;
   readonly onLayoutChange: (animate: boolean) => void;
 }
@@ -89,10 +90,11 @@ function SidebarSideChatRow(props: {
   readonly parentRef: ScopedThreadRef;
   readonly parentRowKey: string;
   readonly inFolder: boolean;
+  readonly isDragging: boolean;
   readonly onNavigateToThread: (threadRef: ScopedThreadRef) => void;
   readonly onPromote: (sideChatRef: ScopedThreadRef) => void;
 }) {
-  const { item, parentRef, parentRowKey, inFolder } = props;
+  const { item, parentRef, parentRowKey, inFolder, isDragging } = props;
   const trigger = useSideThreadTrigger();
   const sideChatRef = scopeThreadRef(item.thread.environmentId, item.thread.id);
   const promotable = canPromoteSideChatThread(sideChatRef);
@@ -114,9 +116,11 @@ function SidebarSideChatRow(props: {
   return (
     <li
       data-sidebar-side-chat-item={item.threadKey}
+      aria-hidden={isDragging || undefined}
       className={cn(
         "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
         inFolder ? "ps-11" : "ps-5",
+        isDragging && "pointer-events-none opacity-0",
       )}
     >
       <div className="border-l border-sidebar-border/70 ps-2">
@@ -211,15 +215,18 @@ function SidebarSideChatsList(
           parentRef={props.parentRef}
           parentRowKey={props.parentRowKey}
           inFolder={props.inFolder}
+          isDragging={props.isDragging}
           onNavigateToThread={props.onNavigateToThread}
           onPromote={handlePromote}
         />
       ))}
       {partition.showDisclosure ? (
         <li
+          aria-hidden={props.isDragging || undefined}
           className={cn(
             "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
             props.inFolder ? "ps-11" : "ps-5",
+            props.isDragging && "pointer-events-none opacity-0",
           )}
         >
           <div className="border-l border-sidebar-border/70 ps-2">

@@ -2137,14 +2137,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       .join("\n") ?? "",
     visibleDraftSessionCount,
     routeDraftIdForRows ?? "",
+    sidebarSideChatsEnabled ? "side-chats:on" : "side-chats:off",
   ].join("\0");
   const listMotionAnimate =
     dragState === null && sidebarListItems.length + visibleDraftSessionCount > 0;
   // Cache on both fields so layout-key changes trigger the effect even when animate is unchanged.
   const listMotionPass = { layoutKey: listMotionLayoutKey, animate: listMotionAnimate };
-  const shelfExpansionKey = [workingShelfExpanded, snoozedShelfExpanded, settledShelfExpanded].join(
-    ":",
-  );
+  const shelfExpansionKey = [
+    workingShelfExpanded,
+    snoozedShelfExpanded,
+    settledShelfExpanded,
+    sidebarSideChatsEnabled,
+  ].join(":");
   const previousShelfExpansionKeyRef = useRef(shelfExpansionKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
   useLayoutEffect(() => {
@@ -3772,7 +3776,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onAcknowledgeWoke={acknowledgeWoke}
                             onFileDropThreads={handleThreadFileDrop}
                           />
-                          {sidebarSideChatsEnabled && dragState === null ? (
+                          {sidebarSideChatsEnabled ? (
                             <SidebarSideChats
                               environmentId={thread.environmentId}
                               parentThreadId={thread.id}
@@ -3781,6 +3785,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               allowOlderDisclosure={section !== "snoozed" && section !== "settled"}
                               isParentRouteThread={routeThreadKey === threadKey}
                               routeThreadKey={routeThreadKey}
+                              isDragging={dragState !== null}
                               onNavigateToThread={navigateToThread}
                               onLayoutChange={notifySideChatLayoutChange}
                             />
