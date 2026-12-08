@@ -5,6 +5,7 @@ import {
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2PlanStep,
   type OrchestrationV2ProviderCapabilities,
@@ -3269,15 +3270,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const maxTokens = flavor.getModelContextWindow?.(selection, setup);
           return maxTokens === undefined ? usage : { ...usage, maxTokens };
         });
+        const rootSessionWorkTaskId = (sessionId: string) => `acp-session-work:${sessionId}`;
+        const rootSessionPendingBackgroundTasks = (
+          sessionId: string,
+          activeSession: string | null,
+        ): ReadonlyArray<OrchestrationV2PendingBackgroundTask> =>
+          rootSessionWorkPending && activeSession === sessionId
+            ? [{ taskId: rootSessionWorkTaskId(sessionId), kind: "background_task" }]
+            : [];
         const publishProviderThreadState = Effect.fnUntraced(function* (
           sessionId: string,
           context: ActiveAcpTurn | null,
+          publishOptions?: { readonly sessionScoped?: boolean },
         ) {
           const knownProviderThread = (yield* Ref.get(providerThreadByNativeSessionId)).get(
             sessionId,
           );
           if (knownProviderThread === undefined) return;
           const now = yield* DateTime.now;
+          const activeSession = yield* Ref.get(activeSessionId);
+          const hasProjectedRootWork =
+            (knownProviderThread.pendingBackgroundTasks?.length ?? 0) > 0;
           const providerThread: OrchestrationV2ProviderThread = {
             ...knownProviderThread,
             // The settled turn's snapshot is still cached as active; no turn runs now.
@@ -3292,18 +3305,36 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               (yield* Ref.get(nativeMetadataBySessionId)).get(sessionId) ??
               knownProviderThread.nativeMetadata ??
               null,
+            pendingBackgroundTasks:
+              context === null && !hasProjectedRootWork
+                ? []
+                : rootSessionPendingBackgroundTasks(sessionId, activeSession),
             updatedAt: now,
           };
           yield* Ref.update(providerThreadByNativeSessionId, (current) =>
             new Map(current).set(sessionId, providerThread),
           );
+          const sessionScoped =
+            publishOptions?.sessionScoped ?? (context === null && !hasProjectedRootWork);
           yield* emitProviderEvent({
             type: "provider_thread.updated",
             driver,
             providerThread,
             // Agents like Kimi report usage after the prompt settles, when no run receives it.
-            ...(context === null ? { sessionScoped: true } : {}),
+            ...(sessionScoped ? { sessionScoped: true } : {}),
           });
+        });
+        const publishRootSessionWorkCleared = Effect.fnUntraced(function* (
+          sessionId: string | null,
+        ) {
+          if (sessionId === null) return;
+          const active = yield* Ref.get(activeTurn);
+          if (active !== null && !active.finalized) return;
+          const known = (yield* Ref.get(providerThreadByNativeSessionId)).get(sessionId);
+          if (known === undefined || (known.pendingBackgroundTasks?.length ?? 0) === 0) return;
+          // The settled run stays subscribed while pendingBackgroundTasks is non-empty, so routing
+          // through subscribers preserves FIFO order with finalizeTurn and closes the stream.
+          yield* publishProviderThreadState(sessionId, null, { sessionScoped: false });
         });
         // Replayed history only records the snapshot; `ensureThread` publishes it.
         const projectExtractedContextUsage = Effect.fnUntraced(function* (
@@ -3383,7 +3414,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             runtimeGeneration,
             Effect.gen(function* () {
               yield* Ref.set(runtimeRestartRequired, true);
+              const wasPending = rootSessionWorkPending;
+              const terminatedSessionId = yield* Ref.get(activeSessionId);
               resetRootSessionWork();
+              if (wasPending) {
+                yield* publishRootSessionWorkCleared(terminatedSessionId);
+              }
               yield* retireRuntimeSubagents();
               if (flavor.subagentsOwnedByRuntime === true) {
                 const context = yield* Ref.get(activeTurn);
@@ -8795,6 +8831,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   Effect.gen(function* () {
                     if (yield* Ref.get(stoppedRunQuarantine)) return;
                     if ((yield* Ref.get(activeSessionId)) !== sessionId) return;
+                    const wasPending = rootSessionWorkPending;
                     rootSessionWorkPending = false;
                     if (rootForegroundWork !== undefined) {
                       rootForegroundWork = "idle";
@@ -8809,6 +8846,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       context.workAccepted
                     ) {
                       yield* finalizeTurn(context, "completed");
+                      return;
+                    }
+                    if (wasPending) {
+                      yield* publishRootSessionWorkCleared(sessionId);
                     }
                   }),
                 ).pipe(Effect.asVoid),
@@ -9737,7 +9778,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* Ref.set(runningBackgroundTaskIds, new Set());
               yield* Ref.set(detachedBackgroundCommands, new Map());
               yield* Ref.set(midTurnUnreportedCompletedTaskIds, new Set());
+              const wasPending = rootSessionWorkPending;
+              const stoppedSessionId = yield* Ref.get(activeSessionId);
               resetRootSessionWork();
+              if (wasPending) {
+                yield* publishRootSessionWorkCleared(stoppedSessionId);
+              }
               const previousCarryover = yield* Ref.getAndSet(carryoverSubagents, null);
               if (previousCarryover !== null) {
                 yield* Effect.forEach(previousCarryover.subagents, stopSubagentTranscriptFollower, {
@@ -9928,6 +9974,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               new Map(current).set(context.nativeThreadId, nativeMetadata),
             );
           }
+          const rootSessionId = yield* Ref.get(activeSessionId);
           const updatedProviderThread: OrchestrationV2ProviderThread = {
             ...context.input.providerThread,
             providerSessionId: input.providerSessionId,
@@ -9937,6 +9984,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               context.input.providerThread.firstRunOrdinal ?? context.input.runOrdinal,
             contextUsage: context.contextUsage,
             nativeMetadata: context.nativeMetadata,
+            pendingBackgroundTasks:
+              settledStatus === "interrupted"
+                ? []
+                : rootSessionPendingBackgroundTasks(context.nativeThreadId, rootSessionId),
             updatedAt: now,
           };
           yield* Ref.update(providerThreadByNativeSessionId, (current) =>
@@ -9947,7 +9998,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             driver,
             providerThread: updatedProviderThread,
           });
-          const rootSessionId = yield* Ref.get(activeSessionId);
           const childTurnsContinue =
             settledStatus === "failed" &&
             (options?.childTurnsContinue === true ||
@@ -10524,7 +10574,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       rootActivityGeneration === settle.activityGeneration &&
                       (yield* Ref.get(activeSessionId)) === context.nativeThreadId
                     ) {
+                      const wasPending = rootSessionWorkPending;
                       rootSessionWorkPending = false;
+                      if (wasPending && context.finalized) {
+                        yield* publishRootSessionWorkCleared(context.nativeThreadId);
+                      }
                     }
                     const promptParts = settle.promptParts;
                     yield* Ref.update(promptInstructionStates, (current) => {
@@ -10696,7 +10750,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     (!agentAnswered || restartAfterPromptError) &&
                     activeSessionMatches
                   ) {
+                    const wasPending = rootSessionWorkPending;
                     resetRootSessionWork();
+                    if (wasPending && context.finalized) {
+                      yield* publishRootSessionWorkCleared(context.nativeThreadId);
+                    }
                   }
                   if (!superseded() && restartAfterPromptError) {
                     yield* Ref.set(runtimeRestartRequired, true);
@@ -11009,6 +11067,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   status: "active",
                   contextUsage: context.contextUsage,
                   nativeMetadata: context.nativeMetadata,
+                  pendingBackgroundTasks: rootSessionPendingBackgroundTasks(
+                    requestedSessionId,
+                    yield* Ref.get(activeSessionId),
+                  ),
                   updatedAt: startedAt,
                 };
                 yield* Ref.update(providerThreadByNativeSessionId, (current) =>
@@ -11386,6 +11448,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             // A session released mid-prompt (worktree handoff) never sees its prompt settle.
             const openTurn = yield* Ref.get(activeTurn);
             if (openTurn !== null && !openTurn.finalized) {
+              resetRootSessionWork();
               openTurn.interrupted = true;
               yield* finalizeTurn(openTurn, "interrupted");
             }
@@ -11670,6 +11733,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             ...rememberedMetadata,
                           },
                         }),
+                    pendingBackgroundTasks: rootSessionPendingBackgroundTasks(
+                      sessionId,
+                      yield* Ref.get(activeSessionId),
+                    ),
                     status: "idle" as const,
                     updatedAt: now,
                   };

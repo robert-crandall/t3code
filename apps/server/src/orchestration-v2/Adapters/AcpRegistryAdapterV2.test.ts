@@ -13,7 +13,11 @@ import {
   ProviderSessionId,
   ThreadId,
 } from "@t3tools/contracts";
-import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
+import {
+  derivePendingBackgroundWork,
+  pendingBackgroundTurnItems,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveSelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -2424,6 +2428,524 @@ describe("AcpRegistryAdapterV2", () => {
   );
 
   it.effect(
+    "holds completion in pendingBackgroundTasks across Copilot intermediate assistant.idle wakes until session.idle",
+    () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["after-turn-1", "after-turn-2"]);
+        const sessionId = "copilot-session";
+        const sessionEvent = (type: string, data: Record<string, unknown> = {}) => ({
+          type: "emit_inbound" as const,
+          frame: {
+            kind: "notification" as const,
+            method: "github.com/copilot/sessionEvent",
+            params: { sessionId, type, data },
+          },
+        });
+        const update = (sessionUpdate: Record<string, unknown>) =>
+          claudeFrames.update(sessionId, sessionUpdate);
+        const session = yield* openClaudeReplaySession(
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Copilot", version: "1.0.121" },
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            update({
+              sessionUpdate: "tool_call",
+              toolCallId: "shell-1",
+              title: "watch-ci",
+              kind: "execute",
+              status: "completed",
+              rawInput: { command: "watch-ci", mode: "async", detach: false },
+            }),
+            update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Watching CI and CCR." },
+            }),
+            sessionEvent("assistant.idle"),
+            update({ sessionUpdate: "session_info_update", title: "after turn 1" }),
+            // Intermediate wake finishes while another async watcher stays attached (no session.idle).
+            { ...sessionEvent("assistant.turn_start"), label: "after-turn-1" },
+            update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "CCR clean; still waiting on CI." },
+            }),
+            sessionEvent("assistant.idle"),
+            update({ sessionUpdate: "session_info_update", title: "after intermediate wake" }),
+            // Final async shell ends and session.idle arrives after continuation turn 2 settled.
+            {
+              ...sessionEvent("session.idle", { mode: "interactive" }),
+              label: "after-turn-2",
+            },
+          ],
+          gate,
+          true,
+          "github-copilot-cli",
+        );
+
+        const awarenessPhaseFor = (
+          providerThread: Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { readonly type: "provider_thread.updated" }
+          >["providerThread"],
+          runOrdinal: number,
+        ) => {
+          const threadId = providerThread.appThreadId ?? ThreadId.make("thread:copilot-async");
+          const pendingBackgroundTasks = derivePendingBackgroundWork({
+            latestRun: {
+              id: RunId.make(`run:copilot:${runOrdinal}`),
+              ordinal: runOrdinal,
+              status: "completed",
+            },
+            providerThreads: [providerThread],
+            turnItems: [],
+            activeProviderThreadId: providerThread.id,
+          });
+          return projectThreadAwarenessV2({
+            environmentId: EnvironmentId.make("env:local"),
+            project: { title: "t3code" },
+            thread: {
+              id: threadId,
+              title: "Copilot async shells",
+              status: "completed",
+              activityRunStatus: null,
+              lineage: {
+                parentThreadId: null,
+                rootThreadId: threadId,
+                relationshipToParent: null,
+              },
+              latestRunBackgroundWake: false,
+              latestRunStopRequested: false,
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("acpRegistry_github_copilot"),
+                model: "gpt-5",
+              },
+              pendingBackgroundTasks: [...pendingBackgroundTasks],
+              pendingRuntimeRequest: null,
+              settledOverride: null,
+              updatedAt: providerThread.updatedAt,
+            },
+          })?.phase;
+        };
+
+        const lastProviderThreadUpdate = (
+          events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+        ) =>
+          events.findLast(
+            (
+              event,
+            ): event is Extract<
+              ProviderAdapter.ProviderAdapterV2Event,
+              { readonly type: "provider_thread.updated" }
+            > => event.type === "provider_thread.updated",
+          );
+
+        yield* session.runtime.startTurn(session.turnInput(1));
+        const turn1Events = yield* session.throughMarker("after turn 1");
+        const turn1ThreadUpdate = lastProviderThreadUpdate(turn1Events);
+        assert.isDefined(turn1ThreadUpdate);
+        assert.deepEqual(turn1ThreadUpdate.providerThread.pendingBackgroundTasks, [
+          { taskId: `acp-session-work:${sessionId}`, kind: "background_task" },
+        ]);
+        assert.equal(awarenessPhaseFor(turn1ThreadUpdate.providerThread, 1), "running");
+
+        gate.release("after-turn-1");
+        yield* session.throughMarker("after intermediate wake");
+        assert.isAbove(session.offers.length, 0);
+        yield* session.runtime.startTurn(session.turnInput(2, { continuation: true }));
+        const turn2Events = yield* session.until((event) => event.type === "turn.terminal");
+        const turn2ThreadUpdate = lastProviderThreadUpdate(turn2Events);
+        assert.isDefined(turn2ThreadUpdate);
+        assert.deepEqual(turn2ThreadUpdate.providerThread.pendingBackgroundTasks, [
+          { taskId: `acp-session-work:${sessionId}`, kind: "background_task" },
+        ]);
+        assert.equal(awarenessPhaseFor(turn2ThreadUpdate.providerThread, 2), "running");
+
+        gate.release("after-turn-2");
+        const idleEvents = yield* session.until(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            (event.providerThread.pendingBackgroundTasks?.length ?? 0) === 0,
+        );
+        const clearedUpdate = lastProviderThreadUpdate(idleEvents);
+        assert.isDefined(clearedUpdate);
+        assert.isUndefined(clearedUpdate.sessionScoped);
+        assert.deepEqual(clearedUpdate.providerThread.pendingBackgroundTasks, []);
+        assert.equal(awarenessPhaseFor(clearedUpdate.providerThread, 2), "completed");
+        assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each(["session.idle", "clean session/prompt return"] as const)(
+    "clears Copilot pendingBackgroundTasks after assistant.idle on %s",
+    (clearTrigger) =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["after-foreground-idle"]);
+        const sessionId = "copilot-session";
+        const sessionEvent = (type: string, data: Record<string, unknown> = {}) => ({
+          type: "emit_inbound" as const,
+          frame: {
+            kind: "notification" as const,
+            method: "github.com/copilot/sessionEvent",
+            params: { sessionId, type, data },
+          },
+        });
+        const update = (sessionUpdate: Record<string, unknown>) =>
+          claudeFrames.update(sessionId, sessionUpdate);
+        const session = yield* openClaudeReplaySession(
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Copilot", version: "1.0.121" },
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "All done." },
+            }),
+            sessionEvent("assistant.idle"),
+            update({ sessionUpdate: "session_info_update", title: "after foreground idle" }),
+            ...(clearTrigger === "session.idle"
+              ? [
+                  {
+                    ...sessionEvent("session.idle", { mode: "interactive" }),
+                    label: "after-foreground-idle",
+                  },
+                ]
+              : []),
+            {
+              type: "emit_inbound",
+              ...(clearTrigger === "clean session/prompt return"
+                ? { label: "after-foreground-idle" }
+                : {}),
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "end_turn" },
+              },
+            },
+          ],
+          gate,
+          true,
+          "github-copilot-cli",
+        );
+
+        yield* session.runtime.startTurn(session.turnInput(1));
+        const turn1Events = yield* session.throughMarker("after foreground idle");
+        const heldUpdate = turn1Events.findLast(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { readonly type: "provider_thread.updated" }
+          > => event.type === "provider_thread.updated",
+        );
+        assert.deepEqual(heldUpdate?.providerThread.pendingBackgroundTasks, [
+          { taskId: `acp-session-work:${sessionId}`, kind: "background_task" },
+        ]);
+
+        gate.release("after-foreground-idle");
+        const clearEvents = yield* session.until(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            (event.providerThread.pendingBackgroundTasks?.length ?? 0) === 0,
+        );
+        const clearedUpdate = clearEvents.findLast(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { readonly type: "provider_thread.updated" }
+          > => event.type === "provider_thread.updated",
+        );
+        assert.isDefined(clearedUpdate);
+        assert.isUndefined(clearedUpdate.sessionScoped);
+        assert.deepEqual(clearedUpdate.providerThread.pendingBackgroundTasks, []);
+        yield* Queue.take(session.promptSettled);
+        assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("clears Copilot pendingBackgroundTasks on idle stop after assistant.idle", () =>
+    Effect.gen(function* () {
+      const sessionId = "copilot-session";
+      const sessionEvent = (type: string, data: Record<string, unknown> = {}) => ({
+        type: "emit_inbound" as const,
+        frame: {
+          kind: "notification" as const,
+          method: "github.com/copilot/sessionEvent",
+          params: { sessionId, type, data },
+        },
+      });
+      const update = (sessionUpdate: Record<string, unknown>) =>
+        claudeFrames.update(sessionId, sessionUpdate);
+      const session = yield* openClaudeReplaySession(
+        [
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "initialize", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "initialize",
+              result: {
+                protocolVersion: 1,
+                agentInfo: { name: "Copilot", version: "1.0.121" },
+                agentCapabilities: { loadSession: true },
+                authMethods: [],
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/new", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: { kind: "response", method: "session/new", result: { sessionId } },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          sessionEvent("assistant.turn_start"),
+          sessionEvent("assistant.idle"),
+          update({ sessionUpdate: "session_info_update", title: "after foreground idle" }),
+        ],
+        undefined,
+        true,
+        "github-copilot-cli",
+      );
+
+      const turn1 = session.turnInput(1);
+      yield* session.runtime.startTurn(turn1);
+      const turn1Events = yield* session.throughMarker("after foreground idle");
+      const turn1Terminal = turn1Events.findLast(
+        (
+          event,
+        ): event is Extract<
+          ProviderAdapter.ProviderAdapterV2Event,
+          { readonly type: "turn.terminal" }
+        > => event.type === "turn.terminal",
+      );
+      const heldUpdate = turn1Events.findLast(
+        (
+          event,
+        ): event is Extract<
+          ProviderAdapter.ProviderAdapterV2Event,
+          { readonly type: "provider_thread.updated" }
+        > => event.type === "provider_thread.updated",
+      );
+      assert.isDefined(turn1Terminal);
+      assert.deepEqual(heldUpdate?.providerThread.pendingBackgroundTasks, [
+        { taskId: `acp-session-work:${sessionId}`, kind: "background_task" },
+      ]);
+
+      yield* session.runtime.interruptTurn({
+        providerThread: turn1.providerThread,
+        providerTurnId: turn1Terminal.providerTurnId,
+        requestRuntimeRestart: true,
+      });
+
+      const clearEvents = yield* session.until(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          (event.providerThread.pendingBackgroundTasks?.length ?? 0) === 0,
+      );
+      const clearedUpdate = clearEvents.findLast(
+        (
+          event,
+        ): event is Extract<
+          ProviderAdapter.ProviderAdapterV2Event,
+          { readonly type: "provider_thread.updated" }
+        > => event.type === "provider_thread.updated",
+      );
+      assert.isDefined(clearedUpdate);
+      assert.isUndefined(clearedUpdate.sessionScoped);
+      assert.deepEqual(clearedUpdate.providerThread.pendingBackgroundTasks, []);
+      assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "clears Copilot pendingBackgroundTasks when a soft interrupt settles before session.idle",
+    () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["after-turn-start", "after-interrupted-terminal"]);
+        const sessionId = "copilot-session";
+        const sessionEvent = (type: string, data: Record<string, unknown> = {}) => ({
+          type: "emit_inbound" as const,
+          frame: {
+            kind: "notification" as const,
+            method: "github.com/copilot/sessionEvent",
+            params: { sessionId, type, data },
+          },
+        });
+        const update = (sessionUpdate: Record<string, unknown>) =>
+          claudeFrames.update(sessionId, sessionUpdate);
+        const session = yield* openClaudeReplaySession(
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Copilot", version: "1.0.121" },
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            {
+              type: "expect_outbound",
+              label: "after-turn-start",
+              frame: { kind: "notification", method: "session/cancel", params: "<any>" },
+            },
+            // session/prompt settles cancelled before session.idle arrives.
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "cancelled" },
+              },
+            },
+            // Late metadata after an interrupted turn must stay session-scoped and keep [].
+            {
+              ...update({ sessionUpdate: "session_info_update", title: "after soft interrupt" }),
+              label: "after-interrupted-terminal",
+            },
+          ],
+          gate,
+          true,
+          "github-copilot-cli",
+        );
+
+        const turn1 = session.turnInput(1);
+        yield* session.runtime.startTurn(turn1);
+        const started = yield* session.until(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "running",
+        );
+        const runningTurn = started.findLast(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { readonly type: "provider_turn.updated" }
+          > => event.type === "provider_turn.updated",
+        );
+        assert.isDefined(runningTurn);
+
+        gate.release("after-turn-start");
+        yield* session.runtime.interruptTurn({
+          providerThread: turn1.providerThread,
+          providerTurnId: runningTurn.providerTurn.id,
+        });
+        const settled = yield* session.until((event) => event.type === "turn.terminal");
+        const terminal = settled.findLast((event) => event.type === "turn.terminal");
+        const lastThread = settled.findLast(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { readonly type: "provider_thread.updated" }
+          > => event.type === "provider_thread.updated",
+        );
+        assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "interrupted");
+        assert.deepEqual(lastThread?.providerThread.pendingBackgroundTasks, []);
+        assert.isTrue(
+          yield* session.runtime.hasPendingBackgroundWork!,
+          "soft interrupt keeps the session pinned while an attached shell may still run",
+        );
+
+        gate.release("after-interrupted-terminal");
+        const lateEvents = yield* session.throughMarker("after soft interrupt");
+        const lateThread = lateEvents.findLast(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { readonly type: "provider_thread.updated" }
+          > => event.type === "provider_thread.updated",
+        );
+        assert.isTrue(lateThread?.sessionScoped);
+        assert.deepEqual(lateThread?.providerThread.pendingBackgroundTasks, []);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
     "clears Copilot pending work on aborted session.idle without settling the turn as completed",
     () =>
       Effect.gen(function* () {
@@ -2712,10 +3234,36 @@ describe("AcpRegistryAdapterV2", () => {
         );
 
         yield* session.runtime.startTurn(session.turnInput(1));
-        yield* session.throughMarker("after foreground idle");
+        const turn1Events = yield* session.throughMarker("after foreground idle");
+        const heldUpdate = turn1Events.findLast(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { readonly type: "provider_thread.updated" }
+          > => event.type === "provider_thread.updated",
+        );
+        assert.deepEqual(heldUpdate?.providerThread.pendingBackgroundTasks, [
+          { taskId: `acp-session-work:${sessionId}`, kind: "background_task" },
+        ]);
         assert.isTrue(yield* session.runtime.hasPendingBackgroundWork!);
 
         yield* session.terminate();
+        const clearedEvents = yield* session.until(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            (event.providerThread.pendingBackgroundTasks?.length ?? 0) === 0,
+        );
+        const clearedUpdate = clearedEvents.findLast(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { readonly type: "provider_thread.updated" }
+          > => event.type === "provider_thread.updated",
+        );
+        assert.isUndefined(clearedUpdate?.sessionScoped);
+        assert.deepEqual(clearedUpdate?.providerThread.pendingBackgroundTasks, []);
         assert.isFalse(
           yield* session.runtime.hasPendingBackgroundWork!,
           "runtime termination must release pending work pin when session.idle will never arrive",
@@ -2926,11 +3474,37 @@ describe("AcpRegistryAdapterV2", () => {
         );
 
         yield* session.runtime.startTurn(session.turnInput(1));
-        yield* session.throughMarker("after foreground idle");
+        const turn1Events = yield* session.throughMarker("after foreground idle");
+        const heldUpdate = turn1Events.findLast(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { readonly type: "provider_thread.updated" }
+          > => event.type === "provider_thread.updated",
+        );
+        assert.deepEqual(heldUpdate?.providerThread.pendingBackgroundTasks, [
+          { taskId: `acp-session-work:${sessionId}`, kind: "background_task" },
+        ]);
         assert.isTrue(yield* session.runtime.hasPendingBackgroundWork!);
 
         gate.release("after-foreground-idle");
         yield* Queue.take(session.promptSettled);
+        const clearedEvents = yield* session.until(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            (event.providerThread.pendingBackgroundTasks?.length ?? 0) === 0,
+        );
+        const clearedUpdate = clearedEvents.findLast(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { readonly type: "provider_thread.updated" }
+          > => event.type === "provider_thread.updated",
+        );
+        assert.isUndefined(clearedUpdate?.sessionScoped);
+        assert.deepEqual(clearedUpdate?.providerThread.pendingBackgroundTasks, []);
         assert.isFalse(
           yield* session.runtime.hasPendingBackgroundWork!,
           "lost-session prompt error after assistant.idle must clear pending work",
