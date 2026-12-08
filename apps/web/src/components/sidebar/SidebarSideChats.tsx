@@ -260,6 +260,15 @@ function SidebarSideChatsList(
 export const SidebarSideChats = memo(function SidebarSideChats(props: SidebarSideChatsProps) {
   const parentRef = scopeThreadRef(props.environmentId, props.parentThreadId);
   const sideChats = useSidebarSideChats(parentRef);
-  if (sideChats.length === 0) return null;
+  const hasSideChats = sideChats.length > 0;
+  const { onLayoutChange } = props;
+  const hadSideChatsRef = useRef(hasSideChats);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notifies shift guard and list motion when a parent transitions between 0 and >=1 side chats
+  useLayoutEffect(() => {
+    if (hadSideChatsRef.current === hasSideChats) return;
+    hadSideChatsRef.current = hasSideChats;
+    onLayoutChange(true);
+  }, [hasSideChats, onLayoutChange]);
+  if (!hasSideChats) return null;
   return <SidebarSideChatsList {...props} parentRef={parentRef} sideChats={sideChats} />;
 });

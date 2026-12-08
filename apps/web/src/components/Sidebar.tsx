@@ -3779,7 +3779,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               parentRowKey={threadKey}
                               inFolder={Boolean(folderRow)}
                               allowOlderDisclosure={section !== "snoozed" && section !== "settled"}
-                              isParentRouteThread={routeRowThreadKey === threadKey}
+                              isParentRouteThread={routeThreadKey === threadKey}
                               routeThreadKey={routeThreadKey}
                               onNavigateToThread={navigateToThread}
                               onLayoutChange={notifySideChatLayoutChange}

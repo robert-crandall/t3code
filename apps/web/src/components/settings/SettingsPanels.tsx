@@ -548,6 +548,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt("Working section")]
       : []),
+    ...(settings.sidebarSideChatsEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarSideChatsEnabled
+      ? [gt("Show side chats in sidebar")]
+      : []),
     ...(settings.showBackgroundThreads !== DEFAULT_UNIFIED_SETTINGS.showBackgroundThreads
       ? [gt("Show background threads")]
       : []),
@@ -746,6 +749,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+      sidebarSideChatsEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarSideChatsEnabled,
       showBackgroundThreads: DEFAULT_UNIFIED_SETTINGS.showBackgroundThreads,
       backgroundThreadTags: [...DEFAULT_UNIFIED_SETTINGS.backgroundThreadTags],
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,

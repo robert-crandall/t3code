@@ -202,6 +202,19 @@ export function startThreadNotifications(
       ? threadKey({ environmentId, threadId: thread.lineage.parentThreadId! })
       : null;
     const isSuppressed = () => {
+      if (isSideChat) {
+        const parentState = watched
+          .get(environmentId)
+          ?.previous.get(thread.lineage.parentThreadId!);
+        if (
+          parentState !== undefined &&
+          (parentState.thread.archivedAt !== null ||
+            (kind === "completion" &&
+              isSnoozedForNotification(parentState.thread, state.completedAt, Date.now())))
+        ) {
+          return true;
+        }
+      }
       const strictHiddenSet = registry.get(environmentThreadShells.hiddenThreadKeysAtom);
       const backgroundHiddenSet = registry.get(
         environmentThreadShells.backgroundHiddenThreadKeysAtom,
