@@ -579,12 +579,16 @@ describe("sidebar drag projection", () => {
       thread("s", "settled"),
     ];
     const trailingByKey: Record<string, number> = { a1: 111, a3: 74 };
+    let reads = 0;
     const strategy = createSidebarSortingStrategy({
       items,
       settledOrder: ["s"],
       settledExpanded: true,
       boundaryLabelHeight: 24,
-      trailingHeightForThread: (key) => trailingByKey[key] ?? 0,
+      readTrailingHeights: () => {
+        reads += 1;
+        return new Map(Object.entries(trailingByKey));
+      },
     });
     const args = layout(items, "a2", "a2");
     // Inject the real DOM offsets produced by 3 side chats (111px) after a1 and 2 (74px) after a3.
@@ -599,6 +603,7 @@ describe("sidebar drag projection", () => {
     expect(strategy({ ...args, index: 4 })?.y).toBe(48);
     expect(strategy({ ...args, index: 5 })?.y).toBe(48);
     expect(strategy({ ...args, index: 6 })?.y).toBe(48);
+    expect(reads).toBe(1);
   });
 
   it("uses shelf height for empty target sizing when card height differs from its default", () => {

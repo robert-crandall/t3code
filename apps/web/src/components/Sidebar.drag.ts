@@ -101,8 +101,8 @@ export function createSidebarSortingStrategy(input: {
   cardHeight?: number;
   slimHeight?: number;
   boundaryLabelHeight?: number;
-  /** Combined height (including gaps) of non-sortable trailing sibling rows under a thread. */
-  trailingHeightForThread?: (threadKey: string) => number;
+  /** Combined heights (including gaps) of non-sortable trailing sibling rows, keyed by parent thread key. */
+  readTrailingHeights?: () => ReadonlyMap<string, number>;
 }): SortingStrategy {
   if (input.enabled === false) return () => stationary;
   const { items } = input;
@@ -192,8 +192,9 @@ export function createSidebarSortingStrategy(input: {
     }
     marker("settled-header");
     section("settled");
+    const trailingHeights = input.readTrailingHeights?.();
     const trailingFor = (item: SidebarListItem | undefined): number =>
-      item?.kind === "thread" ? (input.trailingHeightForThread?.(item.key) ?? 0) : 0;
+      item?.kind === "thread" ? (trailingHeights?.get(item.key) ?? 0) : 0;
     const heights = projected.map((item) => {
       const index = indices.get(sidebarListItemId(item));
       const rect = index === undefined ? undefined : rects[index];

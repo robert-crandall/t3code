@@ -2184,16 +2184,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           activeThreads,
           workingShelfEnabled,
         });
-  const readThreadTrailingHeight = useStableCallback((threadKey: string) => {
+  const readThreadTrailingHeights = useStableCallback(() => {
+    const heights = new Map<string, number>();
     const list = threadListRef.current;
-    if (!list) return 0;
-    let height = 0;
-    for (const node of list.querySelectorAll<HTMLElement>(
-      `[data-sidebar-side-chat-parent="${CSS.escape(threadKey)}"]`,
-    )) {
-      if (node.offsetHeight > 0) height += node.offsetHeight + 1;
+    if (!list) return heights;
+    for (const node of list.querySelectorAll<HTMLElement>("[data-sidebar-side-chat-parent]")) {
+      const parentKey = node.dataset.sidebarSideChatParent;
+      if (!parentKey || node.offsetHeight <= 0) continue;
+      heights.set(parentKey, (heights.get(parentKey) ?? 0) + node.offsetHeight + 1);
     }
-    return height;
+    return heights;
   });
   const sidebarSortingStrategy = createSidebarSortingStrategy({
     items: sidebarListItems,
@@ -2205,7 +2205,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledVisibleCount,
     routeThreadKey: routeRowThreadKey,
     snoozedThreadCount: snoozedThreads.length,
-    ...(sidebarSideChatsEnabled ? { trailingHeightForThread: readThreadTrailingHeight } : {}),
+    ...(sidebarSideChatsEnabled ? { readTrailingHeights: readThreadTrailingHeights } : {}),
   });
   const draggedThreadKey = dragState?.activeKey;
   const draggedFromSection = dragState?.activeSection;
