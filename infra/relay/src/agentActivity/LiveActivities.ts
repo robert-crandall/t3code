@@ -1,12 +1,8 @@
 import type {
-  RelayAgentActivityAggregateState,
   RelayDeliveryKind,
   RelayLiveActivityRegistrationRequest,
 } from "@t3tools/contracts/relay";
-import {
-  RelayAgentActivityAggregateState as RelayAgentActivityAggregateStateSchema,
-  RelayDeliveryKind as RelayDeliveryKindSchema,
-} from "@t3tools/contracts/relay";
+import { RelayDeliveryKind as RelayDeliveryKindSchema } from "@t3tools/contracts/relay";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -17,6 +13,7 @@ import { and, eq, isNotNull, sql } from "drizzle-orm";
 
 import * as RelayDb from "../db.ts";
 import { relayLiveActivities, relayMobileDevices } from "../persistence/schema.ts";
+import { StoredLiveActivityBaseline } from "./agentActivityAlerts.ts";
 
 export class LiveActivityRegistrationPersistenceError extends Schema.TaggedError<LiveActivityRegistrationPersistenceError>()(
   "LiveActivityRegistrationPersistenceError",
@@ -114,7 +111,7 @@ export class LiveActivities extends Context.Service<
       readonly userId: string;
       readonly deviceId: string;
       readonly kind: Exclude<RelayDeliveryKind, "live_activity_start">;
-      readonly aggregate: RelayAgentActivityAggregateState | null;
+      readonly aggregate: StoredLiveActivityBaseline | null;
       readonly deliveredAt: string;
     }) => Effect.Effect<void, LiveActivityDeliveryMarkPersistenceError>;
     readonly invalidateDeliveryToken: (input: {
@@ -129,8 +126,8 @@ export class LiveActivities extends Context.Service<
 const decodeJsonString = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJsonValue = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-const encodeRelayAgentActivityAggregateStateJson = Schema.encodeEffect(
-  Schema.fromJsonString(RelayAgentActivityAggregateStateSchema),
+const encodeStoredLiveActivityBaselineJson = Schema.encodeEffect(
+  Schema.fromJsonString(StoredLiveActivityBaseline),
 );
 
 const make = Effect.gen(function* () {
@@ -306,9 +303,9 @@ const make = Effect.gen(function* () {
         const aggregateJson =
           input.aggregate === null
             ? null
-            : yield* encodeRelayAgentActivityAggregateStateJson(input.aggregate).pipe(
+            : yield* encodeStoredLiveActivityBaselineJson(input.aggregate).pipe(
                 Effect.flatMap(decodeJsonString),
-                Effect.map(Function.cast<unknown, RelayAgentActivityAggregateState>),
+                Effect.map(Function.cast<unknown, StoredLiveActivityBaseline>),
               );
 
         yield* db

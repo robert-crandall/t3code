@@ -6,7 +6,6 @@ import type {
   RelayDeliveryResult,
 } from "@t3tools/contracts/relay";
 import {
-  RelayAgentActivityAggregateState as RelayAgentActivityAggregateStateSchema,
   RelayAgentAwarenessPreferences as RelayAgentAwarenessPreferencesSchema,
   RelayDeliveryKind as RelayDeliveryKindSchema,
 } from "@t3tools/contracts/relay";
@@ -50,8 +49,10 @@ import {
   alertForAttentionTransition,
   alertForNewlyTerminal,
   alertForTerminalAggregate,
+  parseDeliveryBaseline,
   rowPhasesChanged,
   shouldAlertForActivity,
+  withObservedTerminals,
 } from "./agentActivityAlerts.ts";
 const MIN_LIVE_ACTIVITY_UPDATE_INTERVAL_MS = 15_000;
 const FRESHLY_ARMED_GRACE_MS = 2 * 60 * 1_000;
@@ -127,21 +128,11 @@ export class ApnsDeliveryTransportError extends Schema.TaggedError<ApnsDeliveryT
   }
 }
 
-const decodeRelayAgentActivityAggregateStateJson = Schema.decodeUnknownOption(
-  Schema.fromJsonString(RelayAgentActivityAggregateStateSchema),
-);
 const decodeRelayAgentAwarenessPreferencesJson = Schema.decodeUnknownOption(
   Schema.fromJsonString(RelayAgentAwarenessPreferencesSchema),
 );
 const decodeSignedApnsDeliveryJob = Schema.decodeUnknownEffect(SignedApnsDeliveryJob);
 const decodeSignedApnsDeliveryJobOption = Schema.decodeUnknownOption(SignedApnsDeliveryJob);
-
-function parseAggregate(value: string | null): RelayAgentActivityAggregateState | null {
-  if (!value) {
-    return null;
-  }
-  return Option.getOrNull(decodeRelayAgentActivityAggregateStateJson(value));
-}
 
 function parsePreferences(value: string): RelayAgentAwarenessPreferences | null {
   return Option.getOrNull(decodeRelayAgentAwarenessPreferencesJson(value));
@@ -245,7 +236,8 @@ function chooseLiveActivityDelivery(input: {
     };
   }
   const nextAggregate = input.aggregate;
-  const previousAggregate = parseAggregate(input.target.last_aggregate_json);
+  const previousBaseline = parseDeliveryBaseline(input.target.last_aggregate_json);
+  const previousAggregate = previousBaseline?.aggregate ?? null;
   return shouldUpdateLiveActivity({
     previousAggregate,
     nextAggregate,
@@ -269,6 +261,7 @@ function chooseLiveActivityDelivery(input: {
               preferences,
               nowMs: input.nowMs,
               includeUnobserved: true,
+              observedTerminals: previousBaseline?.observedTerminals,
             })),
       }
     : "suppressed";
@@ -688,9 +681,10 @@ const make = Effect.gen(function* () {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
+    const previousBaseline = parseDeliveryBaseline(currentTarget.last_aggregate_json);
     if (alert) {
       const preferences = parsePreferences(currentTarget.preferences_json);
-      const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
+      const previousAggregate = previousBaseline?.aggregate ?? null;
       alert =
         !preferences?.notificationsEnabled || !aggregate
           ? null
@@ -705,6 +699,7 @@ const make = Effect.gen(function* () {
               preferences,
               nowMs: now.epochMilliseconds,
               includeUnobserved: true,
+              observedTerminals: previousBaseline?.observedTerminals,
             }));
     }
     if (
@@ -757,7 +752,11 @@ const make = Effect.gen(function* () {
         userId: input.target.user_id,
         deviceId: input.target.device_id,
         kind: input.kind,
-        aggregate,
+        aggregate: withObservedTerminals({
+          previousBaseline,
+          aggregate,
+          nowMs: now.epochMilliseconds,
+        }),
         deliveredAt: iso,
       });
     } else if (isPermanentApnsTokenFailure(result)) {

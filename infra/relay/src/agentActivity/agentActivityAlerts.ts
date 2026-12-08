@@ -3,8 +3,10 @@ import type {
   RelayAgentActivityAggregateState,
   RelayAgentAwarenessPreferences,
 } from "@t3tools/contracts/relay";
+import { RelayAgentActivityAggregateState as RelayAgentActivityAggregateStateSchema } from "@t3tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 export interface AgentActivityAlert {
   readonly title: string;
@@ -12,12 +14,91 @@ export interface AgentActivityAlert {
 }
 
 const TERMINAL_NOTIFICATION_FRESHNESS_MS = 2 * 60 * 1_000;
+const MAX_OBSERVED_TERMINALS = 64;
+
+export const ObservedTerminalActivity = Schema.Struct({
+  environmentId: Schema.String,
+  threadId: Schema.String,
+  phase: Schema.Literals(["completed", "failed"]),
+  updatedAt: Schema.String,
+});
+export type ObservedTerminalActivity = typeof ObservedTerminalActivity.Type;
+
+export const StoredLiveActivityBaseline = Schema.Struct({
+  ...RelayAgentActivityAggregateStateSchema.fields,
+  observedTerminals: Schema.optional(Schema.Array(ObservedTerminalActivity)),
+});
+export type StoredLiveActivityBaseline = typeof StoredLiveActivityBaseline.Type;
+
+export interface DeliveryBaseline {
+  readonly aggregate: RelayAgentActivityAggregateState;
+  readonly observedTerminals: ReadonlyArray<ObservedTerminalActivity>;
+}
+
+const decodeStoredBaseline = Schema.decodeUnknownOption(
+  Schema.fromJsonString(StoredLiveActivityBaseline),
+);
+
+function parseEpochMs(value: string): number | null {
+  return Option.match(DateTime.make(value), {
+    onNone: () => null,
+    onSome: (dt) => dt.epochMilliseconds,
+  });
+}
 
 function isFreshTerminalNotification(updatedAt: string, nowMs: number): boolean {
-  const timestamp = Option.getOrNull(DateTime.make(updatedAt));
-  return (
-    timestamp !== null && nowMs - timestamp.epochMilliseconds <= TERMINAL_NOTIFICATION_FRESHNESS_MS
-  );
+  const timestampMs = parseEpochMs(updatedAt);
+  return timestampMs !== null && nowMs - timestampMs <= TERMINAL_NOTIFICATION_FRESHNESS_MS;
+}
+
+function terminalKey(entry: {
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly phase: string;
+  readonly updatedAt: string;
+}): string {
+  return JSON.stringify([entry.environmentId, entry.threadId, entry.phase, entry.updatedAt]);
+}
+
+export function parseDeliveryBaseline(value: string | null): DeliveryBaseline | null {
+  if (!value) return null;
+  const decoded = Option.getOrNull(decodeStoredBaseline(value));
+  if (decoded === null) return null;
+  const { observedTerminals = [], ...aggregate } = decoded;
+  return { aggregate, observedTerminals };
+}
+
+export function withObservedTerminals(input: {
+  readonly previousBaseline: DeliveryBaseline | null;
+  readonly aggregate: RelayAgentActivityAggregateState | null;
+  readonly nowMs: number;
+}): StoredLiveActivityBaseline | null {
+  if (input.aggregate === null) return null;
+  const entries = new Map<string, ObservedTerminalActivity>();
+  const add = (entry: ObservedTerminalActivity) => {
+    if (!isFreshTerminalNotification(entry.updatedAt, input.nowMs)) return;
+    const key = terminalKey(entry);
+    entries.delete(key);
+    entries.set(key, entry);
+  };
+  for (const entry of input.previousBaseline?.observedTerminals ?? []) {
+    add(entry);
+  }
+  for (const row of [
+    ...(input.previousBaseline?.aggregate.activities ?? []),
+    ...input.aggregate.activities,
+  ]) {
+    if (row.phase === "completed" || row.phase === "failed") {
+      add({
+        environmentId: row.environmentId,
+        threadId: row.threadId,
+        phase: row.phase,
+        updatedAt: row.updatedAt,
+      });
+    }
+  }
+  const observedTerminals = [...entries.values()].slice(-MAX_OBSERVED_TERMINALS);
+  return observedTerminals.length > 0 ? { ...input.aggregate, observedTerminals } : input.aggregate;
 }
 
 type TransitionInput = {
@@ -82,29 +163,35 @@ function newlyTerminalRows(
   previousAggregate: RelayAgentActivityAggregateState | null,
   nextAggregate: RelayAgentActivityAggregateState,
   includeUnobserved = false,
+  observedTerminals: ReadonlyArray<ObservedTerminalActivity> = [],
 ): ReadonlyArray<RelayAgentActivityAggregateRow> {
   if (previousAggregate === null) return [];
   const previousPhases = new Map(
     previousAggregate.activities.map((row) => [rowKey(row), row.phase]),
   );
+  const seenTerminals = new Set(observedTerminals.map(terminalKey));
   return nextAggregate.activities.filter((row) => {
     if (row.phase !== "completed" && row.phase !== "failed") return false;
     const previousPhase = previousPhases.get(rowKey(row));
-    return (
-      (includeUnobserved || previousPhase !== undefined) &&
-      previousPhase !== "completed" &&
-      previousPhase !== "failed"
-    );
+    // Rows already terminal on the card must not re-alert on metadata updates (renames/model edits) that bump updatedAt.
+    if (previousPhase === "completed" || previousPhase === "failed") return false;
+    if (previousPhase !== undefined) return true;
+    return includeUnobserved && !seenTerminals.has(terminalKey(row));
   });
 }
 
 export function terminalTransitionRows(
-  input: TransitionInput & { readonly nowMs: number; readonly includeUnobserved?: boolean },
+  input: TransitionInput & {
+    readonly nowMs: number;
+    readonly includeUnobserved?: boolean;
+    readonly observedTerminals?: ReadonlyArray<ObservedTerminalActivity> | undefined;
+  },
 ) {
   return newlyTerminalRows(
     input.previousAggregate,
     input.nextAggregate,
     input.includeUnobserved,
+    input.observedTerminals,
   ).filter((row) => {
     return (
       alertAllowedForPhase(input.preferences, row.phase) &&
@@ -132,7 +219,11 @@ export function alertForAttentionTransition(input: TransitionInput): AgentActivi
 }
 
 export function alertForNewlyTerminal(
-  input: TransitionInput & { readonly nowMs: number; readonly includeUnobserved?: boolean },
+  input: TransitionInput & {
+    readonly nowMs: number;
+    readonly includeUnobserved?: boolean;
+    readonly observedTerminals?: ReadonlyArray<ObservedTerminalActivity> | undefined;
+  },
 ): AgentActivityAlert | null {
   return alertForActivityRows(terminalTransitionRows(input));
 }

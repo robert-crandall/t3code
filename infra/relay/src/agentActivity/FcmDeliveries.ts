@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import {
   RelayAgentActivityState,
-  RelayAgentActivityAggregateState,
+  type RelayAgentActivityAggregateState,
   RelayAgentAwarenessPreferences,
   type RelayDeliveryResult,
 } from "@t3tools/contracts/relay";
@@ -28,8 +28,11 @@ import { isExpiredAgentActivityState, notificationForActivity } from "./agentAct
 import {
   alertForActivityRows,
   attentionTransitionRows,
+  type ObservedTerminalActivity,
+  parseDeliveryBaseline,
   terminalTransitionRows,
   shouldAlertForActivity,
+  withObservedTerminals,
 } from "./agentActivityAlerts.ts";
 
 export const FcmDeliveryJob = Schema.Struct({
@@ -44,9 +47,6 @@ export type FcmDeliveryJob = typeof FcmDeliveryJob.Type;
 const decodeJob = Schema.decodeUnknownEffect(FcmDeliveryJob);
 const decodePreferences = Schema.decodeUnknownOption(
   Schema.fromJsonString(RelayAgentAwarenessPreferences),
-);
-const decodePreviousActivity = Schema.decodeUnknownOption(
-  Schema.fromJsonString(RelayAgentActivityAggregateState),
 );
 
 export class FcmDeliveryError extends Schema.TaggedError<FcmDeliveryError>()("FcmDeliveryError", {
@@ -79,6 +79,7 @@ export function androidAlertForAggregate(input: {
   readonly nextAggregate: RelayAgentActivityAggregateState;
   readonly preferences: RelayAgentAwarenessPreferences;
   readonly nowMs: number;
+  readonly observedTerminals?: ReadonlyArray<ObservedTerminalActivity> | undefined;
 }) {
   if (!input.preferences.notificationsEnabled) return null;
   const attention = attentionTransitionRows(input);
@@ -208,9 +209,8 @@ const make = Effect.gen(function* () {
         terminalState: null,
         nowMs: now.epochMilliseconds,
       });
-      const previousAggregate = target.last_aggregate_json
-        ? Option.getOrNull(decodePreviousActivity(target.last_aggregate_json))
-        : null;
+      const previousBaseline = parseDeliveryBaseline(target.last_aggregate_json);
+      const previousAggregate = previousBaseline?.aggregate ?? null;
       let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForAggregate> = null;
       // Deletions update the card but must not consume another thread's pending completion alert.
       let acknowledgeAggregate = job.state !== null || job.replay === true || aggregate === null;
@@ -271,6 +271,7 @@ const make = Effect.gen(function* () {
             },
             preferences: preferences.value,
             nowMs: now.epochMilliseconds,
+            observedTerminals: previousBaseline?.observedTerminals,
           });
         } else if (
           deliveryUser?.notificationsEnabled &&
@@ -327,7 +328,13 @@ const make = Effect.gen(function* () {
           deviceId: job.deviceId,
           kind: active ? "live_activity_update" : "live_activity_end",
           // Retain terminal rows as the baseline so finished-card replays cannot alert again.
-          aggregate: preferences.value.liveActivitiesEnabled ? aggregate : null,
+          aggregate: preferences.value.liveActivitiesEnabled
+            ? withObservedTerminals({
+                previousBaseline,
+                aggregate,
+                nowMs: now.epochMilliseconds,
+              })
+            : null,
           deliveredAt: DateTime.formatIso(now),
         });
       }

@@ -1336,6 +1336,175 @@ describe("fast completion delivery", () => {
       ).toBe(true);
     }).pipe(Effect.provide(layerFor({ attempts: [], queuedJobs, currentTargets: [device] })));
   });
+
+  it.effect(
+    "suppresses re-alerting after 5-row eviction while still alerting a delayed quick completion",
+    () => {
+      const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
+      const queuedJobs: SignedApnsDeliveryJob[] = [];
+      const sentAlerts: Array<unknown> = [];
+      const mkState = (
+        id: string,
+        phase: RelayAgentActivityState["phase"],
+        updatedAt: string,
+      ): RelayAgentActivityState => ({
+        ...state,
+        threadId: id as RelayAgentActivityState["threadId"],
+        threadTitle: id,
+        phase,
+        updatedAt,
+      });
+      const mkRow = (
+        item: RelayAgentActivityState,
+      ): RelayAgentActivityAggregateState["activities"][number] => ({
+        ...aggregate.activities[0]!,
+        threadId: item.threadId,
+        threadTitle: item.threadTitle,
+        phase: item.phase,
+        status: item.phase === "completed" ? "Done" : "Working",
+        updatedAt: item.updatedAt,
+      });
+      const activeFour = [1, 2, 3, 4].map((n) =>
+        mkState(`active-${n}`, "running", "1969-12-31T23:59:40.000Z"),
+      );
+      const fifth = mkState("active-5", "running", "1969-12-31T23:59:50.000Z");
+      const alreadyDone = mkState("already-done", "completed", "1969-12-31T23:59:45.000Z");
+      const delayedDone = mkState("delayed-done", "completed", "1969-12-31T23:59:48.000Z");
+
+      const currentDevice: LiveActivities.TargetRow = {
+        ...target,
+        last_aggregate_json: JSON.stringify({
+          ...aggregate,
+          activeCount: 4,
+          updatedAt: alreadyDone.updatedAt,
+          activities: [...activeFour.map(mkRow), mkRow(alreadyDone)],
+        }),
+      };
+      let currentStates: ReadonlyArray<RelayAgentActivityState> = [
+        ...activeFour,
+        fifth,
+        alreadyDone,
+      ];
+
+      const execute = (request: HttpClientRequest.HttpClientRequest) =>
+        Effect.sync(() => {
+          const body = request.body;
+          if (body._tag === "Uint8Array") {
+            const parsed = JSON.parse(new TextDecoder().decode(body.body)) as {
+              aps?: { alert?: unknown };
+            };
+            sentAlerts.push(parsed.aps?.alert ?? null);
+          }
+          return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
+        });
+
+      const customLayer = ApnsDeliveries.layer.pipe(
+        Layer.provideMerge(NodeCryptoLayer.layerMac),
+        Layer.provide(ApnsClient.layer),
+        Layer.provide(ApnsProviderTokens.layer),
+        Layer.provide(ApnsDeliveryQueue.layer.pipe(Layer.provide(NodeCryptoLayer.layer))),
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(AgentActivityRows.AgentActivityRows, {
+              upsert: () => Effect.void,
+              remove: () => Effect.void,
+              pruneTerminal: () => Effect.void,
+              listForUser: () => Effect.sync(() => [...currentStates]),
+              getForUserThread: () => Effect.succeed(null),
+            }),
+            Layer.succeed(ApnsDeliveryQueue.ApnsDeliveryQueueSender, {
+              send: (body) =>
+                Effect.sync(() => {
+                  queuedJobs.push(body);
+                }),
+            }),
+            Layer.succeed(DeliveryAttempts.DeliveryAttempts, {
+              pruneExpired: Effect.succeed(0),
+              claimSourceJob: (attempt) =>
+                Effect.sync(() => {
+                  attempts.push(attempt);
+                  return "claimed" as const;
+                }),
+              completeSourceJob: () => Effect.void,
+            }),
+            Layer.succeed(LiveActivities.LiveActivities, {
+              register: () => Effect.void,
+              listTargets: () => Effect.sync(() => [currentDevice]),
+              listIdleArmedTargets: () => Effect.succeed([]),
+              markDelivery: (delivery) =>
+                Effect.sync(() => {
+                  (currentDevice as { last_aggregate_json: string | null }).last_aggregate_json =
+                    delivery.aggregate ? JSON.stringify(delivery.aggregate) : null;
+                  (
+                    currentDevice as { last_live_activity_delivery_at: string | null }
+                  ).last_live_activity_delivery_at = delivery.deliveredAt;
+                }),
+              invalidateDeliveryToken: () => Effect.void,
+            }),
+            RelayConfiguration.layer(signingConfig),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) => execute(request)),
+            ),
+          ),
+        ),
+      );
+
+      return Effect.gen(function* () {
+        const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+        // 1. Fifth active thread evicts already-done from the 5-row card.
+        const fiveActive: RelayAgentActivityAggregateState = {
+          ...aggregate,
+          activeCount: 5,
+          updatedAt: fifth.updatedAt,
+          activities: [...activeFour.map(mkRow), mkRow(fifth)],
+        };
+        yield* deliveries.sendForTarget({ target: currentDevice, aggregate: fiveActive, nowMs: 0 });
+        yield* deliveries.processSignedJob(queuedJobs.at(-1)!);
+
+        // 2. Fifth active thread is removed so already-done re-enters slot 5: must stay silent.
+        currentStates = [...activeFour, alreadyDone];
+        const reenteredDone: RelayAgentActivityAggregateState = {
+          ...aggregate,
+          activeCount: 4,
+          updatedAt: alreadyDone.updatedAt,
+          activities: [...activeFour.map(mkRow), mkRow(alreadyDone)],
+        };
+        yield* deliveries.sendForTarget({
+          target: currentDevice,
+          aggregate: reenteredDone,
+          nowMs: 0,
+        });
+        yield* deliveries.processSignedJob(queuedJobs.at(-1)!);
+
+        // 3. A delayed completion (older than active-5 was) lands unobserved: must still alert.
+        currentStates = [...activeFour.slice(0, 3), delayedDone, alreadyDone];
+        const withDelayedDone: RelayAgentActivityAggregateState = {
+          ...aggregate,
+          activeCount: 3,
+          updatedAt: delayedDone.updatedAt,
+          activities: [
+            ...activeFour.slice(0, 3).map(mkRow),
+            mkRow(delayedDone),
+            mkRow(alreadyDone),
+          ],
+        };
+        yield* deliveries.sendForTarget({
+          target: currentDevice,
+          aggregate: withDelayedDone,
+          nowMs: 0,
+        });
+        yield* deliveries.processSignedJob(queuedJobs.at(-1)!);
+
+        expect(sentAlerts).toEqual([
+          null,
+          null,
+          { title: "delayed-done", body: "Done: Project", sound: "default" },
+        ]);
+      }).pipe(Effect.provide(customLayer));
+    },
+  );
+
   it.effect("replays a newly visible completion without alerting", () => {
     const queuedJobs: SignedApnsDeliveryJob[] = [];
     const done = {

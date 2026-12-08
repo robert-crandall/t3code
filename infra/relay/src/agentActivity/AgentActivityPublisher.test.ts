@@ -467,6 +467,165 @@ describe("AgentActivityPublisher", () => {
       );
     },
   );
+
+  it.effect(
+    "does not re-alert a completed thread when another thread finishes to zero active and restarts within 2 minutes",
+    () => {
+      const threadA = "thread-a" as RelayAgentActivityState["threadId"];
+      const threadB = "thread-b" as RelayAgentActivityState["threadId"];
+      const rows = new Map<string, RelayAgentActivityState>();
+      const queuedJobs: Array<SignedApnsDeliveryJob> = [];
+      let lastAggregateJson: string | null = null;
+      let lastDeliveryAt: string | null = null;
+
+      const deviceTarget = (): LiveActivities.TargetRow => ({
+        ...target("device-1"),
+        push_token: "apns-device-token",
+        activity_push_token: "activity-token",
+        preferences_json: JSON.stringify({
+          liveActivitiesEnabled: true,
+          notificationsEnabled: true,
+          notifyOnApproval: true,
+          notifyOnInput: true,
+          notifyOnCompletion: true,
+          notifyOnFailure: true,
+        }),
+        last_aggregate_json: lastAggregateJson,
+        last_live_activity_delivery_at: lastDeliveryAt,
+      });
+
+      const dependencies = Layer.mergeAll(
+        Layer.succeed(
+          AgentActivityRows.AgentActivityRows,
+          makeAgentActivityRows({
+            upsert: (input) =>
+              Effect.sync(() => {
+                rows.set(`${input.state.environmentId}:${input.state.threadId}`, input.state);
+              }),
+            remove: (input) =>
+              Effect.sync(() => {
+                rows.delete(`${input.environmentId}:${input.threadId}`);
+              }),
+            listForUser: () => Effect.sync(() => [...rows.values()]),
+          }),
+        ),
+        Layer.succeed(EnvironmentLinks.EnvironmentLinks, makeEnvironmentLinks()),
+        Layer.succeed(
+          LiveActivities.LiveActivities,
+          makeLiveActivities({
+            listTargets: () => Effect.sync(() => [deviceTarget()]),
+          }),
+        ),
+        Layer.succeed(ApnsDeliveryQueue.ApnsDeliveryQueueSender, {
+          send: (job) =>
+            Effect.sync(() => {
+              queuedJobs.push(job);
+              if (job.payload.aggregate) {
+                lastAggregateJson = JSON.stringify(job.payload.aggregate);
+                lastDeliveryAt = job.payload.createdAt;
+              }
+            }),
+        }),
+        Layer.succeed(DeliveryAttempts.DeliveryAttempts, {
+          pruneExpired: Effect.succeed(0),
+          claimSourceJob: () => Effect.succeed("claimed" as const),
+          completeSourceJob: () => Effect.void,
+        }),
+        RelayConfiguration.layer({
+          relayIssuer: "https://relay.example.test",
+          apns: {
+            environment: "sandbox",
+            teamId: "team-id",
+            keyId: "key-id",
+            privateKey: Redacted.make("unused-key"),
+            bundleId: "com.t3tools.t3code.dev",
+          },
+          apnsDeliveryJobSigningSecret: Redacted.make("job-signing-secret"),
+          githubOAuth: {
+            clientId: "github-client-id",
+            clientSecret: Redacted.make("github-client-secret"),
+            allowedOrgs: ["robert-crandall-org"],
+          },
+          cloudMintPrivateKey: Redacted.make("cloud-private-key"),
+          cloudMintPublicKey: "cloud-public-key",
+          managedEndpointBaseDomain: undefined,
+          managedEndpointNamespace: undefined,
+        }),
+      );
+      const deliveriesLayer = ApnsDeliveries.layer.pipe(
+        Layer.provide(NodeCryptoLayer.layerMac),
+        Layer.provide(
+          ApnsClient.layer.pipe(
+            Layer.provide(ApnsProviderTokens.layer),
+            Layer.provide(FetchHttpClient.layer),
+          ),
+        ),
+        Layer.provide(ApnsDeliveryQueue.layer.pipe(Layer.provide(NodeCryptoLayer.layer))),
+      );
+
+      const mkThreadState = (
+        threadId: RelayAgentActivityState["threadId"],
+        threadTitle: string,
+        phase: RelayAgentActivityState["phase"],
+        updatedAt: string,
+      ): RelayAgentActivityState => ({
+        ...state,
+        threadId,
+        threadTitle,
+        phase,
+        updatedAt,
+        deepLink: `/threads/env/${threadId}`,
+      });
+
+      return Effect.gen(function* () {
+        const publisher = yield* AgentActivityPublisher.AgentActivityPublisher;
+        const publishState = (next: RelayAgentActivityState) =>
+          publisher.publish({
+            environmentId: next.environmentId,
+            environmentPublicKey: "environment-public-key",
+            threadId: next.threadId,
+            state: next,
+          });
+
+        // Both threads start running to establish the delivered Live Activity baseline.
+        yield* publishState(
+          mkThreadState(threadA, "Thread A", "running", "1970-01-01T00:00:00.000Z"),
+        );
+        yield* publishState(
+          mkThreadState(threadB, "Thread B", "running", "1970-01-01T00:00:01.000Z"),
+        );
+        // Thread A completes while Thread B is still running.
+        yield* publishState(
+          mkThreadState(threadA, "Thread A", "completed", "1970-01-01T00:00:10.000Z"),
+        );
+        // Thread B completes, dropping activeCount to 0.
+        yield* publishState(
+          mkThreadState(threadB, "Thread B", "completed", "1970-01-01T00:00:20.000Z"),
+        );
+        // Thread B starts a new run within 2 minutes of Thread A's completion.
+        yield* publishState(
+          mkThreadState(threadB, "Thread B", "starting", "1970-01-01T00:00:30.000Z"),
+        );
+
+        const alerts = queuedJobs.map((job) => job.payload.alert ?? null);
+        expect(alerts).toEqual([
+          null,
+          null,
+          { title: "Thread A", body: "Done: Project" },
+          { title: "Thread B", body: "Done: Project" },
+          null,
+        ]);
+        expect(queuedJobs[3]?.payload.aggregate?.activities).toMatchObject([
+          { threadId: threadB, phase: "completed" },
+          { threadId: threadA, phase: "completed" },
+        ]);
+      }).pipe(
+        Effect.provide(
+          layerPublisher.pipe(Layer.provide(deliveriesLayer), Layer.provide(dependencies)),
+        ),
+      );
+    },
+  );
 });
 
 describe("isExpiredAgentActivityState", () => {
@@ -608,5 +767,91 @@ describe("makeAggregateState", () => {
       { threadId: "a-4" },
       { threadId: "a-5" },
     ]);
+  });
+
+  it("retains other recently completed threads when the last active thread finishes", () => {
+    const firstDone: RelayAgentActivityState = {
+      ...state,
+      threadId: "thread-a" as RelayAgentActivityState["threadId"],
+      phase: "completed",
+      updatedAt: "1970-01-01T00:58:00.000Z",
+    };
+    const secondDone: RelayAgentActivityState = {
+      ...state,
+      threadId: "thread-b" as RelayAgentActivityState["threadId"],
+      phase: "completed",
+      updatedAt: "1970-01-01T00:59:00.000Z",
+    };
+    const aggregate = makeAggregateState({
+      activeStates: [secondDone, firstDone],
+      terminalState: secondDone,
+      nowMs: hourMs,
+    });
+
+    expect(aggregate).toMatchObject({
+      activeCount: 0,
+      subtitle: "Agent work completed",
+      updatedAt: "1970-01-01T00:59:00.000Z",
+      activities: [
+        { threadId: "thread-b", phase: "completed", status: "Done" },
+        { threadId: "thread-a", phase: "completed", status: "Done" },
+      ],
+    });
+  });
+
+  it("does not overwrite a newer restarted row with a stale terminalState", () => {
+    const staleTerminal: RelayAgentActivityState = {
+      ...state,
+      phase: "completed",
+      updatedAt: "1970-01-01T00:58:00.000Z",
+    };
+    const restarted: RelayAgentActivityState = {
+      ...state,
+      phase: "running",
+      updatedAt: "1970-01-01T00:59:00.000Z",
+    };
+    const aggregate = makeAggregateState({
+      activeStates: [restarted],
+      terminalState: staleTerminal,
+      nowMs: hourMs,
+    });
+
+    expect(aggregate).toMatchObject({
+      activeCount: 1,
+      activities: [{ threadId: state.threadId, phase: "running", status: "Working" }],
+    });
+  });
+
+  it("keeps a confirmed terminalState visible even when five newer terminal rows exist", () => {
+    const confirmed: RelayAgentActivityState = {
+      ...state,
+      threadId: "confirmed-done" as RelayAgentActivityState["threadId"],
+      phase: "completed",
+      updatedAt: "1970-01-01T00:58:50.000Z",
+    };
+    const newerFailures = [1, 2, 3, 4, 5].map((n) => ({
+      ...state,
+      threadId: `failed-${n}` as RelayAgentActivityState["threadId"],
+      phase: "failed" as const,
+      updatedAt: `1970-01-01T00:58:5${n}.000Z`,
+    }));
+    const aggregate = makeAggregateState({
+      activeStates: [...newerFailures, confirmed],
+      terminalState: confirmed,
+      nowMs: hourMs,
+    });
+
+    expect(aggregate).toMatchObject({
+      activeCount: 0,
+      subtitle: "Agent work completed",
+      updatedAt: "1970-01-01T00:58:55.000Z",
+      activities: [
+        { threadId: "confirmed-done", phase: "completed", status: "Done" },
+        { threadId: "failed-5", phase: "failed", status: "Failed" },
+        { threadId: "failed-4", phase: "failed", status: "Failed" },
+        { threadId: "failed-3", phase: "failed", status: "Failed" },
+        { threadId: "failed-2", phase: "failed", status: "Failed" },
+      ],
+    });
   });
 });
