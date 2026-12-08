@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "c92d75e4867add69ded93ca37616a731d907669c",
+  "lastUpstreamMainSha": "89ba000739860234ab35d78ea70b9084c81d23c7",
   "patches": [
     {
       "pr": 36617,
@@ -20,7 +20,7 @@
       "title": "fix(acp-registry): npx and uvx agents stay listed when npm or uv is missing",
       "status": "integrated",
       "reviewedHeadSha": "5734c77409aaeac9f2a3bedd7b3fe4dee077ecfd",
-      "notes": "Keeps npx/uvx registry agents listed when npm/uv is absent on PATH."
+      "notes": "Keeps npx/uvx registry agents listed when npm/uv is absent on PATH. Closed unmerged upstream on 2026-12-07; retained cleanly in fork."
     },
     {
       "pr": 32976,
@@ -92,7 +92,7 @@
       "title": "fix(acp): dev servers an ACP agent starts show under its thread",
       "status": "integrated",
       "reviewedHeadSha": "8f6e17be229317b4d004d58d9dc21e34ae561bfb",
-      "notes": "Calls host.trackAgent scoped to ACP runtimeScope and replacementScope so PortScanner attributes dev servers started by ACP agents (including Copilot) to their thread."
+      "notes": "Calls host.trackAgent scoped to ACP runtimeScope and replacementScope so PortScanner attributes dev servers started by ACP agents (including Copilot) to their thread. Closed unmerged upstream on 2026-12-06; retained cleanly in fork."
     },
     {
       "pr": 40426,
@@ -100,7 +100,7 @@
       "title": "fix(effect-acp): a failed write no longer hides the agent's exit",
       "status": "integrated",
       "reviewedHeadSha": "02bde727ae3ee9f1dd70faf0049594029dc1b994",
-      "notes": "Gives broken stdin writes and UnexpectedEof reads a 250ms grace check for child exit so AcpProcessExitedError is reported instead of AcpTransportError."
+      "notes": "Gives broken stdin writes and UnexpectedEof reads a 250ms grace check for child exit so AcpProcessExitedError is reported instead of AcpTransportError. Merged upstream on 2026-12-06 (8e5ae19e07); keep integrated until 7-day upstream sync passes 2026-12-06."
     },
     {
       "pr": 35842,
@@ -485,7 +485,7 @@
       "url": "https://github.com/pingdotgg/t3code/pull/43400",
       "title": "fix(acp): isolate session/load replays and scope tool item IDs per turn",
       "status": "skipped",
-      "reviewedHeadSha": "85e8e76f46c251999ce2b225a395a6179dc78aff",
+      "reviewedHeadSha": "ece064ef784dc784369a88802298a1969bf2de70",
       "skipReason": "Unvouched XXL multi-package refactor (+3073/-517, takeover:blocked) across contracts, server, and web."
     },
     {
@@ -516,7 +516,7 @@
       "pr": 43675,
       "title": "fix(antigravity): isolate per-session app-data directories so concurrent threads stop resuming each other",
       "url": "https://github.com/pingdotgg/t3code/pull/43675",
-      "reviewedHeadSha": "94d0d9413e5c69f1f16590c410f2c3a53a03ba3e",
+      "reviewedHeadSha": "1e79f5abf53c1b07ef347a5e8f89ccfd5e28d18a",
       "status": "skipped",
       "skipReason": "Large (+2526/-186, takeover:blocked, needs-rebase) Antigravity-only app-data directory isolation unrelated to Copilot ACP."
     },
@@ -849,10 +849,10 @@
       "pr": 46783,
       "title": "fix(acp): SIGKILL an agent that ignores SIGTERM when its runtime closes",
       "url": "https://github.com/pingdotgg/t3code/pull/46783",
-      "reviewedHeadSha": "716ad64327247664ef4206191333cdf1bb37d508",
+      "reviewedHeadSha": "665c54b59c9c46e881705181ba2520d5d8642e3e",
       "forkCommits": ["62308c7fa5"],
       "status": "integrated",
-      "notes": "Passes forceKillAfter (default 5s, matching snapshotProbe.ts, clientTerminals.ts, and OpenCodeRuntime.ts) to ChildProcess.make in packages/provider-acp/src/server/AcpSessionRuntime.ts so hung ACP agent processes that ignore SIGTERM on session teardown receive SIGKILL instead of leaking."
+      "notes": "Escalates detached ACP agent teardown from SIGTERM to SIGKILL after grace period when runtime closes directly; updated through 665c54b59c (fc39de3981, 7770fe41c7)."
     },
     {
       "pr": 46397,
@@ -866,7 +866,7 @@
       "pr": 46926,
       "title": "fix(acp): record prompt usage for every agent",
       "url": "https://github.com/pingdotgg/t3code/pull/46926",
-      "reviewedHeadSha": "07e8944eb93d0d2219cbdbde4d3db0db132bcd37",
+      "reviewedHeadSha": "e7a8294f19718e5484094a2172f4cf6125730c65",
       "status": "skipped",
       "skipReason": "Unvouched contributor PR (vouch:unvouched, <1 day old, Macroscope Needs Human Approval) removing reportsPerTurnPromptUsage globally across ACP drivers without live Copilot CLI cumulative-vs-per-turn PromptResponse.usage verification."
     },
@@ -882,7 +882,7 @@
       "pr": 46935,
       "title": "fix(antigravity): route swarm worker tool calls off the coordinator timeline",
       "url": "https://github.com/pingdotgg/t3code/pull/46935",
-      "reviewedHeadSha": "0d2e28b8e486a1f8a0e787738c845b6938d249d5",
+      "reviewedHeadSha": "f8d1f29b6fbc394c5107419584323e4f986fa21c",
       "status": "skipped",
       "skipReason": "Antigravity-specific swarm worker timeline routing (+1016/-19, factory:stopped-no-bug-on-base); does not affect Copilot or generic ACP Registry behavior."
     },
@@ -890,7 +890,7 @@
       "pr": 46824,
       "title": "fix(antigravity): keep silent turns open while native swarm workers are active",
       "url": "https://github.com/pingdotgg/t3code/pull/46824",
-      "reviewedHeadSha": "be1d8985ad79cf094aab700764d4c55a73f9e377",
+      "reviewedHeadSha": "4858fb3afd3cb6315d2ab9df09874477ebff36e4",
       "status": "skipped",
       "skipReason": "Antigravity-specific native swarm worker silence keepalive (+621/-6, factory:stopped-no-bug-on-base); unrelated to Copilot/ACP."
     },
@@ -898,7 +898,7 @@
       "pr": 47350,
       "title": "fix(server): restart and resume Antigravity turns after 401 token-refresh errors",
       "url": "https://github.com/pingdotgg/t3code/pull/47350",
-      "reviewedHeadSha": "6bed0cb00f92bfe204a737ed48cf685ad862dc85",
+      "reviewedHeadSha": "60f8c40e0fdb3e25f31c551a892a46adbaad8d15",
       "status": "skipped",
       "skipReason": "Antigravity-specific 401 token-refresh turn restart (+1179/-19, <1 day old); unrelated to Copilot/ACP."
     },
@@ -914,7 +914,7 @@
       "pr": 47724,
       "title": "fix(server): say which HTTP MCP servers an ACP agent skipped",
       "url": "https://github.com/pingdotgg/t3code/pull/47724",
-      "reviewedHeadSha": "41a18c80dc00c71a08b645e633575561808c788c",
+      "reviewedHeadSha": "d5d6648bee12d3c0531f3b8685c23cb31fb2e5bf",
       "status": "skipped",
       "skipReason": "<2 days old, CONFLICTING, and warns only when an ACP agent omits mcpCapabilities.http (Copilot CLI advertises mcpCapabilities.http and uses HTTP MCP)."
     },
@@ -930,7 +930,7 @@
       "pr": 48319,
       "title": "fix(server): recycle Antigravity ADC runtimes before 60m expiry and fail silent empty turns",
       "url": "https://github.com/pingdotgg/t3code/pull/48319",
-      "reviewedHeadSha": "570236561c0f80d38ebb14574e71d415e6b0d653",
+      "reviewedHeadSha": "01baa9996b5df623e9b55148b78ac43fa094be5d",
       "status": "skipped",
       "skipReason": "Antigravity-specific ADC runtime 60m recycling (+1012/-31, <1 day old); unrelated to Copilot ACP."
     },
@@ -981,7 +981,79 @@
       "reviewedHeadSha": "84a8b961528017d0272d8e2478c616049979c0fa",
       "status": "skipped",
       "skipReason": "Antigravity-specific next-prompt suggestion (+490/-66, CONFLICTING); unrelated to Copilot ACP."
+    },
+    {
+      "pr": 50434,
+      "url": "https://github.com/pingdotgg/t3code/pull/50434",
+      "title": "fix(acp): retain sessions while prompt calls remain open",
+      "status": "integrated",
+      "reviewedHeadSha": "fb334e9d3ff08a90ea202ceeef045500a3a5feb8",
+      "notes": "Tracks in-flight wire session/prompt RPCs via pendingWirePrompts so early foreground settlement (e.g. Copilot ACP session.idle) keeps hasPendingBackgroundWork true until the wire prompt settles (f85f145925)."
+    },
+    {
+      "pr": 50426,
+      "url": "https://github.com/pingdotgg/t3code/pull/50426",
+      "title": "fix(provider-acp): ACP runtime replacement no longer deadlocks with an open elicitation",
+      "status": "integrated",
+      "reviewedHeadSha": "611d5f0e2f60047317c36f9ac5f67664eaf82762",
+      "notes": "Releases runtimeCallbackPermit before Scope.close(previousScope) during ACP runtime replacement so open elicitation/permission handler finalizers do not deadlock (30f76d7735)."
+    },
+    {
+      "pr": 50974,
+      "url": "https://github.com/pingdotgg/t3code/pull/50974",
+      "title": "fix(acp): keep Resume at reset available after late subagent updates",
+      "status": "integrated",
+      "reviewedHeadSha": "f3e76b0d53abbae0d4161b93d9b08fe4d1ebbe71",
+      "notes": "Suspends post-settle continuations after non-completed turns (quota/prompt/work-state failures) so late detached subagent updates cannot overwrite failed turns as completed (969fe49e3c)."
+    },
+    {
+      "pr": 50768,
+      "title": "perf(server): load provider adapters and SDKs on first use",
+      "url": "https://github.com/pingdotgg/t3code/pull/50768",
+      "reviewedHeadSha": "9759c6414cf82a43cebd10b2816440249ff9854c",
+      "status": "skipped",
+      "skipReason": "Invasive 85-file (+4182/-3022) cross-provider lazy-loading refactor, <1 day old and unapproved."
+    },
+    {
+      "pr": 51003,
+      "title": "fix(antigravity): wait for trailing USER_INPUT steers and preserve unanswered steers for requeue",
+      "url": "https://github.com/pingdotgg/t3code/pull/51003",
+      "reviewedHeadSha": "5ebb69bcc60f0b32a64886ec2dbcaa77c9427a9f",
+      "status": "skipped",
+      "skipReason": "Antigravity-specific USER_INPUT steer handling (+153/-16); unrelated to Copilot ACP."
+    },
+    {
+      "pr": 48887,
+      "title": "fix(server): restart Antigravity ACP workers that boot with an empty model catalog",
+      "url": "https://github.com/pingdotgg/t3code/pull/48887",
+      "reviewedHeadSha": "eeda5302637ead64e06a3779a6505b5c55f3a391",
+      "status": "skipped",
+      "skipReason": "Antigravity-specific empty model catalog worker restart (+281/-4); unrelated to Copilot ACP."
+    },
+    {
+      "pr": 50983,
+      "title": "fix(server): identify MCP tools with empty Gemini enum values",
+      "url": "https://github.com/pingdotgg/t3code/pull/50983",
+      "reviewedHeadSha": "0bbbc653288f57d31d61cb35a13ecaaa14c0c0a4",
+      "status": "skipped",
+      "skipReason": "Antigravity/Gemini-specific MCP enum error parser (+95/-1); unrelated to Copilot ACP."
+    },
+    {
+      "pr": 49390,
+      "title": "fix(acp-registry): launch npm node shims for local ACP commands on Windows",
+      "url": "https://github.com/pingdotgg/t3code/pull/49390",
+      "reviewedHeadSha": "4460164cff0076411e6cf4d1b7264f7d92cfec60",
+      "status": "skipped",
+      "skipReason": "Windows-only .cmd shim launcher (+239/-18), CONFLICTING upstream and unapproved; fork targets Ubuntu + macOS."
+    },
+    {
+      "pr": 49086,
+      "title": "fix(acp-registry): prune unused npm installs after upgrades",
+      "url": "https://github.com/pingdotgg/t3code/pull/49086",
+      "reviewedHeadSha": "a7ca1e1ef05d00ba5fe076e32652429f7ea773e3",
+      "status": "skipped",
+      "skipReason": "Large (+744/-63) unapproved filesystem pruning change with heavy review churn."
     }
   ],
-  "lastAuditedAt": "2026-12-04T14:33:45.040Z"
+  "lastAuditedAt": "2026-12-08T14:41:33.203340Z"
 }
