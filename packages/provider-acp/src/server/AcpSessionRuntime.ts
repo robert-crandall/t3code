@@ -2387,18 +2387,23 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   ): ReadonlyArray<EffectAcpSchema.McpServer> => {
     const mcpCapabilities = initializeResult.agentCapabilities?.mcpCapabilities;
     const acpServers = activationOptions?.acpMcpServers ?? options.acpMcpServers ?? [];
-    if (mcpCapabilities?.acp === true && acpServers.length > 0) {
-      return acpServers;
-    }
     const httpServers = activationOptions?.httpMcpServers ?? options.httpMcpServers ?? [];
-    if (mcpCapabilities?.http === true && httpServers.length > 0) {
-      return httpServers;
-    }
+    const selected =
+      mcpCapabilities?.acp === true && acpServers.length > 0
+        ? acpServers
+        : mcpCapabilities?.http === true && httpServers.length > 0
+          ? httpServers
+          : (activationOptions?.mcpServers ?? options.mcpServers ?? []);
     // v1 replies omit `stdio` because v1 agents must support it; v2 normalizes it to a boolean.
-    if (mcpCapabilities?.stdio === false) {
-      return [];
-    }
-    return activationOptions?.mcpServers ?? options.mcpServers ?? [];
+    // Filter out unsupported transports so an agent never rejects the whole session over one entry.
+    return selected.filter((server) => {
+      if ("type" in server) {
+        if (server.type === "http") return mcpCapabilities?.http === true;
+        if (server.type === "acp") return mcpCapabilities?.acp === true;
+        return true;
+      }
+      return mcpCapabilities?.stdio !== false;
+    });
   };
 
   const sessionSetupFields = (initializeResult: EffectAcpSchema.InitializeResponse) => {

@@ -9,7 +9,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId, type TextGenerationError } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
-import { execScriptSource, writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { vi } from "vite-plus/test";
@@ -65,7 +65,7 @@ const harness = (input: {
     const command = writeFakeCli({
       directory: NodePath.join(root, "bin"),
       name: "copilot",
-      source: execScriptSource({ scriptPath: mockAgentPath }),
+      source: `await import(${JSON.stringify(NodeURL.pathToFileURL(mockAgentPath).href)});\n`,
     });
     const textGeneration = yield* makeCopilotTextGeneration({
       environment: { COPILOT_HOME: userHome },
