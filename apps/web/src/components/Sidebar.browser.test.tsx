@@ -1020,6 +1020,79 @@ describe("boring sidebar wrap thread titles", () => {
       expect(titleEl.scrollWidth).toBeGreaterThan(titleEl.clientWidth);
     },
   );
+
+  it.each([
+    { multilineRows: false, wrapTitles: false, label: "single-line folder rows" },
+    { multilineRows: true, wrapTitles: false, label: "two-line folder rows" },
+    { multilineRows: true, wrapTitles: true, label: "two-line folder rows with wrapped titles" },
+  ] as const)(
+    "clicks the Settle button on hover without the hidden timestamp intercepting ($label)",
+    async ({ multilineRows, wrapTitles }) => {
+      using stack = new DisposableStack();
+      const previousSettings = getClientSettings();
+      stack.defer(() => __setClientSettingsForTests(previousSettings));
+      const style = document.createElement("style");
+      style.textContent = appCss;
+      document.head.append(style);
+      stack.defer(() => style.remove());
+
+      const { folderThread, shortThread } = setupSidebar({
+        boringSidebarEnabled: true,
+        boringSidebarMultilineRows: multilineRows,
+        boringSidebarWrapTitles: wrapTitles,
+      });
+      const targetThread = wrapTitles ? folderThread : shortThread;
+      const settle = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+      vi.mocked(useOrchestrationCommand).mockReturnValue(settle);
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+      vi.mocked(useServerConfigs).mockReturnValue(
+        new Map([
+          [
+            folderThread.environmentId,
+            { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+          ],
+        ]),
+      );
+      stack.defer(() => {
+        vi.mocked(useOrchestrationCommand).mockReset();
+        vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
+        vi.mocked(useServerConfigs).mockReturnValue(new Map());
+      });
+
+      await using screen = await render(
+        <SidebarProvider>
+          <div className="flex h-[600px] w-[240px] flex-col overflow-hidden">
+            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </div>
+        </SidebarProvider>,
+      );
+
+      const row = screen.getByTestId("sidebar-row-folder").filter({ hasText: targetThread.title });
+      if (wrapTitles) {
+        const titleEl = row.getByText(targetThread.title, { exact: true }).element() as HTMLElement;
+        expect(titleEl.getBoundingClientRect().height).toBeGreaterThan(28);
+      }
+      const settleButton = row.getByRole("button", { name: "Settle thread" });
+      await userEvent.hover(row);
+      const buttonEl = settleButton.element() as HTMLElement;
+      await vi.waitFor(() => {
+        expect(getComputedStyle(buttonEl.parentElement!).opacity).toBe("1");
+      });
+
+      const rect = buttonEl.getBoundingClientRect();
+      const hitTarget = document.elementFromPoint(
+        rect.left + rect.width / 2,
+        rect.top + rect.height / 2,
+      );
+      expect(buttonEl.contains(hitTarget)).toBe(true);
+
+      await userEvent.click(settleButton);
+      expect(settle).toHaveBeenCalledExactlyOnceWith({
+        environmentId: targetThread.environmentId,
+        input: { threadId: targetThread.id },
+      });
+    },
+  );
 });
 
 async function useDesktopViewport() {
