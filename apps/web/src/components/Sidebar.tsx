@@ -2205,7 +2205,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledVisibleCount,
     routeThreadKey: routeRowThreadKey,
     snoozedThreadCount: snoozedThreads.length,
-    trailingHeightForThread: sidebarSideChatsEnabled ? readThreadTrailingHeight : undefined,
+    ...(sidebarSideChatsEnabled ? { trailingHeightForThread: readThreadTrailingHeight } : {}),
   });
   const draggedThreadKey = dragState?.activeKey;
   const draggedFromSection = dragState?.activeSection;
