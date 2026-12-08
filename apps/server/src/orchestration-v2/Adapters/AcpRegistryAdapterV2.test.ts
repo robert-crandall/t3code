@@ -1432,7 +1432,10 @@ describe("AcpRegistryAdapterV2", () => {
         undefined,
         false,
       );
-      assert.isFalse(yield* fallback.runtime.hasPendingBackgroundWork!);
+      assert.isUndefined(
+        fallback.runtime.hasPendingBackgroundWork,
+        "an adapter without a continuation dispatcher must use ordinary prompt completion",
+      );
       yield* fallback.runtime.startTurn(fallback.turnInput(1));
       const completed = yield* fallback.until((event) => event.type === "turn.terminal");
       assert.isTrue(
