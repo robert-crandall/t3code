@@ -1718,9 +1718,9 @@ export const layer: Layer.Layer<
             terminal.status !== "completed" &&
             !childTurnsContinue(terminal)
           ) {
-            // A failed turn can leave background work running in a live provider process.
+            // A failed or cancelled turn can leave background work running in a live provider process.
             return (
-              terminal.status !== "failed" ||
+              (terminal.status !== "failed" && terminal.status !== "cancelled") ||
               (yield* Ref.get(providerThreadOwnerLost)) ||
               !(yield* threadHasPendingBackgroundWork)
             );

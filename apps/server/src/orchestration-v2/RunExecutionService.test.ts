@@ -4107,7 +4107,7 @@ it.effect("keeps completed runs completed when pull request refresh fails", () =
   }),
 );
 
-it.effect.each(["completed", "failed"] as const)(
+it.effect.each(["completed", "failed", "cancelled"] as const)(
   "persists a background-task roster clear that arrives after a %s turn",
   (status) =>
     Effect.gen(function* () {
