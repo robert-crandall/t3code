@@ -45,14 +45,15 @@ function aggregateRowForState(state: RelayAgentActivityState) {
   };
 }
 
-function terminalAggregateState(state: RelayAgentActivityState): RelayAgentActivityAggregateState {
-  return sanitizeAgentActivityAggregateState({
-    title: "T3 Code",
-    subtitle: state.phase === "failed" ? "Agent work failed" : "Agent work completed",
-    activeCount: 0,
-    updatedAt: state.updatedAt,
-    activities: [aggregateRowForState(state)],
+function updatedAtMs(updatedAt: string): number {
+  return Option.match(DateTime.make(updatedAt), {
+    onNone: () => Number.NaN,
+    onSome: (dt) => dt.epochMilliseconds,
   });
+}
+
+function stateKey(state: Pick<RelayAgentActivityState, "environmentId" | "threadId">): string {
+  return JSON.stringify([state.environmentId, state.threadId]);
 }
 
 export const TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS = 15 * 60 * 1_000;
@@ -61,14 +62,11 @@ function isRecentTerminalState(state: RelayAgentActivityState, nowMs: number): b
   if (!isTerminalPhase(state)) {
     return false;
   }
-  const updatedAtMs = Option.match(DateTime.make(state.updatedAt), {
-    onNone: () => Number.NaN,
-    onSome: (dt) => dt.epochMilliseconds,
-  });
-  if (Number.isNaN(updatedAtMs)) {
+  const timestampMs = updatedAtMs(state.updatedAt);
+  if (Number.isNaN(timestampMs)) {
     return false;
   }
-  return nowMs - updatedAtMs <= TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS;
+  return nowMs - timestampMs <= TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS;
 }
 
 export function makeAggregateState(input: {
@@ -76,40 +74,58 @@ export function makeAggregateState(input: {
   readonly terminalState: RelayAgentActivityState | null;
   readonly nowMs: number;
 }): RelayAgentActivityAggregateState | null {
-  const activeStates = input.activeStates.filter(
+  const terminalState = input.terminalState;
+  const terminalKey = terminalState ? stateKey(terminalState) : null;
+  const hasNewerState =
+    terminalState !== null &&
+    input.activeStates.some(
+      (state) =>
+        stateKey(state) === terminalKey &&
+        updatedAtMs(state.updatedAt) > updatedAtMs(terminalState.updatedAt),
+    );
+  const states =
+    terminalState === null || hasNewerState
+      ? input.activeStates
+      : [terminalState, ...input.activeStates.filter((state) => stateKey(state) !== terminalKey)];
+  const activeStates = states.filter(
     (state) => !isTerminalPhase(state) && !isExpiredAgentActivityState(state, input.nowMs),
   );
+  const recentTerminalStates = states
+    .filter((state) => isRecentTerminalState(state, input.nowMs))
+    .sort((a, b) => updatedAtMs(b.updatedAt) - updatedAtMs(a.updatedAt));
+  const publishedTerminal =
+    terminalState !== null && !hasNewerState && isRecentTerminalState(terminalState, input.nowMs)
+      ? terminalState
+      : null;
+  const orderedTerminalStates =
+    publishedTerminal === null
+      ? recentTerminalStates
+      : [
+          publishedTerminal,
+          ...recentTerminalStates.filter((state) => stateKey(state) !== terminalKey),
+        ];
   if (activeStates.length === 0) {
-    if (input.terminalState !== null) {
-      return terminalAggregateState(input.terminalState);
-    }
-    // Alerts compare with the delivered aggregate; replays must repaint without buzzing.
-    const recentTerminal = input.activeStates
-      .filter((state) => isRecentTerminalState(state, input.nowMs))
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    const newest = recentTerminal[0];
+    const newest = recentTerminalStates[0];
     if (!newest) {
       return null;
     }
+    const lead = publishedTerminal ?? newest;
     return sanitizeAgentActivityAggregateState({
       title: "T3 Code",
-      subtitle: newest.phase === "failed" ? "Agent work failed" : "Agent work completed",
+      subtitle: lead.phase === "failed" ? "Agent work failed" : "Agent work completed",
       activeCount: 0,
       updatedAt: newest.updatedAt,
-      activities: recentTerminal.slice(0, MAX_ACTIVITY_ROWS).map(aggregateRowForState),
+      activities: orderedTerminalStates.slice(0, MAX_ACTIVITY_ROWS).map(aggregateRowForState),
     });
   }
-  const recentTerminalStates = input.activeStates
-    .filter((state) => isRecentTerminalState(state, input.nowMs))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const displayedStates = [
     ...activeStates
       .toSorted((a, b) => activityPhasePriority(a.phase) - activityPhasePriority(b.phase))
       .slice(0, MAX_ACTIVITY_ROWS),
-    ...recentTerminalStates,
+    ...orderedTerminalStates,
   ].slice(0, MAX_ACTIVITY_ROWS);
   const updatedAt = [...activeStates, ...recentTerminalStates].reduce((latest, state) =>
-    state.updatedAt.localeCompare(latest.updatedAt) > 0 ? state : latest,
+    updatedAtMs(state.updatedAt) > updatedAtMs(latest.updatedAt) ? state : latest,
   ).updatedAt;
   return sanitizeAgentActivityAggregateState({
     title: "T3 Code",

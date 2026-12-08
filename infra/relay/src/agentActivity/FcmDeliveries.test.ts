@@ -607,6 +607,64 @@ describe("delivery policy regressions", () => {
       expect(h.sent.filter((x) => x.alert)).toHaveLength(1);
     }).pipe(Effect.provide(h.layer));
   });
+
+  it.effect(
+    "suppresses re-alerting after 5-row eviction on Android while still alerting a delayed quick completion",
+    () => {
+      const h = harness();
+      const mkActive = (id: string, updatedAt: string): RelayAgentActivityState => ({
+        ...state,
+        threadId: ThreadId.make(id),
+        threadTitle: id,
+        updatedAt,
+      });
+      const alreadyDone: RelayAgentActivityState = {
+        ...state,
+        threadId: ThreadId.make("already-done"),
+        threadTitle: "Already done",
+        phase: "completed",
+        updatedAt: "1969-12-31T23:59:40.000Z",
+      };
+      const activeFour = [1, 2, 3, 4].map((n) =>
+        mkActive(`active-${n}`, "1969-12-31T23:59:45.000Z"),
+      );
+      const fifth = mkActive("active-5", "1969-12-31T23:59:55.000Z");
+      const delayedDone: RelayAgentActivityState = {
+        ...state,
+        threadId: ThreadId.make("delayed-done"),
+        threadTitle: "Delayed done",
+        phase: "completed",
+        updatedAt: "1969-12-31T23:59:50.000Z",
+      };
+
+      return Effect.gen(function* () {
+        const deliveries = yield* FcmDeliveries.FcmDeliveries;
+        // 1. Baseline has already-done delivered alongside four active threads.
+        h.current.target.last_aggregate_json = encodeJson(
+          aggregateFor([...activeFour, alreadyDone]),
+        );
+        // 2. Fifth active thread starts and evicts already-done from the 5-row card.
+        h.current.state = fifth;
+        h.current.otherStates = [...activeFour, alreadyDone];
+        yield* deliveries.process({ ...h.job, state: fifth });
+        // 3. Fifth active thread is removed and active-1 updates: already-done re-enters silently.
+        const updatedActiveOne = { ...activeFour[0]!, updatedAt: "1970-01-01T00:00:00.000Z" };
+        h.current.state = updatedActiveOne;
+        h.current.otherStates = [...activeFour.slice(1), alreadyDone];
+        yield* deliveries.process({ ...h.job, state: updatedActiveOne });
+        // 4. A delayed completion older than active-1 still alerts once.
+        h.current.state = delayedDone;
+        h.current.otherStates = [updatedActiveOne, ...activeFour.slice(1, 3), alreadyDone];
+        yield* deliveries.process({ ...h.job, state: delayedDone });
+
+        expect(h.sent.map((message) => (message.alert ? message.data.alert_title : null))).toEqual([
+          null,
+          null,
+          "Delayed done",
+        ]);
+      }).pipe(Effect.provide(h.layer));
+    },
+  );
 });
 
 describe("notification-only environments", () => {

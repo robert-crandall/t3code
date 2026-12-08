@@ -1,12 +1,23 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
+import {
+  RelayAgentActivityAggregateState as RelayAgentActivityAggregateStateSchema,
+  type RelayAgentActivityState,
+} from "@t3tools/contracts/relay";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { makeAggregateState } from "./agentActivityAggregate.ts";
 import {
   attentionTransitionRows,
-  terminalTransitionRows,
+  parseDeliveryBaseline,
   shouldAlertForActivity,
+  terminalTransitionRows,
+  withObservedTerminals,
 } from "./agentActivityAlerts.ts";
+
+const decodePlainAggregate = Schema.decodeUnknownOption(
+  Schema.fromJsonString(RelayAgentActivityAggregateStateSchema),
+);
 
 const state: RelayAgentActivityState = {
   environmentId: EnvironmentId.make("env"),
@@ -71,6 +82,104 @@ describe("shared agent activity policy", () => {
     expect(terminalTransitionRows({ ...input, includeUnobserved: true, nowMs: 180_000 })).toEqual(
       [],
     );
+  });
+
+  it("suppresses evicted terminal re-entry while allowing delayed completions and new runs", () => {
+    const completedA: RelayAgentActivityState = {
+      ...state,
+      threadId: ThreadId.make("thread-a"),
+      phase: "completed",
+      updatedAt: "1969-12-31T23:59:50.000Z",
+    };
+    const active = [1, 2, 3, 4, 5].map((n) => ({
+      ...state,
+      threadId: ThreadId.make(`active-${n}`),
+      updatedAt: "1969-12-31T23:59:55.000Z",
+    }));
+    const deliveredWithA = withObservedTerminals({
+      previousBaseline: null,
+      aggregate: aggregate([...active.slice(0, 4), completedA]),
+      nowMs: 0,
+    });
+    const deliveredAfterEviction = withObservedTerminals({
+      previousBaseline: parseDeliveryBaseline(JSON.stringify(deliveredWithA)),
+      aggregate: aggregate([...active, completedA]),
+      nowMs: 0,
+    });
+    const evictedBaseline = parseDeliveryBaseline(JSON.stringify(deliveredAfterEviction))!;
+    // Re-entering thread-a is suppressed even though it was evicted from previousAggregate.activities.
+    expect(
+      terminalTransitionRows({
+        previousAggregate: evictedBaseline.aggregate,
+        nextAggregate: aggregate([...active.slice(0, 4), completedA]),
+        preferences,
+        nowMs: 0,
+        includeUnobserved: true,
+        observedTerminals: evictedBaseline.observedTerminals,
+      }),
+    ).toEqual([]);
+    // A delayed quick completion (older than an unrelated active row) and a new run of thread-a both alert.
+    const delayedB: RelayAgentActivityState = {
+      ...state,
+      threadId: ThreadId.make("delayed-b"),
+      phase: "completed",
+      updatedAt: "1969-12-31T23:59:52.000Z",
+    };
+    const rerunA: RelayAgentActivityState = {
+      ...completedA,
+      updatedAt: "1970-01-01T00:00:00.000Z",
+    };
+    expect(
+      terminalTransitionRows({
+        previousAggregate: evictedBaseline.aggregate,
+        nextAggregate: aggregate([...active.slice(0, 3), delayedB, rerunA]),
+        preferences,
+        nowMs: 0,
+        includeUnobserved: true,
+        observedTerminals: evictedBaseline.observedTerminals,
+      }).map((row) => row.threadId),
+    ).toEqual([rerunA.threadId, delayedB.threadId]);
+    // A retained completed row whose title/updatedAt changes on metadata edits must not re-alert.
+    const retainedBaseline = parseDeliveryBaseline(JSON.stringify(deliveredWithA))!;
+    expect(
+      terminalTransitionRows({
+        previousAggregate: retainedBaseline.aggregate,
+        nextAggregate: aggregate([
+          ...active.slice(0, 4),
+          { ...completedA, threadTitle: "Renamed thread", updatedAt: "1970-01-01T00:00:00.000Z" },
+        ]),
+        preferences,
+        nowMs: 0,
+        includeUnobserved: true,
+        observedTerminals: retainedBaseline.observedTerminals,
+      }),
+    ).toEqual([]);
+    // Older decoders reading RelayAgentActivityAggregateState directly remain compatible on rollback.
+    expect(Option.isSome(decodePlainAggregate(JSON.stringify(deliveredAfterEviction)))).toBe(true);
+    // Expired observations are pruned past the 2-minute window and overflow retains the newest 64.
+    const pruned = withObservedTerminals({
+      previousBaseline: evictedBaseline,
+      aggregate: aggregate(active),
+      nowMs: 180_000,
+    });
+    expect(pruned?.observedTerminals).toBeUndefined();
+    const overflowBaseline = {
+      aggregate: aggregate(active),
+      observedTerminals: Array.from({ length: 70 }, (_, i) => ({
+        environmentId: "env",
+        threadId: `done-${i}`,
+        phase: "completed" as const,
+        updatedAt: "1970-01-01T00:00:00.000Z",
+      })),
+    };
+    const capped = withObservedTerminals({
+      previousBaseline: overflowBaseline,
+      aggregate: aggregate(active),
+      nowMs: 0,
+    });
+    expect(capped?.observedTerminals).toHaveLength(64);
+    expect(capped?.observedTerminals?.[0]?.threadId).toBe("done-6");
+    expect(capped?.observedTerminals?.at(-1)?.threadId).toBe("done-69");
   });
 
   it("distinguishes equal thread IDs across environments", () => {

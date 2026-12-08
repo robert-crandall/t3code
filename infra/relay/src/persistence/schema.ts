@@ -1,9 +1,9 @@
 import type {
-  RelayAgentActivityAggregateState,
   RelayAgentActivityState,
   RelayAgentAwarenessPreferences,
   RelayManagedEndpointOrigin,
 } from "@t3tools/contracts/relay";
+import type { StoredLiveActivityBaseline } from "../agentActivity/agentActivityAlerts.ts";
 import {
   bigint,
   boolean,
@@ -51,7 +51,7 @@ export const relayLiveActivities = pgTable(
     remoteStartQueuedAt: varchar("remote_start_queued_at", { length: 64 }),
     remoteStartedAt: varchar("remote_started_at", { length: 64 }),
     endedAt: varchar("ended_at", { length: 64 }),
-    lastAggregateJson: jsonb("last_aggregate_json").$type<RelayAgentActivityAggregateState>(),
+    lastAggregateJson: jsonb("last_aggregate_json").$type<StoredLiveActivityBaseline>(),
     lastLiveActivityDeliveryAt: varchar("last_live_activity_delivery_at", { length: 64 }),
     createdAt: varchar("created_at", { length: 64 }).notNull(),
     updatedAt: varchar("updated_at", { length: 64 }).notNull(),

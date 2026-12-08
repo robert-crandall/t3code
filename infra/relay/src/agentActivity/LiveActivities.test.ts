@@ -108,11 +108,19 @@ describe("LiveActivities", () => {
 
     return Effect.gen(function* () {
       const liveActivities = yield* LiveActivities.LiveActivities;
+      const observedTerminals = [
+        {
+          environmentId: "env",
+          threadId: "done-thread",
+          phase: "completed" as const,
+          updatedAt: "2026-05-25T00:00:05.000Z",
+        },
+      ];
       yield* liveActivities.markDelivery({
         userId: "user-2",
         deviceId: "device-1",
         kind: "live_activity_update",
-        aggregate,
+        aggregate: { ...aggregate, observedTerminals },
         deliveredAt: "2026-05-25T00:00:10.000Z",
       });
 
@@ -121,11 +129,13 @@ describe("LiveActivities", () => {
           userId: "user-2",
           deviceId: "device-1",
           endedAt: null,
+          lastAggregateJson: expect.objectContaining({ observedTerminals }),
         }),
       ]);
       expect(conflictConfigs[0]?.set).toEqual(
         expect.objectContaining({
           endedAt: relayLiveActivities.endedAt,
+          lastAggregateJson: expect.objectContaining({ observedTerminals }),
           lastLiveActivityDeliveryAt: "2026-05-25T00:00:10.000Z",
         }),
       );
