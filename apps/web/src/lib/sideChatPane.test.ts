@@ -51,3 +51,22 @@ it("opens a side thread beside the thread the click was in, or in its place", ()
   expect(navigated).toEqual([sideChatRef, mainRef, elsewhere, sideChatRef]);
   expect(surfaces()).toHaveLength(1);
 });
+
+it("navigates to the panel host when navigateToPanelHost is set", () => {
+  useRightPanelStore.setState(useRightPanelStore.getInitialState());
+  const navigated: unknown[] = [];
+
+  expect(
+    openSideThread({
+      threadRef: sideChatRef,
+      panelRef: mainRef,
+      intent: "panel",
+      navigateToPanelHost: true,
+      navigate: (ref) => void navigated.push(ref),
+    }),
+  ).toBe("panel");
+  expect(navigated).toEqual([mainRef]);
+  expect(
+    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, mainRef)?.id,
+  ).toBe("thread:side-chat");
+});

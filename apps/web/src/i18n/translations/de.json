@@ -13336,5 +13336,14 @@
   "2702c02e3486dd1b": "Zu Thread hochstufen",
   "4e0f32efd6048022": "Zu Thread hochstufen",
   "92df39e8a99e12f6": "Nebenchat konnte nicht hochgestuft werden",
-  "e02708fd7d7756f7": "Wandelt diesen Nebenchat in einen vollständigen Thread in der Seitenleiste um."
+  "e02708fd7d7756f7": "Wandelt diesen Nebenchat in einen vollständigen Thread in der Seitenleiste um.",
+  "94819580309e931a": "Nebenchat abgeschlossen",
+  "27fdd7883573cf15": "Nebenchat fehlgeschlagen",
+  "5f63852f6e03f9b1": "Verschachtelte Nebenchats auf Standard zurücksetzen",
+  "c8cd0972b97dd76c": "Nebenchats in der Seitenleiste anzeigen",
+  "37a0043787c75a41": "Aktive, ungelesene und aufklappbare ältere Nebenchats unter ihrem übergeordneten Thread in der Seitenleiste anzeigen.",
+  "e878a0086831e245": "Nebenchats verschachtelt untergeordnet Eltern Seitenleiste Sichtbarkeit",
+  "47c191801087bbbe": "Ungelesen",
+  "ee8d35dbae32a864": "Ältere Nebenchats ausblenden",
+  "f2627d4c93155fdd": "{count, plural, one {{count} älterer Nebenchat} other {{count} ältere Nebenchats}}"
 }

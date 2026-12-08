@@ -705,6 +705,43 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-side-chats:${key}`));
   });
 
+  // Sidebar nested side chats: keep streaming updates referentially stable while reflecting
+  // completion, failure, visit watermark, pending request, and archive changes immediately.
+  const sidebarSideChatsAtomFamily = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    let previous = EMPTY_THREAD_SHELLS;
+    return Atom.make((get) => {
+      const sideChats = get(environmentSideChatsByParentAtom(ref.environmentId)).get(ref.threadId);
+      if (sideChats === undefined) {
+        previous = EMPTY_THREAD_SHELLS;
+        return previous;
+      }
+      const liveSideChats = sideChats.filter(
+        (thread) => thread.archivedAt === null && thread.deletedAt === null,
+      );
+      if (liveSideChats.length === 0) {
+        previous = EMPTY_THREAD_SHELLS;
+        return previous;
+      }
+      const subagentRequests = get(pendingSubagentRequestsAtom(ref.environmentId));
+      const connectionPhase = get(input.connectionPhaseAtom(ref.environmentId));
+      const remote = get(remoteWorkAtom);
+      const next = liveSideChats.map((thread) =>
+        scopedThread(ref.environmentId, thread, subagentRequests, connectionPhase, remote),
+      );
+      if (
+        previous.length === next.length &&
+        previous.every(
+          (thread, index) => thread === next[index] || sameApartFromStreaming(thread, next[index]!),
+        )
+      ) {
+        return previous;
+      }
+      previous = next;
+      return next;
+    }).pipe(Atom.withLabel(`environment-sidebar-side-chats:${key}`));
+  });
+
   const threadShellsForProjectRefsAtomFamily = Atom.family((key: string) => {
     const projectRefs = parseProjectRefCollectionKey(key);
     let previous: ReadonlyArray<EnvironmentThreadShell> = [];
@@ -965,5 +1002,6 @@ export function createEnvironmentThreadShellAtoms(input: {
     quietThreadShellAtom: (ref: ScopedThreadRef) => quietThreadShellAtomFamily(threadKey(ref)),
     childThreadInputsAtom: (ref: ScopedThreadRef) => childThreadInputsAtomFamily(threadKey(ref)),
     sideChatsAtom: (ref: ScopedThreadRef) => sideChatsAtomFamily(threadKey(ref)),
+    sidebarSideChatsAtom: (ref: ScopedThreadRef) => sidebarSideChatsAtomFamily(threadKey(ref)),
   };
 }

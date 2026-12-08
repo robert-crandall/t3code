@@ -143,6 +143,9 @@ describe("searchSettings", () => {
     for (const query of ["side panel", "subagent", "side chat", "linked thread", "middle click"]) {
       expect(searchSettings(query).map((item) => item.id)).toContain("side-thread-open-target");
     }
+    expect(searchSettings("nested side chats").map((item) => item.id)).toContain(
+      "sidebar-side-chats",
+    );
   });
 
   it("finds the Scheduled tasks page", () => {

@@ -49,6 +49,7 @@ import {
   useProjects,
   useQuietThreadShells,
   useServerConfigs,
+  useSidebarSideChats,
 } from "../state/entities";
 import {
   useConnectedEnvironmentIds,
@@ -59,6 +60,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
@@ -1020,6 +1022,186 @@ describe("boring sidebar wrap thread titles", () => {
       expect(titleEl.scrollWidth).toBeGreaterThan(titleEl.clientWidth);
     },
   );
+});
+
+describe("nested sidebar side chats", () => {
+  it("shows active/unread side chats nested under their parent, toggles older ones, opens in panel, and respects sidebarSideChatsEnabled", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    useRightPanelStore.setState(useRightPanelStore.getInitialState());
+
+    const activeProject = project("active");
+    const parentThread = makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      projectId: activeProject.id,
+      id: ThreadId.make("parent-thread"),
+      title: "Parent thread",
+    });
+    const unreadSideChat = makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      projectId: activeProject.id,
+      id: ThreadId.make("side-unread"),
+      title: "Unread side chat",
+      lastVisitedAt: null,
+      runtime: null,
+      lineage: {
+        parentThreadId: parentThread.id,
+        relationshipToParent: "fork",
+        rootThreadId: parentThread.id,
+        sideChat: true,
+      },
+      latestRun: {
+        runId: "run-unread" as never,
+        status: "completed",
+        requestedAt: "2026-01-01T00:05:00.000Z",
+        startedAt: "2026-01-01T00:05:00.000Z",
+        completedAt: "2026-01-01T00:06:00.000Z",
+        assistantMessageId: null,
+      },
+    });
+    const olderSideChat = makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      projectId: activeProject.id,
+      id: ThreadId.make("side-older"),
+      title: "Older read side chat",
+      lastVisitedAt: "2026-01-01T00:10:00.000Z",
+      runtime: null,
+      lineage: {
+        parentThreadId: parentThread.id,
+        relationshipToParent: "fork",
+        rootThreadId: parentThread.id,
+        sideChat: true,
+      },
+      latestRun: {
+        runId: "run-older" as never,
+        status: "completed",
+        requestedAt: "2026-01-01T00:01:00.000Z",
+        startedAt: "2026-01-01T00:01:00.000Z",
+        completedAt: "2026-01-01T00:02:00.000Z",
+        assistantMessageId: null,
+      },
+    });
+
+    const parentRef = scopeThreadRef(activeProject.environmentId, parentThread.id);
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarSideChatsEnabled: true,
+      boringSidebarEnabled: false,
+    });
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([parentThread, unreadSideChat, olderSideChat]);
+    vi.mocked(useSidebarSideChats).mockImplementation((ref) =>
+      ref?.threadId === parentThread.id ? [unreadSideChat, olderSideChat] : [],
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: parentRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: parentThread,
+      defaultProjectRef: scopeProjectRef(activeProject.environmentId, activeProject.id),
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: parentRef,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[600px] w-[260px] flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByText("Unread side chat", { exact: true })).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Older read side chat");
+
+    const toggle = screen.getByTestId("sidebar-side-chats-toggle").element() as HTMLElement;
+    await act(() => toggle.click());
+    await expect.element(screen.getByText("Older read side chat", { exact: true })).toBeVisible();
+
+    const unreadButton = screen
+      .getByText("Unread side chat", { exact: true })
+      .element()
+      .closest("button")!;
+    await act(() => unreadButton.click());
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, parentRef)?.id,
+    ).toBe(`thread:${unreadSideChat.id}`);
+  });
+
+  it("hides nested side chats and disclosure controls when sidebarSideChatsEnabled is false", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+
+    const activeProject = project("active");
+    const parentThread = makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      projectId: activeProject.id,
+      id: ThreadId.make("parent-thread-off"),
+      title: "Parent thread",
+    });
+    const unreadSideChat = makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      projectId: activeProject.id,
+      id: ThreadId.make("side-unread-off"),
+      title: "Hidden side chat",
+      lastVisitedAt: null,
+      runtime: null,
+      lineage: {
+        parentThreadId: parentThread.id,
+        relationshipToParent: "fork",
+        rootThreadId: parentThread.id,
+        sideChat: true,
+      },
+      latestRun: {
+        runId: "run-unread-off" as never,
+        status: "completed",
+        requestedAt: "2026-01-01T00:05:00.000Z",
+        startedAt: "2026-01-01T00:05:00.000Z",
+        completedAt: "2026-01-01T00:06:00.000Z",
+        assistantMessageId: null,
+      },
+    });
+    const parentRef = scopeThreadRef(activeProject.environmentId, parentThread.id);
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarSideChatsEnabled: false,
+      boringSidebarEnabled: false,
+    });
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([parentThread, unreadSideChat]);
+    vi.mocked(useSidebarSideChats).mockImplementation((ref) =>
+      ref?.threadId === parentThread.id ? [unreadSideChat] : [],
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: parentRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: parentThread,
+      defaultProjectRef: scopeProjectRef(activeProject.environmentId, activeProject.id),
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: parentRef,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[600px] w-[260px] flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByText("Parent thread", { exact: true })).toBeVisible();
+    expect(screen.container.querySelectorAll('[data-testid="sidebar-side-chat-row"]')).toHaveLength(
+      0,
+    );
+    expect(
+      screen.container.querySelectorAll('[data-testid="sidebar-side-chats-toggle"]'),
+    ).toHaveLength(0);
+  });
 });
 
 async function useDesktopViewport() {

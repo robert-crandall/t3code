@@ -994,6 +994,37 @@ export function GeneralSettingsPanel() {
             />
           }
         />
+        <SettingsRow
+          {...setting("sidebar-side-chats")}
+          description={
+            <T>
+              Show active, unread, and expandable older side chats nested under their parent thread
+              in the sidebar.
+            </T>
+          }
+          resetAction={
+            settings.sidebarSideChatsEnabled !==
+            DEFAULT_UNIFIED_SETTINGS.sidebarSideChatsEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt("Reset nested side chats to default")}
+                onClick={() =>
+                  updateSettings({
+                    sidebarSideChatsEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarSideChatsEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.sidebarSideChatsEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ sidebarSideChatsEnabled: Boolean(checked) })
+              }
+              aria-label={gt("Show side chats in sidebar")}
+            />
+          }
+        />
         <BackgroundThreadSettingsRows />
       </SettingsSection>
 

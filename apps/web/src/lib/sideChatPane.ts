@@ -71,6 +71,8 @@ export function openSideThread(input: {
   readonly panelRef: ScopedThreadRef | null;
   readonly intent: SideThreadOpenIntent;
   readonly navigate: (threadRef: ScopedThreadRef) => void;
+  /** Navigate the main screen to `panelRef`'s host when opening in `"panel"` from outside that thread. */
+  readonly navigateToPanelHost?: boolean;
 }): SideThreadOpenTarget {
   const { threadRef, panelRef } = input;
   const target = resolveSideThreadOpenTarget({
@@ -80,6 +82,9 @@ export function openSideThread(input: {
   });
   if (target === "panel" && panelRef !== null) {
     useRightPanelStore.getState().openThread(panelRef, threadRef.threadId);
+    if (input.navigateToPanelHost) {
+      input.navigate(rightPanelHostRef(panelRef));
+    }
   } else {
     input.navigate(threadRef);
   }

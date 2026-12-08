@@ -13331,5 +13331,14 @@
   "2702c02e3486dd1b": "Promover a hilo",
   "4e0f32efd6048022": "Promover a hilo",
   "92df39e8a99e12f6": "No se pudo promover el chat lateral",
-  "e02708fd7d7756f7": "Convierte este chat lateral en un hilo completo en la barra lateral."
+  "e02708fd7d7756f7": "Convierte este chat lateral en un hilo completo en la barra lateral.",
+  "94819580309e931a": "Chat lateral completado",
+  "27fdd7883573cf15": "Error en el chat lateral",
+  "5f63852f6e03f9b1": "Restablecer chats laterales anidados al valor predeterminado",
+  "c8cd0972b97dd76c": "Mostrar chats laterales en la barra lateral",
+  "37a0043787c75a41": "Muestra los chats laterales activos, no leídos y anteriores desplegables anidados bajo su hilo principal en la barra lateral.",
+  "e878a0086831e245": "chats laterales anidados hijos padre barra lateral visibilidad",
+  "47c191801087bbbe": "No leído",
+  "ee8d35dbae32a864": "Ocultar chats laterales anteriores",
+  "f2627d4c93155fdd": "{count, plural, one {{count} chat lateral anterior} other {{count} chats laterales anteriores}}"
 }
