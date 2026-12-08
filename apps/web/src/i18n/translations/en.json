@@ -13344,5 +13344,14 @@
   "2702c02e3486dd1b": "Promote to thread",
   "4e0f32efd6048022": "Promote to thread",
   "92df39e8a99e12f6": "Could not promote the side chat",
-  "e02708fd7d7756f7": "Turns this side chat into a full thread in the sidebar."
+  "e02708fd7d7756f7": "Turns this side chat into a full thread in the sidebar.",
+  "94819580309e931a": "Side chat completed",
+  "27fdd7883573cf15": "Side chat failed",
+  "5f63852f6e03f9b1": "Reset nested side chats to default",
+  "c8cd0972b97dd76c": "Show side chats in sidebar",
+  "37a0043787c75a41": "Show active, unread, and expandable older side chats nested under their parent thread in the sidebar.",
+  "e878a0086831e245": "side chats nested children parent sidebar visibility",
+  "47c191801087bbbe": "Unread",
+  "ee8d35dbae32a864": "Hide older side chats",
+  "f2627d4c93155fdd": "{count, plural, one {{count} older side chat} other {{count} older side chats}}"
 }

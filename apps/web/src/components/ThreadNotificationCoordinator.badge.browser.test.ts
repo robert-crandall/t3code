@@ -1,11 +1,13 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { EnvironmentId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, stubGlobal } from "../../test/render";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { RELEASED_COMPLETION_GRACE_MS } from "./ThreadNotificationCoordinator.logic";
 
 const state = vi.hoisted(() => ({
@@ -76,6 +78,7 @@ vi.mock(import("../hooks/useSettings"), async (original) => ({
   getClientSettings: (() => ({
     notificationMode: state.mode,
     inAppNotificationsEnabled: state.inApp,
+    sideThreadOpenTarget: "panel",
   })) as never,
 }));
 vi.mock(import("../threadNotifications"), async (original) => ({
@@ -114,6 +117,8 @@ const thread = {
   id: "thread",
   title: "Test thread",
   archivedAt: null as string | null,
+  snoozedUntil: null as string | null,
+  sideChatOf: null as string | null,
   hasPendingApprovals: false,
   hasPendingUserInput: false,
   pendingRequestId: "request-1",
@@ -138,11 +143,19 @@ function toV2ThreadShell(input: typeof thread) {
     branch: null,
     worktreePath: null,
     activeProviderThreadId: null,
-    lineage: {
-      rootThreadId: input.id,
-      parentThreadId: null,
-      relationshipToParent: null,
-    },
+    lineage:
+      input.sideChatOf !== null
+        ? {
+            rootThreadId: input.sideChatOf,
+            parentThreadId: input.sideChatOf,
+            relationshipToParent: "fork",
+            sideChat: true,
+          }
+        : {
+            rootThreadId: input.id,
+            parentThreadId: null,
+            relationshipToParent: null,
+          },
     forkedFrom: null,
     createdBy: "user",
     creationSource: "web",
@@ -172,6 +185,8 @@ function toV2ThreadShell(input: typeof thread) {
       ? DateTime.makeUnsafe(latestTurn.completedAt)
       : undefined,
     archivedAt: input.archivedAt ? DateTime.makeUnsafe(input.archivedAt) : null,
+    snoozedUntil: input.snoozedUntil ? DateTime.makeUnsafe(input.snoozedUntil) : null,
+    snoozedAt: input.snoozedUntil ? SHELL_NOW : null,
     settledOverride: null,
     settledAt: null,
     lastVisitedAt: null,
@@ -466,4 +481,141 @@ it("opening a thread or removing its environment closes only its in-app toasts, 
   state.inApp = false;
   app.changeSettings();
   expect(state.closeToast.mock.calls.slice(3)).toEqual([["one-other"]]);
+});
+
+it("notifies side chat completion and failure without duplicating approvals, suppresses when open in right panel, and opens in parent panel on click", async () => {
+  await using app = setup();
+  useRightPanelStore.setState(useRightPanelStore.getInitialState());
+  const parent = { id: "parent", title: "Parent thread" };
+  const sideChatRunning = { id: "side-1", title: "Side question", sideChatOf: "parent" };
+  state.shells.set("one", shell(parent, sideChatRunning));
+  app.start();
+
+  // Approvals on a side chat do not notify directly on the side chat (they roll up to the parent).
+  state.shells.set("one", shell(parent, { ...sideChatRunning, hasPendingApprovals: true }));
+  expect(TestNotification.sent).toHaveLength(0);
+
+  // Completion emits a desktop notification and opens the side chat in its parent's panel on click.
+  state.shells.set(
+    "one",
+    shell(parent, {
+      ...sideChatRunning,
+      latestTurn: {
+        turnId: "turn-1",
+        state: "completed",
+        completedAt: "2026-09-13T07:05:00.000Z",
+      },
+    }),
+  );
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Side chat completed"]);
+  TestNotification.sent[0]!.dispatchEvent(new Event("click"));
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: "one", threadId: "parent" },
+  });
+  expect(
+    selectActiveRightPanelSurface(
+      useRightPanelStore.getState().byThreadKey,
+      scopeThreadRef(EnvironmentId.make("one"), ThreadId.make("parent")),
+    )?.id,
+  ).toBe("thread:side-1");
+
+  // While the side chat is open in the active parent's right panel, in-app toasts are suppressed.
+  state.inApp = true;
+  focused = true;
+  app.openThread("one", "parent");
+  state.shells.set(
+    "one",
+    shell(parent, {
+      ...sideChatRunning,
+      latestTurn: {
+        turnId: "turn-2",
+        state: "completed",
+        completedAt: "2026-09-13T07:06:00.000Z",
+      },
+    }),
+  );
+  expect(state.toast).not.toHaveBeenCalled();
+
+  // Switching to another thread allows the failure toast, and opening the side chat closes it.
+  state.toast.mockReturnValueOnce("side-failed-toast");
+  app.openThread("one", "other");
+  state.shells.set(
+    "one",
+    shell(parent, {
+      ...sideChatRunning,
+      session: { status: "error" },
+      latestTurn: {
+        turnId: "turn-3",
+        state: "error",
+        completedAt: "2026-09-13T07:07:00.000Z",
+      },
+    }),
+  );
+  expect(state.toast).toHaveBeenCalledTimes(1);
+  expect(state.toast.mock.calls[0]?.[0]).toMatchObject({
+    title: "Side chat failed",
+    description: "Side question",
+  });
+  app.openThread("one", "parent");
+  expect(state.closeToast).toHaveBeenCalledWith("side-failed-toast");
+
+  // Snoozing the parent suppresses side-chat completion notifications.
+  focused = false;
+  state.inApp = false;
+  const snoozedParent = { ...parent, snoozedUntil: "2099-01-01T00:00:00.000Z" };
+  state.shells.set(
+    "one",
+    shell(snoozedParent, {
+      ...sideChatRunning,
+      latestTurn: {
+        turnId: "turn-4",
+        state: "completed",
+        completedAt: "2026-09-13T07:08:00.000Z",
+      },
+    }),
+  );
+  expect(TestNotification.sent).toHaveLength(1);
+});
+
+it("suppresses a delayed background-wake side-chat completion if the parent is snoozed before the grace window fires", async () => {
+  await using app = setup();
+  using _timers = fakeTimers();
+  const parent = { id: "parent", title: "Parent thread" };
+  const sideChatRunning = { id: "side-wake", title: "Background side chat", sideChatOf: "parent" };
+  state.shells.set("one", shell(parent, sideChatRunning));
+  app.start();
+
+  const completedChild = {
+    ...toV2ThreadShell({
+      ...thread,
+      ...sideChatRunning,
+      latestTurn: {
+        turnId: "turn-wake",
+        state: "completed",
+        completedAt: "2026-09-13T07:09:00.000Z",
+      },
+    }),
+    latestRunBackgroundWake: true,
+  };
+  state.shells.set("one", {
+    status: "live",
+    snapshot: Option.some({
+      threads: [toV2ThreadShell({ ...thread, ...parent }), completedChild],
+    }),
+  });
+  expect(TestNotification.sent).toHaveLength(0);
+
+  // Snooze only the parent (keeping the child object identical) before the 5s grace fires.
+  state.shells.set("one", {
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        toV2ThreadShell({ ...thread, ...parent, snoozedUntil: "2099-01-01T00:00:00.000Z" }),
+        completedChild,
+      ],
+    }),
+  });
+  vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
+  expect(TestNotification.sent).toHaveLength(0);
 });

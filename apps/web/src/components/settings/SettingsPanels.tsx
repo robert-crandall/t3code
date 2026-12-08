@@ -548,6 +548,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt("Working section")]
       : []),
+    ...(settings.sidebarSideChatsEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarSideChatsEnabled
+      ? [gt("Show side chats in sidebar")]
+      : []),
     ...(settings.showBackgroundThreads !== DEFAULT_UNIFIED_SETTINGS.showBackgroundThreads
       ? [gt("Show background threads")]
       : []),
@@ -746,6 +749,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+      sidebarSideChatsEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarSideChatsEnabled,
       showBackgroundThreads: DEFAULT_UNIFIED_SETTINGS.showBackgroundThreads,
       backgroundThreadTags: [...DEFAULT_UNIFIED_SETTINGS.backgroundThreadTags],
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
@@ -991,6 +995,37 @@ export function GeneralSettingsPanel() {
                 updateSettings({ sidebarWorkingShelfEnabled: Boolean(checked) })
               }
               aria-label={gt("Working section")}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("sidebar-side-chats")}
+          description={
+            <T>
+              Show active, unread, and expandable older side chats nested under their parent thread
+              in the sidebar.
+            </T>
+          }
+          resetAction={
+            settings.sidebarSideChatsEnabled !==
+            DEFAULT_UNIFIED_SETTINGS.sidebarSideChatsEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt("Reset nested side chats to default")}
+                onClick={() =>
+                  updateSettings({
+                    sidebarSideChatsEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarSideChatsEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.sidebarSideChatsEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ sidebarSideChatsEnabled: Boolean(checked) })
+              }
+              aria-label={gt("Show side chats in sidebar")}
             />
           }
         />

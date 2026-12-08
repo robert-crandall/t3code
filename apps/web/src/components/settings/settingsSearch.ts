@@ -522,6 +522,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
   },
   {
+    id: "sidebar-side-chats",
+    title: msg("Show side chats in sidebar"),
+    to: "/settings/general",
+    searchTerms: [msg("side chats nested children parent sidebar visibility")],
+  },
+  {
     id: "show-background-threads",
     title: msg("Show background threads"),
     to: "/settings/general",

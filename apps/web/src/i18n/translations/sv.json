@@ -13343,5 +13343,14 @@
   "2702c02e3486dd1b": "Gör till tråd",
   "4e0f32efd6048022": "Gör till tråd",
   "92df39e8a99e12f6": "Det gick inte att göra sidochatten till en tråd",
-  "e02708fd7d7756f7": "Omvandlar den här sidochatten till en fullständig tråd i sidofältet."
+  "e02708fd7d7756f7": "Omvandlar den här sidochatten till en fullständig tråd i sidofältet.",
+  "94819580309e931a": "Sidochatt slutförd",
+  "27fdd7883573cf15": "Sidochatt misslyckades",
+  "5f63852f6e03f9b1": "Återställ kapslade sidochattar till standard",
+  "c8cd0972b97dd76c": "Visa sidochattar i sidofältet",
+  "37a0043787c75a41": "Visa aktiva, olästa och utfällbara äldre sidochattar kapslade under sin huvudtråd i sidofältet.",
+  "e878a0086831e245": "sidochattar kapslade barn förälder sidofält synlighet",
+  "47c191801087bbbe": "Oläst",
+  "ee8d35dbae32a864": "Dölj äldre sidochattar",
+  "f2627d4c93155fdd": "{count, plural, one {{count} äldre sidochatt} other {{count} äldre sidochattar}}"
 }

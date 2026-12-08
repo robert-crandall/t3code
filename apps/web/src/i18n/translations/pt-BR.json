@@ -13336,5 +13336,14 @@
   "2702c02e3486dd1b": "Promover para thread",
   "4e0f32efd6048022": "Promover para thread",
   "92df39e8a99e12f6": "Não foi possível promover o chat paralelo",
-  "e02708fd7d7756f7": "Transforma este chat paralelo em uma thread completa na barra lateral."
+  "e02708fd7d7756f7": "Transforma este chat paralelo em uma thread completa na barra lateral.",
+  "94819580309e931a": "Chat paralelo concluído",
+  "27fdd7883573cf15": "Falha no chat paralelo",
+  "5f63852f6e03f9b1": "Redefinir chats paralelos aninhados para o padrão",
+  "c8cd0972b97dd76c": "Mostrar chats paralelos na barra lateral",
+  "37a0043787c75a41": "Mostra chats paralelos ativos, não lidos e anteriores expansíveis aninhados sob a thread pai na barra lateral.",
+  "e878a0086831e245": "chats paralelos aninhados filhos pai barra lateral visibilidade",
+  "47c191801087bbbe": "Não lido",
+  "ee8d35dbae32a864": "Ocultar chats paralelos anteriores",
+  "f2627d4c93155fdd": "{count, plural, one {{count} chat paralelo anterior} other {{count} chats paralelos anteriores}}"
 }

@@ -13336,5 +13336,14 @@
   "2702c02e3486dd1b": "Promouvoir en fil",
   "4e0f32efd6048022": "Promouvoir en fil",
   "92df39e8a99e12f6": "Impossible de promouvoir la discussion annexe",
-  "e02708fd7d7756f7": "Transforme cette discussion annexe en un fil complet dans la barre latérale."
+  "e02708fd7d7756f7": "Transforme cette discussion annexe en un fil complet dans la barre latérale.",
+  "94819580309e931a": "Discussion annexe terminée",
+  "27fdd7883573cf15": "Échec de la discussion annexe",
+  "5f63852f6e03f9b1": "Réinitialiser les discussions annexes imbriquées par défaut",
+  "c8cd0972b97dd76c": "Afficher les discussions annexes dans la barre latérale",
+  "37a0043787c75a41": "Affiche les discussions annexes actives, non lues et plus anciennes dépliables sous leur fil parent dans la barre latérale.",
+  "e878a0086831e245": "discussions annexes imbriquées enfants parent barre latérale visibilité",
+  "47c191801087bbbe": "Non lu",
+  "ee8d35dbae32a864": "Masquer les discussions annexes plus anciennes",
+  "f2627d4c93155fdd": "{count, plural, one {{count} discussion annexe plus ancienne} other {{count} discussions annexes plus anciennes}}"
 }

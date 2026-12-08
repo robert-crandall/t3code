@@ -396,6 +396,119 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
+  it("keeps sidebarSideChatsAtom stable across streaming updates while surfacing completion, visit, and archive changes", () => {
+    const { registry, threads, snapshotAtom } = makeHarness();
+    const root = v2ThreadShell;
+    const later = DateTime.makeUnsafe("2026-01-01T00:05:00.000Z");
+    const parentRef = { environmentId, threadId: root.id };
+    const sideChat = {
+      ...root,
+      id: ThreadId.make("sidebar-side-chat"),
+      status: "running" as const,
+      activityRunStatus: "running" as const,
+      latestRunId: RunId.make("sidebar-side-chat-run"),
+      itemCount: 1,
+      visibleItemCount: 1,
+      lineage: {
+        ...root.lineage,
+        parentThreadId: root.id,
+        relationshipToParent: "fork" as const,
+        sideChat: true,
+      },
+    };
+    const sidebarSideChats = threads.sidebarSideChatsAtom(parentRef);
+    const dispose = registry.mount(sidebarSideChats);
+
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [root, sideChat] });
+    const first = registry.get(sidebarSideChats);
+    expect(first.map((thread) => thread.id)).toEqual([sideChat.id]);
+
+    // Streaming bumps item counts and timestamps: array reference stays stable.
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        root,
+        {
+          ...sideChat,
+          itemCount: 4,
+          visibleItemCount: 3,
+          updatedAt: later,
+        },
+      ],
+    });
+    expect(registry.get(sidebarSideChats)).toBe(first);
+
+    // Completing updates immediately.
+    const completed = {
+      ...sideChat,
+      status: "completed" as const,
+      activityRunStatus: null,
+      latestRunCompletedAt: later,
+      updatedAt: later,
+    };
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [root, completed] });
+    const afterComplete = registry.get(sidebarSideChats);
+    expect(afterComplete).not.toBe(first);
+    expect(afterComplete[0]?.latestRun?.status).toBe("completed");
+
+    // Archiving removes it from the sidebar side-chat list.
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, { ...completed, archivedAt: later }],
+    });
+    expect(registry.get(sidebarSideChats)).toEqual([]);
+
+    dispose();
+    registry.dispose();
+  });
+
+  it("excludes background-hidden side chats under visible parents and updates when the filter toggles", () => {
+    const backgroundTagsAtom = Atom.make<ReadonlyArray<string> | null>(["background"]);
+    const { registry, threads, snapshotAtom } = makeHarness([environmentId], backgroundTagsAtom);
+    const root = v2ThreadShell;
+    const parentRef = { environmentId, threadId: root.id };
+    const normalSideChat = {
+      ...root,
+      id: ThreadId.make("sidebar-side-chat-normal"),
+      lineage: {
+        ...root.lineage,
+        parentThreadId: root.id,
+        relationshipToParent: "fork" as const,
+        sideChat: true,
+      },
+    };
+    const backgroundSideChat = {
+      ...normalSideChat,
+      id: ThreadId.make("sidebar-side-chat-bg"),
+      tags: ["background"],
+    };
+    const sidebarSideChats = threads.sidebarSideChatsAtom(parentRef);
+    const dispose = registry.mount(sidebarSideChats);
+    try {
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        threads: [root, normalSideChat, backgroundSideChat],
+      });
+      expect(registry.get(sidebarSideChats).map((thread) => thread.id)).toEqual([
+        normalSideChat.id,
+      ]);
+
+      registry.set(backgroundTagsAtom, null);
+      expect(registry.get(sidebarSideChats).map((thread) => thread.id)).toEqual([
+        normalSideChat.id,
+        backgroundSideChat.id,
+      ]);
+
+      registry.set(backgroundTagsAtom, ["background"]);
+      expect(registry.get(sidebarSideChats).map((thread) => thread.id)).toEqual([
+        normalSideChat.id,
+      ]);
+    } finally {
+      dispose();
+      registry.dispose();
+    }
+  });
+
   it("brings a parent back from Working while a nested subagent waits for approval", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const child = {
