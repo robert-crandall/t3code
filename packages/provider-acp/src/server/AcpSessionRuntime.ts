@@ -2401,8 +2401,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     return selected.filter((server) => {
       if ("type" in server) {
         if (server.type === "http") return mcpCapabilities?.http === true;
+        if (server.type === "sse") return mcpCapabilities?.sse === true;
         if (server.type === "acp") return mcpCapabilities?.acp === true;
-        return true;
       }
       return mcpCapabilities?.stdio !== false;
     });

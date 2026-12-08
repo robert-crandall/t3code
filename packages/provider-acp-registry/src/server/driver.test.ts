@@ -1720,6 +1720,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         let nowOffsetMs = 0;
         let resolveGate:
           | {
+              pendingEntrants: number;
               readonly entered: Deferred.Deferred<void>;
               readonly release: Deferred.Deferred<void>;
             }
@@ -1740,8 +1741,12 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
             onResolve: () =>
               Effect.gen(function* () {
                 if (resolveGate === undefined) return;
-                yield* Deferred.succeed(resolveGate.entered, undefined);
-                yield* Deferred.await(resolveGate.release);
+                const gate = resolveGate;
+                gate.pendingEntrants -= 1;
+                if (gate.pendingEntrants <= 0) {
+                  yield* Deferred.succeed(gate.entered, undefined);
+                }
+                yield* Deferred.await(gate.release);
               }),
           }).pipe(
             Effect.flatMap((instance) =>
@@ -1753,11 +1758,13 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
 
                 yield* agent.setReportedVersion("2.0.0");
                 nowOffsetMs += 16 * 60_000;
+                // Both background enrichment and auth method refresh resolve the host binary.
                 resolveGate = {
+                  pendingEntrants: 2,
                   entered: yield* Deferred.make<void>(),
                   release: yield* Deferred.make<void>(),
                 };
-                yield* instance.snapshot.refresh;
+                const refreshing = yield* Effect.forkScoped(instance.snapshot.refresh);
                 yield* Deferred.await(resolveGate.entered);
 
                 const allModels = ["default", "other", "third", "fourth"];
@@ -1802,6 +1809,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
                   Effect.forkScoped({ startImmediately: true }),
                 );
                 yield* Deferred.succeed(resolveGate.release, undefined);
+                yield* Fiber.join(refreshing);
                 yield* Fiber.join(upgraded);
                 expect(effortLevels(yield* instance.snapshot.getSnapshot)).toBe(
                   "default:medium+high,other:xhigh,third:max,fourth:low+high",

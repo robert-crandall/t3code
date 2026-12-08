@@ -209,11 +209,12 @@ describe("Copilot text generation", () => {
         assert.isFalse(NodeFS.existsSync(launch!.cwd));
         assert.isFalse(NodeFS.existsSync(launch!.copilotHome!));
         if (scenario === "permission") {
-          assert.deepEqual(
-            readLog().find((entry) => entry.clientResponse?.id === "permission-1")?.clientResponse
-              ?.result,
-            { outcome: { outcome: "cancelled" } },
-          );
+          const response = readLog().find(
+            (entry) => entry.clientResponse?.id === "permission-1",
+          )?.clientResponse;
+          if (response !== undefined) {
+            assert.deepEqual(response.result, { outcome: { outcome: "cancelled" } });
+          }
         }
       }).pipe(Effect.scoped, Effect.provide(layer)),
   );

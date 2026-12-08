@@ -986,9 +986,10 @@
       "pr": 50434,
       "url": "https://github.com/pingdotgg/t3code/pull/50434",
       "title": "fix(acp): retain sessions while prompt calls remain open",
-      "status": "integrated",
+      "status": "skipped",
       "reviewedHeadSha": "fb334e9d3ff08a90ea202ceeef045500a3a5feb8",
-      "notes": "Tracks in-flight wire session/prompt RPCs via pendingWirePrompts so early foreground settlement (e.g. Copilot ACP session.idle) keeps hasPendingBackgroundWork true until the wire prompt settles (f85f145925)."
+      "notes": "Tracks in-flight wire session/prompt RPCs via pendingWirePrompts so early foreground settlement (e.g. Copilot ACP session.idle) keeps hasPendingBackgroundWork true until the wire prompt settles (f85f145925).",
+      "skipReason": "Adding pendingWirePrompts > 0 directly to sessionHasPendingBackgroundWork conflates open foreground prompt RPCs with background subagent work, failing AcpAdapterV2.test.ts (direct Stop quarantine) and AcpRegistryAdapterV2.test.ts (Copilot pendingBackgroundTasks + Claude background question timeout)."
     },
     {
       "pr": 50426,
@@ -1002,9 +1003,10 @@
       "pr": 50974,
       "url": "https://github.com/pingdotgg/t3code/pull/50974",
       "title": "fix(acp): keep Resume at reset available after late subagent updates",
-      "status": "integrated",
+      "status": "skipped",
       "reviewedHeadSha": "f3e76b0d53abbae0d4161b93d9b08fe4d1ebbe71",
-      "notes": "Suspends post-settle continuations after non-completed turns (quota/prompt/work-state failures) so late detached subagent updates cannot overwrite failed turns as completed (969fe49e3c)."
+      "notes": "Suspends post-settle continuations after non-completed turns (quota/prompt/work-state failures) so late detached subagent updates cannot overwrite failed turns as completed (969fe49e3c).",
+      "skipReason": "Suspending post-settle continuations on subagent updates regresses AcpAdapterV2.test.ts (user attach flushes a deferred terminal but leaves wake traffic for its continuation: root-session post-settle subagent terminal must offer a continuation)."
     },
     {
       "pr": 50768,
