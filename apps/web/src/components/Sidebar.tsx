@@ -2184,6 +2184,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           activeThreads,
           workingShelfEnabled,
         });
+  const readThreadTrailingHeight = useStableCallback((threadKey: string) => {
+    const list = threadListRef.current;
+    if (!list) return 0;
+    let height = 0;
+    for (const node of list.querySelectorAll<HTMLElement>(
+      `[data-sidebar-side-chat-parent="${CSS.escape(threadKey)}"]`,
+    )) {
+      if (node.offsetHeight > 0) height += node.offsetHeight + 1;
+    }
+    return height;
+  });
   const sidebarSortingStrategy = createSidebarSortingStrategy({
     items: sidebarListItems,
     enabled: !isContextDrag,
@@ -2194,6 +2205,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledVisibleCount,
     routeThreadKey: routeRowThreadKey,
     snoozedThreadCount: snoozedThreads.length,
+    trailingHeightForThread: sidebarSideChatsEnabled ? readThreadTrailingHeight : undefined,
   });
   const draggedThreadKey = dragState?.activeKey;
   const draggedFromSection = dragState?.activeSection;

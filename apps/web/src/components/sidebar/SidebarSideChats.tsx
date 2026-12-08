@@ -116,6 +116,7 @@ function SidebarSideChatRow(props: {
   return (
     <li
       data-sidebar-side-chat-item={item.threadKey}
+      data-sidebar-side-chat-parent={parentRowKey}
       aria-hidden={isDragging || undefined}
       className={cn(
         "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
@@ -222,6 +223,7 @@ function SidebarSideChatsList(
       ))}
       {partition.showDisclosure ? (
         <li
+          data-sidebar-side-chat-parent={props.parentRowKey}
           aria-hidden={props.isDragging || undefined}
           className={cn(
             "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",

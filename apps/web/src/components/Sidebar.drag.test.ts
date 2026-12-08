@@ -568,6 +568,39 @@ describe("sidebar drag projection", () => {
     },
   );
 
+  it("accounts for trailing side-chat row heights without shifting rows or adding false shelfSpace", () => {
+    const items = [
+      pinnedHeader,
+      divider,
+      thread("a1", "active"),
+      thread("a2", "active"),
+      thread("a3", "active"),
+      settledHeader,
+      thread("s", "settled"),
+    ];
+    const trailingByKey: Record<string, number> = { a1: 111, a3: 74 };
+    const strategy = createSidebarSortingStrategy({
+      items,
+      settledOrder: ["s"],
+      settledExpanded: true,
+      boundaryLabelHeight: 24,
+      trailingHeightForThread: (key) => trailingByKey[key] ?? 0,
+    });
+    const args = layout(items, "a2", "a2");
+    // Inject the real DOM offsets produced by 3 side chats (111px) after a1 and 2 (74px) after a3.
+    let extra = 0;
+    for (const [index, item] of items.entries()) {
+      args.rects[index]!.top += extra;
+      args.rects[index]!.bottom += extra;
+      if (item.kind === "thread") extra += trailingByKey[item.key] ?? 0;
+    }
+    expect(strategy({ ...args, index: 2 })?.y).toBe(48);
+    expect(strategy({ ...args, index: 3 })).toEqual(stationary);
+    expect(strategy({ ...args, index: 4 })?.y).toBe(48);
+    expect(strategy({ ...args, index: 5 })?.y).toBe(48);
+    expect(strategy({ ...args, index: 6 })?.y).toBe(48);
+  });
+
   it("uses shelf height for empty target sizing when card height differs from its default", () => {
     const items = [
       pinnedHeader,
