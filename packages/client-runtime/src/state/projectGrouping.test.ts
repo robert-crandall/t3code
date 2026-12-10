@@ -575,6 +575,119 @@ describe("buildProjectGroups", () => {
     expect(groups).toHaveLength(1);
     expect(groups[0]?.members.map((member) => member.project.id)).toEqual(["winner", "sibling"]);
   });
+
+  it("groups non-Git projects across environments by normalized title and respects separate overrides", () => {
+    const remoteEnvironmentId = EnvironmentId.make("remote");
+    const localGithub = makeProject("local-github", "/Users/dev/repos/github", {
+      title: "GitHub",
+      repositoryIdentity: null,
+    });
+    const remoteGithub = makeProject("remote-github", "/home/dev/repos/github", {
+      environmentId: remoteEnvironmentId,
+      title: " github ",
+      repositoryIdentity: null,
+    });
+    const localPersonal = makeProject("local-personal", "/Users/dev/repos/personal", {
+      title: "personal",
+      repositoryIdentity: null,
+    });
+
+    for (const mode of ["repository", "repository_path"] as const) {
+      const groups = buildProjectGroups({
+        projects: [localGithub, remoteGithub, localPersonal],
+        settings: settings(mode),
+        preferredEnvironmentId: remoteEnvironmentId,
+      });
+      expect(groups).toHaveLength(2);
+      const githubGroup = groups.find((group) => group.members.length === 2);
+      expect(githubGroup?.members.map((member) => member.project.id)).toEqual([
+        "local-github",
+        "remote-github",
+      ]);
+      expect(githubGroup?.representative.id).toBe("remote-github");
+      expect(githubGroup?.label).toBe(" github ");
+    }
+
+    const separatedGlobal = buildProjectGroups({
+      projects: [localGithub, remoteGithub],
+      settings: settings("separate"),
+    });
+    expect(separatedGlobal).toHaveLength(2);
+
+    const separatedOverride = buildProjectGroups({
+      projects: [localGithub, remoteGithub],
+      settings: settings("repository", {
+        [derivePhysicalProjectKey(remoteGithub)]: "separate",
+      }),
+    });
+    expect(separatedOverride).toHaveLength(2);
+  });
+
+  it("keeps non-Git projects apart from Git repositories and blank-titled folders", () => {
+    const remoteEnvironmentId = EnvironmentId.make("remote");
+    const gitRepo = makeProject("git-repo", "/work/t3code", {
+      title: "t3code",
+    });
+    const nonGitSameTitle = makeProject("non-git-same-title", "/other/t3code", {
+      environmentId: remoteEnvironmentId,
+      title: "t3code",
+      repositoryIdentity: null,
+    });
+    const nonGitKeyLikeTitle = makeProject("non-git-key-like", "/other/canonical", {
+      environmentId: remoteEnvironmentId,
+      title: repositoryIdentity.canonicalKey,
+      repositoryIdentity: null,
+    });
+    const blankLocal = makeProject("blank-local", "/work/blank-1", {
+      title: "   ",
+      repositoryIdentity: null,
+    });
+    const blankRemote = makeProject("blank-remote", "/remote/blank-2", {
+      environmentId: remoteEnvironmentId,
+      title: "",
+      repositoryIdentity: null,
+    });
+
+    const groups = buildProjectGroups({
+      projects: [gitRepo, nonGitSameTitle, nonGitKeyLikeTitle, blankLocal, blankRemote],
+      settings: settings("repository"),
+    });
+    expect(groups).toHaveLength(5);
+  });
+
+  it("migrates a pre-config non-Git scratch selection without hijacking an ordinary project of the same title", () => {
+    const groupingSettings = settings("repository");
+    const scratchBeforeConfig = makeProject("scratch-local", "/local/scratch", {
+      title: "No project",
+      repositoryIdentity: null,
+    });
+    const keyBeforeConfig = deriveLogicalProjectKeyFromSettings(
+      scratchBeforeConfig,
+      groupingSettings,
+    );
+    const scratchAfterConfig = { ...scratchBeforeConfig, isScratch: true as const };
+    const scratchKey = buildProjectGroups({
+      projects: [scratchAfterConfig],
+      settings: groupingSettings,
+      groupScratchProjects: true,
+    })[0]!.key;
+
+    expect(
+      resolveScratchProjectScopeKey(keyBeforeConfig, [scratchAfterConfig], groupingSettings),
+    ).toBe(scratchKey);
+
+    const ordinarySameTitle = makeProject("ordinary", "/work/no-project", {
+      title: "No project",
+      repositoryIdentity: null,
+    });
+    expect(
+      resolveScratchProjectScopeKey(
+        keyBeforeConfig,
+        [scratchAfterConfig, ordinarySameTitle],
+        groupingSettings,
+      ),
+    ).toBe(keyBeforeConfig);
+  });
 });
 
 describe("project pins and archives", () => {

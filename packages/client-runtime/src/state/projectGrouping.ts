@@ -14,6 +14,8 @@ import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
 const SCRATCH_PROJECT_SCOPE_KEY = "\0no-project";
+// Leading `::` cannot collide with repository keys (`host/...`) or physical keys (`envId:path`).
+const TITLE_PROJECT_SCOPE_PREFIX = "::title:";
 
 export interface ProjectGroupingSettings {
   readonly sidebarProjectGroupingMode: SidebarProjectGroupingMode;
@@ -159,10 +161,23 @@ function deriveRepositoryScopedKey(
     : `${canonicalKey}::${relativeProjectPath}`;
 }
 
+function deriveTitleScopedKey(
+  project: Pick<EnvironmentProject, "title" | "repositoryIdentity">,
+): string | null {
+  if (project.repositoryIdentity != null) {
+    return null;
+  }
+  const normalizedTitle = project.title.trim().toLowerCase();
+  if (normalizedTitle.length === 0 || normalizedTitle.includes("\0")) {
+    return null;
+  }
+  return `${TITLE_PROJECT_SCOPE_PREFIX}${normalizedTitle}`;
+}
+
 function deriveLogicalProjectKey(
   project: Pick<
     EnvironmentProject,
-    "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
+    "environmentId" | "id" | "title" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
   >,
   options?: {
     readonly groupingMode?: SidebarProjectGroupingMode;
@@ -177,6 +192,7 @@ function deriveLogicalProjectKey(
 
   return (
     deriveRepositoryScopedKey(project, groupingMode) ??
+    (project.isScratch ? null : deriveTitleScopedKey(project)) ??
     derivePhysicalProjectKey(project) ??
     scopedProjectKey(scopeProjectRef(project.environmentId, project.id))
   );
@@ -185,7 +201,7 @@ function deriveLogicalProjectKey(
 export function deriveLogicalProjectKeyFromSettings(
   project: Pick<
     EnvironmentProject,
-    "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
+    "environmentId" | "id" | "title" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
   >,
   settings: ProjectGroupingSettings,
   options?: { readonly groupScratchProjects?: boolean },
@@ -218,7 +234,7 @@ export function resolveScratchProjectScopeKey(
   projects: ReadonlyArray<
     Pick<
       EnvironmentProject,
-      "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
+      "environmentId" | "id" | "title" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
     >
   >,
   settings: ProjectGroupingSettings = {
@@ -241,7 +257,8 @@ export function resolveScratchProjectScopeKey(
     const mode = resolveProjectGroupingMode(project, settings);
     return (
       derivePhysicalProjectKey(project) === key ||
-      (mode !== "separate" && deriveRepositoryScopedKey(project, mode) === key)
+      (mode !== "separate" &&
+        (deriveRepositoryScopedKey(project, mode) === key || deriveTitleScopedKey(project) === key))
     );
   })
     ? SCRATCH_PROJECT_SCOPE_KEY
