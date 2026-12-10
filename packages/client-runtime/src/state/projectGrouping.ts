@@ -167,7 +167,7 @@ function deriveTitleScopedKey(
   if (project.repositoryIdentity != null) {
     return null;
   }
-  const normalizedTitle = project.title.trim().toLowerCase();
+  const normalizedTitle = project.title?.trim().toLowerCase() ?? "";
   if (normalizedTitle.length === 0 || normalizedTitle.includes("\0")) {
     return null;
   }

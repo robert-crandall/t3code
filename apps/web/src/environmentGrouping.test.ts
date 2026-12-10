@@ -341,4 +341,35 @@ describe("environment grouping", () => {
     });
     expect(entries.map((entry) => entry.group.displayName)).toEqual(["current", "pinned", "other"]);
   });
+
+  it("resolves a persisted physical key to its title-grouped non-Git project scope", () => {
+    const localGithub = makeProject({
+      id: ProjectId.make("local-github"),
+      title: "github",
+      workspaceRoot: "/Users/dev/repos/github",
+      repositoryIdentity: null,
+    });
+    const remoteGithub = makeProject({
+      id: ProjectId.make("remote-github"),
+      environmentId: remoteEnvironmentId,
+      title: "github",
+      workspaceRoot: "/home/dev/repos/github",
+      repositoryIdentity: null,
+    });
+    const groups = buildSidebarProjectSnapshots({
+      projects: [localGithub, remoteGithub],
+      settings: defaultGroupingSettings,
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: () => null,
+    });
+    expect(groups).toHaveLength(1);
+    expect(
+      resolveSidebarProjectScopeKey({
+        groups,
+        key: `${primaryEnvironmentId}:/Users/dev/repos/github`,
+        settings: defaultGroupingSettings,
+        canClearMissingScope: true,
+      }),
+    ).toBe(groups[0]?.projectKey);
+  });
 });
