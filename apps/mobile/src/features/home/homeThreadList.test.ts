@@ -5,7 +5,11 @@ import type {
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildHomeProjectScopes, findHomeProjectScope } from "./homeThreadList";
+import {
+  buildHomeProjectScopes,
+  findHomeProjectScope,
+  resolveHomeProjectFilterScope,
+} from "./homeThreadList";
 import { makeThreadShellFixture } from "../../test-fixtures";
 import { buildThreadListV2Items } from "../threads/threadListV2";
 
@@ -221,5 +225,39 @@ describe("home project scopes", () => {
     expect(findHomeProjectScope(scopes, "environment-local:project-target")).toBe(targetScope);
     expect(findHomeProjectScope(scopes, "environment-local:missing")).toBeNull();
     expect(findHomeProjectScope(scopes, null)).toBeNull();
+  });
+
+  it("resolves a persisted physical key to its title-grouped non-Git home scope", () => {
+    const localEnvironmentId = EnvironmentId.make("environment-local");
+    const remoteEnvironmentId = EnvironmentId.make("environment-remote");
+    const projects = [
+      makeProject({
+        environmentId: localEnvironmentId,
+        id: ProjectId.make("local-github"),
+        title: "github",
+        workspaceRoot: "/Users/dev/repos/github",
+        repositoryIdentity: null,
+      }),
+      makeProject({
+        environmentId: remoteEnvironmentId,
+        id: ProjectId.make("remote-github"),
+        title: "github",
+        workspaceRoot: "/home/dev/repos/github",
+        repositoryIdentity: null,
+      }),
+    ];
+    const scopes = buildHomeProjectScopes({
+      projects,
+      environmentId: localEnvironmentId,
+      projectGroupingMode: "repository",
+    });
+
+    expect(scopes).toHaveLength(1);
+    expect(
+      resolveHomeProjectFilterScope(scopes, projects, {
+        selectedProjectKey: "environment-local:/Users/dev/repos/github",
+        projectGroupingMode: "repository",
+      }),
+    ).toBe(scopes[0]);
   });
 });

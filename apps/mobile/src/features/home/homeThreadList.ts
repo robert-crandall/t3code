@@ -1,5 +1,6 @@
 import {
   buildProjectGroups,
+  derivePhysicalProjectKey,
   pickableProjectGroups,
   resolveScratchProjectScopeKey,
 } from "@t3tools/client-runtime/state/project-grouping";
@@ -96,7 +97,15 @@ export function resolveHomeProjectFilterScope(
     sidebarProjectGroupingMode: options.projectGroupingMode,
     sidebarProjectGroupingOverrides: {},
   });
-  return pickableProjectGroups(scopes).find((scope) => scope.key === key) ?? null;
+  const pickable = pickableProjectGroups(scopes);
+  return (
+    pickable.find((scope) => scope.key === key) ??
+    (key === null
+      ? null
+      : (pickable.find((scope) =>
+          scope.projects.some((project) => derivePhysicalProjectKey(project) === key),
+        ) ?? null))
+  );
 }
 
 export function findHomeProjectScope(
