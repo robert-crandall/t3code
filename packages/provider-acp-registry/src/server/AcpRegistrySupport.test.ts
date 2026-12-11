@@ -26,7 +26,6 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
-import { prefersHttpMcpTransport } from "./mcpTransport.ts";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 
 const registryUrl = "https://registry.test/registry.json";
@@ -387,7 +386,6 @@ describe("AcpRegistrySupport", () => {
         );
 
       const bare = decodeAcpRegistrySettings({ source: "local", commandPath: "cmdc" });
-      expect(prefersHttpMcpTransport(bare)).toBe(true);
       expect(
         yield* (yield* catalog("C:\\bin\\cmdc.exe")).resolve(bare, "/workspace"),
       ).toMatchObject({ spawn: { command: "C:\\bin\\cmdc.exe", shell: false } });
@@ -415,7 +413,6 @@ describe("AcpRegistrySupport", () => {
           "acp",
         ],
       });
-      expect(prefersHttpMcpTransport(vendored)).toBe(true);
       expect(
         yield* (yield* catalog("C:\\Program Files\\nodejs\\node.exe")).resolve(
           vendored,
