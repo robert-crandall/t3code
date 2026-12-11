@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -49,7 +49,7 @@ function SideChatStatusIndicator(props: {
     case "approval":
       return (
         <ShieldQuestionIcon
-          aria-label={gt("Approval needed")}
+          aria-label={gt`Approval needed`}
           className="size-3.5 shrink-0 text-warning-foreground"
         />
       );
@@ -57,7 +57,7 @@ function SideChatStatusIndicator(props: {
     case "request":
       return (
         <MessageCircleQuestionIcon
-          aria-label={gt("Input needed")}
+          aria-label={gt`Input needed`}
           className="size-3.5 shrink-0 text-info-foreground"
         />
       );
@@ -65,7 +65,7 @@ function SideChatStatusIndicator(props: {
     case "limited":
       return (
         <CircleAlertIcon
-          aria-label={props.status === "limited" ? gt("Usage limit reached") : gt("Failed")}
+          aria-label={props.status === "limited" ? gt`Usage limit reached` : gt`Failed`}
           className="size-3.5 shrink-0 text-destructive-foreground"
         />
       );
@@ -73,16 +73,13 @@ function SideChatStatusIndicator(props: {
     case "working":
     case "waiting":
       return (
-        <CircleDotDashedIcon
-          aria-label={gt("Working")}
-          className="size-3.5 shrink-0 text-primary"
-        />
+        <CircleDotDashedIcon aria-label={gt`Working`} className="size-3.5 shrink-0 text-primary" />
       );
     default:
       return props.isUnread ? (
         <span
           role="img"
-          aria-label={gt("Unread")}
+          aria-label={gt`Unread`}
           className="size-2 shrink-0 rounded-full bg-primary"
         />
       ) : null;
@@ -269,11 +266,14 @@ function SidebarSideChatsList(
               )}
               <span className="truncate">
                 {expanded
-                  ? gt("Hide older side chats")
-                  : gt(
-                      "{count, plural, one {{count} older side chat} other {{count} older side chats}}",
+                  ? gt`Hide older side chats`
+                  : gt`${plural(
                       { count: partition.olderCount },
-                    )}
+                      {
+                        one: part`${{ count: partition.olderCount }} older side chat`,
+                        other: part`${{ count: partition.olderCount }} older side chats`,
+                      },
+                    )}`}
               </span>
             </button>
           </div>

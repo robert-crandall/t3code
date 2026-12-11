@@ -57,7 +57,7 @@ function ConfiguredSettingsAuthRouteScreen() {
     setIsSigningIn(true);
     void signIn()
       .catch((error) => {
-        setAuthError(error instanceof Error ? error.message : gt("Could not sign in with GitHub."));
+        setAuthError(error instanceof Error ? error.message : gt`Could not sign in with GitHub.`);
       })
       .finally(() => {
         setIsSigningIn(false);
@@ -67,18 +67,16 @@ function ConfiguredSettingsAuthRouteScreen() {
   const handleSignOut = () => {
     if (isSigningOut) return;
     Dialog.confirm({
-      title: gt("Sign out?"),
-      message: gt(
-        "Cloud connections on this device will be disconnected until you sign in again. Local connections are not changed.",
-      ),
-      confirmText: gt("Sign out"),
+      title: gt`Sign out?`,
+      message: gt`Cloud connections on this device will be disconnected until you sign in again. Local connections are not changed.`,
+      confirmText: gt`Sign out`,
       destructive: true,
       onConfirm: () => {
         setAuthError(null);
         setIsSigningOut(true);
         void signOut()
           .catch((error) => {
-            setAuthError(error instanceof Error ? error.message : gt("Could not sign out."));
+            setAuthError(error instanceof Error ? error.message : gt`Could not sign out.`);
           })
           .finally(() => {
             setIsSigningOut(false);
@@ -89,7 +87,7 @@ function ConfiguredSettingsAuthRouteScreen() {
 
   return (
     <View collapsable={false} className="flex-1 overflow-hidden bg-sheet">
-      <AppBar title={hasBeenSignedIn ? gt("T3 Account") : gt("Sign in")} onClose={handleHostBack} />
+      <AppBar title={hasBeenSignedIn ? gt`T3 Account` : gt`Sign in`} onClose={handleHostBack} />
       {!isLoaded && initError === null ? (
         <View className="flex-1 items-center justify-center p-6">
           <AppActivityIndicator colorClassName="accent-foreground-muted" />
@@ -99,10 +97,10 @@ function ConfiguredSettingsAuthRouteScreen() {
           header={
             <View collapsable={false} className="border-b border-border px-6 py-5">
               <Text className="text-xs font-medium tracking-[0.3px] text-foreground-muted uppercase">
-                {gt("GitHub account")}
+                {gt`GitHub account`}
               </Text>
               <Text className="mt-2 text-lg font-t3-bold text-foreground">
-                {identity ? `@${identity.login}` : gt("Signed in")}
+                {identity ? `@${identity.login}` : gt`Signed in`}
               </Text>
               {identity?.email ? (
                 <Text className="mt-0.5 text-sm text-foreground-muted">{identity.email}</Text>
@@ -119,7 +117,7 @@ function ConfiguredSettingsAuthRouteScreen() {
                 <Text className="text-sm text-danger-foreground">{authError}</Text>
               ) : null}
               <Button
-                label={gt("Sign out")}
+                label={gt`Sign out`}
                 tone="danger"
                 fullWidth
                 loading={isSigningOut}
@@ -142,13 +140,10 @@ function ConfiguredSettingsAuthRouteScreen() {
           <View collapsable={false} className="gap-4 rounded-[24px] bg-grouped-card p-5">
             <View collapsable={false} className="gap-1.5">
               <Text className="text-lg font-t3-bold text-foreground">
-                {gt("Sign in to {product}", { product: "T3 Connect" })}
+                {gt`Sign in to ${{ product: "T3 Connect" }}`}
               </Text>
               <Text className="text-sm leading-normal text-foreground-muted">
-                {gt(
-                  "Sign in with GitHub to reach your servers through {product} and enable agent activity notifications.",
-                  { product: "T3 Connect" },
-                )}
+                {gt`Sign in with GitHub to reach your servers through ${{ product: "T3 Connect" }} and enable agent activity notifications.`}
               </Text>
             </View>
             {authError || initError ? (
@@ -156,7 +151,7 @@ function ConfiguredSettingsAuthRouteScreen() {
             ) : null}
             {initError ? (
               <Button
-                label={gt("Retry loading session")}
+                label={gt`Retry loading session`}
                 tone="secondary"
                 fullWidth
                 disabled={isSigningIn}
@@ -165,7 +160,7 @@ function ConfiguredSettingsAuthRouteScreen() {
               />
             ) : null}
             <Button
-              label={gt("Sign in with GitHub")}
+              label={gt`Sign in with GitHub`}
               tone="primary"
               fullWidth
               disabled={isRetrying}

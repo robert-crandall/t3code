@@ -26,7 +26,7 @@ function ConfiguredT3ConnectSidebarAvatar() {
 
   if (!isLoaded || !isSignedIn) return null;
 
-  const label = identity?.login ? `@${identity.login}` : gt("T3 Connect account");
+  const label = identity?.login ? `@${identity.login}` : gt`T3 Connect account`;
   const initial = identity?.login?.charAt(0).toUpperCase() ?? null;
 
   return (

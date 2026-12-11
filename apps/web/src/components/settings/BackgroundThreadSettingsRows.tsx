@@ -27,7 +27,7 @@ export function BackgroundThreadSettingsRows() {
     const trimmed = draftTag.trim();
     if (trimmed.length === 0) return;
     if (!isValidThreadTag(trimmed)) {
-      setError(gt("Tags must be a single line up to 64 characters."));
+      setError(gt`Tags must be a single line up to 64 characters.`);
       return;
     }
     const next = normalizeThreadTagList([...backgroundThreadTags, trimmed]);
@@ -56,7 +56,7 @@ export function BackgroundThreadSettingsRows() {
         resetAction={
           showBackgroundThreads !== DEFAULT_UNIFIED_SETTINGS.showBackgroundThreads ? (
             <SettingResetButton
-              ariaLabel={gt("Reset show background threads to default")}
+              ariaLabel={gt`Reset show background threads to default`}
               onClick={() =>
                 void persistClientSettingsPatch({
                   showBackgroundThreads: DEFAULT_UNIFIED_SETTINGS.showBackgroundThreads,
@@ -71,7 +71,7 @@ export function BackgroundThreadSettingsRows() {
             onCheckedChange={(checked) =>
               void persistClientSettingsPatch({ showBackgroundThreads: Boolean(checked) })
             }
-            aria-label={gt("Show background threads")}
+            aria-label={gt`Show background threads`}
           />
         }
       />
@@ -86,7 +86,7 @@ export function BackgroundThreadSettingsRows() {
         resetAction={
           !Equal.equals(backgroundThreadTags, DEFAULT_UNIFIED_SETTINGS.backgroundThreadTags) ? (
             <SettingResetButton
-              ariaLabel={gt("Reset background thread tags to default")}
+              ariaLabel={gt`Reset background thread tags to default`}
               onClick={() => {
                 setError(null);
                 void persistClientSettingsPatch({
@@ -112,8 +112,8 @@ export function BackgroundThreadSettingsRows() {
                     addTag();
                   }
                 }}
-                placeholder={gt("Add tag…")}
-                aria-label={gt("Add background thread tag")}
+                placeholder={gt`Add tag…`}
+                aria-label={gt`Add background thread tag`}
               />
               <Button
                 type="button"
@@ -122,7 +122,7 @@ export function BackgroundThreadSettingsRows() {
                 disabled={draftTag.trim().length === 0}
                 onClick={addTag}
               >
-                {gt("Add")}
+                {gt`Add`}
               </Button>
             </div>
             {error !== null ? <p className="text-xs text-destructive">{error}</p> : null}
@@ -133,7 +133,7 @@ export function BackgroundThreadSettingsRows() {
                     <span>{tag}</span>
                     <button
                       type="button"
-                      aria-label={gt("Remove tag {tag}", { tag })}
+                      aria-label={gt`Remove tag ${{ tag }}`}
                       className="ml-0.5 inline-flex items-center rounded-sm opacity-70 hover:opacity-100"
                       onClick={() => removeTag(tag)}
                     >

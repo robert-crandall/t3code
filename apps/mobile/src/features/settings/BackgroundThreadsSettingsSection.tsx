@@ -36,7 +36,7 @@ export function BackgroundThreadsSettingsSection() {
     const trimmed = draftTag.trim();
     if (trimmed.length === 0) return;
     if (!isValidThreadTag(trimmed)) {
-      setError(gt("Tags must be a single line up to 64 characters."));
+      setError(gt`Tags must be a single line up to 64 characters.`);
       return;
     }
     const next = normalizeThreadTagList([...backgroundThreadTags, trimmed]);
@@ -55,10 +55,10 @@ export function BackgroundThreadsSettingsSection() {
 
   return (
     <View className="gap-3">
-      <SettingsSection title={gt("Background threads")}>
+      <SettingsSection title={gt`Background threads`}>
         <SettingsSwitchRow
           icon="eye"
-          label={gt("Show background threads")}
+          label={gt`Show background threads`}
           value={showBackgroundThreads}
           onValueChange={(value) => {
             void savePreferences({ showBackgroundThreads: value });
@@ -73,15 +73,15 @@ export function BackgroundThreadsSettingsSection() {
                 if (error !== null) setError(null);
               }}
               onSubmitEditing={addTag}
-              placeholder={gt("Add background tag…")}
-              accessibilityLabel={gt("Add background thread tag")}
+              placeholder={gt`Add background tag…`}
+              accessibilityLabel={gt`Add background thread tag`}
               autoCapitalize="none"
               autoCorrect={false}
               returnKeyType="done"
               className="flex-1 rounded-xl border border-border bg-surface-subtle px-3 py-2 text-sm text-foreground"
             />
             <Button
-              label={gt("Add")}
+              label={gt`Add`}
               tone="secondary"
               size="compact"
               disabled={draftTag.trim().length === 0}
@@ -97,7 +97,7 @@ export function BackgroundThreadsSettingsSection() {
                   label={tag}
                   size="small"
                   trailingIcon="xmark"
-                  accessibilityLabel={gt("Remove tag {tag}", { tag })}
+                  accessibilityLabel={gt`Remove tag ${{ tag }}`}
                   onPress={() => removeTag(tag)}
                 />
               ))}
@@ -110,7 +110,7 @@ export function BackgroundThreadsSettingsSection() {
           {!Equal.equals(backgroundThreadTags, DEFAULT_BACKGROUND_THREAD_TAGS) ? (
             <View className="items-start">
               <Button
-                label={gt("Reset to default")}
+                label={gt`Reset to default`}
                 tone="text"
                 size="compact"
                 onPress={() => {

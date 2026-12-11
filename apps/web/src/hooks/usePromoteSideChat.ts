@@ -57,8 +57,8 @@ export function usePromoteSideChat() {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Could not promote the side chat"),
-        description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+        title: gt`Could not promote the side chat`,
+        description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
       });
     }
     return false;

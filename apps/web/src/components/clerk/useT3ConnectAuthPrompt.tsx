@@ -1,4 +1,4 @@
-import { msg, useGT } from "gt-react";
+import { useGT } from "gt-react";
 import { useRef } from "react";
 
 import { useCloudAuth } from "../../cloud/managedAuth";
@@ -16,7 +16,7 @@ export function useT3ConnectAuthPrompt() {
       .catch((error: unknown) => {
         toastManager.add({
           type: "error",
-          title: gt(msg("Could not sign in to T3 Connect")),
+          title: gt`Could not sign in to T3 Connect`,
           description: error instanceof Error ? error.message : String(error),
         });
       })

@@ -21,7 +21,7 @@ export function ThreadInspectorHeader(
   const promoteActions: AppBarAction[] = props.onPromoteSideChat
     ? [
         {
-          accessibilityLabel: gt("Promote to thread"),
+          accessibilityLabel: gt`Promote to thread`,
           icon: "arrow.up.right.circle",
           loading: props.promotingSideChat,
           disabled: props.promotingSideChat,
@@ -37,7 +37,7 @@ export function ThreadInspectorHeader(
         actions={[
           ...promoteActions,
           {
-            accessibilityLabel: gt("Maximize thread"),
+            accessibilityLabel: gt`Maximize thread`,
             icon: "arrow.up.left.and.arrow.down.right",
             onPress: props.onMaximize,
           },
@@ -50,7 +50,7 @@ export function ThreadInspectorHeader(
       title={props.title}
       subtitle={props.subtitle}
       onClose={props.onClose}
-      accessibilityLabel={gt("Close thread")}
+      accessibilityLabel={gt`Close thread`}
       actions={promoteActions.length > 0 ? promoteActions : undefined}
     />
   );

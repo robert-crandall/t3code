@@ -27,7 +27,7 @@ function AccountOverviewPage({ onSignedOut }: { readonly onSignedOut: () => void
         (error: unknown) => {
           toastManager.add({
             type: "error",
-            title: gt("Sign-out did not finish cleanly"),
+            title: gt`Sign-out did not finish cleanly`,
             description: error instanceof Error ? error.message : String(error),
           });
         },
@@ -126,9 +126,9 @@ export function useT3ConnectAccountPage(): {
     >
       <DialogPopup className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>{gt("T3 Connect account")}</DialogTitle>
+          <DialogTitle>{gt`T3 Connect account`}</DialogTitle>
           <nav
-            aria-label={gt("T3 Connect account sections")}
+            aria-label={gt`T3 Connect account sections`}
             className="mt-2 flex flex-wrap gap-1 border-b border-border pb-2"
           >
             {T3_CONNECT_ACCOUNT_PAGES.map((page) => {
