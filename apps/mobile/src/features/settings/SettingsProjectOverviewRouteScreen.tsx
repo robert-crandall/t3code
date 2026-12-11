@@ -12,6 +12,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  deriveLogicalProjectKeyFromSettings,
   deriveProjectGroupLabel,
   type ProjectGroup,
 } from "@t3tools/client-runtime/state/project-grouping";
@@ -43,6 +44,7 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
+import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import { leaveSettingsPage } from "./settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { DEFAULT_SETTINGS_PAGE } from "../layout/workspace/workspace-tab-navigation";
@@ -80,6 +82,19 @@ export function SettingsProjectOverviewRouteScreen() {
       leaveSettingsPage(navigation, workspaceHasColumns(), DEFAULT_SETTINGS_PAGE);
     // Otherwise the filter keeps pointing at the removed project as an unavailable one.
     selectProject(null);
+  };
+  const groupingSettings = useMobileProjectGroupingSettings();
+  const followProjectRename = (
+    previousKey: string | null,
+    nextTitle: string,
+    representative: EnvironmentProject,
+  ) => {
+    if (getSelectedProjectKey() !== previousKey) return;
+    const nextKey = deriveLogicalProjectKeyFromSettings(
+      { ...representative, title: nextTitle },
+      groupingSettings,
+    );
+    if (nextKey !== previousKey) selectProject(nextKey);
   };
   const group = projectGroups.find((entry) => entry.key === selectedProjectKey);
   const selectedEnvironmentIds = new Set(selectedTargets.map((entry) => entry.environmentId));
@@ -122,6 +137,7 @@ export function SettingsProjectOverviewRouteScreen() {
             finishRemoval={finishRemoval}
             projectKey={selectedProjectKey}
             onProjectRemoved={finishProjectRemoval}
+            onProjectRenamed={followProjectRename}
           />
         )}
       </ScrollView>
@@ -142,6 +158,11 @@ function ProjectOverviewContent(props: {
   readonly finishRemoval: () => void;
   readonly projectKey: string | null;
   readonly onProjectRemoved: (projectKey: string | null) => void;
+  readonly onProjectRenamed: (
+    previousKey: string | null,
+    nextTitle: string,
+    representative: EnvironmentProject,
+  ) => void;
 }) {
   const gt = useGT();
   const { isRemoving, setIsRemoving, startRemoval, finishRemoval } = props;
@@ -320,7 +341,10 @@ function ProjectOverviewContent(props: {
         ),
       );
       setIsSaving(false);
-      if (results.every((result) => result._tag !== "Failure")) setDraftName(null);
+      if (results.every((result) => result._tag !== "Failure")) {
+        setDraftName(null);
+        props.onProjectRenamed(props.projectKey, nextName, representative);
+      }
     })();
   };
 

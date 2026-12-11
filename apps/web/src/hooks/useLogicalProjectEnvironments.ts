@@ -59,7 +59,8 @@ export function useLogicalProjectEnvironments(
     }
   } else {
     const logicalKey = deriveLogicalProjectKeyFromSettings(activeProject, projectGroupingSettings);
-    const seen = new Set<string>();
+    const seen = new Set<string>([activeProject.environmentId]);
+    pushEnvironment(activeProject.environmentId, activeProject.id);
     for (const p of allProjects) {
       if (seen.has(p.environmentId)) continue;
       if (deriveLogicalProjectKeyFromSettings(p, projectGroupingSettings) !== logicalKey) continue;
