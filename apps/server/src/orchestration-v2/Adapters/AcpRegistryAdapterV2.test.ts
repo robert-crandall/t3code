@@ -7162,7 +7162,7 @@ describe("AcpRegistryAdapterV2", () => {
               [
                 {
                   type: "text",
-                  text: `Check this image\n\n[Attached image "red.png" is saved at: ${attachmentPath}]`,
+                  text: `Check this image with /deploy-check\n\n[Attached image "red.png" is saved at: ${attachmentPath}]`,
                 },
                 { type: "image", data: pngBase64, mimeType: "image/png" },
               ],
@@ -7216,6 +7216,13 @@ describe("AcpRegistryAdapterV2", () => {
         );
 
         const turn1 = session.turnInput(1);
+        if (turn1.runtimePolicy.cwd === null) throw new Error("Missing test cwd");
+        const skillDir = path.join(turn1.runtimePolicy.cwd, ".github", "skills", "deploy-check");
+        yield* fileSystem.makeDirectory(skillDir, { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(skillDir, "SKILL.md"),
+          "---\nname: deploy-check\n---\n",
+        );
         yield* session.runtime.startTurn(turn1);
         const started = yield* session.throughMarker("running before steer");
         const running = started.findLast((event) => event.type === "provider_turn.updated");
@@ -7230,13 +7237,27 @@ describe("AcpRegistryAdapterV2", () => {
           providerTurnId: running.providerTurn.id,
         };
 
+        const declinedSkill = yield* Effect.flip(
+          session.runtime.steerTurn({
+            ...steerBase,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("copilot-steer-skill-command"),
+              text: "$deploy-check now",
+              attachments: [],
+            },
+          }),
+        );
+        assert.equal(declinedSkill._tag, "ProviderAdapterSteerDeclinedError");
+
         yield* session.runtime.steerTurn({
           ...steerBase,
           message: {
             createdBy: "user",
             creationSource: "web",
             messageId: MessageId.make("copilot-steer-injected-1"),
-            text: "Check this image",
+            text: "Check this image with $deploy-check",
             attachments: [
               {
                 type: "image",
