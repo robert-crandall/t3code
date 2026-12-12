@@ -28,7 +28,7 @@ const decodeCopilotSteeringResult = Schema.decodeUnknownOption(
 );
 
 /**
- * Copilot CLI 1.0.125+ advertises `_meta.steering.supported` on `initialize` and accepts
+ * Copilot advertises `_meta.steering.supported` on `initialize` and accepts
  * `_session/steering` content blocks while a turn is running; `promptRequired` declines so
  * orchestration falls back to a normal `session/prompt`.
  */
