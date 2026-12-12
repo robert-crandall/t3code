@@ -661,12 +661,15 @@ export interface AcpAdapterV2Flavor {
    * No id means the running turn reads the message once the agent accepts it.
    */
   readonly steering?: {
+    readonly supported?: (
+      initializeResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["initializeResult"],
+    ) => boolean;
     readonly send: (
       runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
       sessionId: string,
       text: string,
       images: ReadonlyArray<EffectAcpSchema.ContentBlock>,
-    ) => Effect.Effect<string | undefined, EffectAcpErrors.AcpError>;
+    ) => Effect.Effect<string | { readonly declined: true } | undefined, EffectAcpErrors.AcpError>;
     readonly injectedSteerId?: (
       notification: EffectAcpSchema.SessionNotification,
     ) => string | undefined;
@@ -9764,12 +9767,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         rememberTerminalEnvironment(started.sessionId, yield* readMcpContext(input.threadId));
         yield* runtime.drainEvents;
         const steersWithPrompt = flavor.steersWithPrompt?.(started.initializeResult) === true;
+        const supportsNativeSteering =
+          flavor.steering !== undefined &&
+          (flavor.steering.supported === undefined ||
+            flavor.steering.supported(started.initializeResult));
         const capabilities = negotiatedCapabilities(
           yield* readCapabilities,
           started,
           flavor.modelOptionArrivesLate === true,
           flavor.forkFromTurn?.supported(started.initializeResult) === true,
-          steersWithPrompt,
+          steersWithPrompt || supportsNativeSteering,
         );
         const canLoadSession = started.initializeResult.agentCapabilities?.loadSession === true;
         const canResumeSession =
@@ -12439,6 +12446,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               // A text-only steer leaves attachments to the orchestrator's restart.
               if (
                 steering === undefined ||
+                !supportsNativeSteering ||
                 (turnInput.message.attachments.length > 0 &&
                   flavor.capabilities.turns.activeSteeringAcceptsAttachments === false)
               ) {
@@ -12471,7 +12479,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 resolveAttachmentPath: host.resolveAttachmentPath,
                 resolveExtractedTextPath: host.resolveExtractedTextPath,
               });
-              const images = yield* imageAttachmentBlocks(turnInput.message.attachments);
+              const images = supportsImagePrompts
+                ? yield* imageAttachmentBlocks(turnInput.message.attachments)
+                : [];
               const isNativeSlashCommand = turnInput.message.text.trimStart().startsWith("/");
               const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
                 context.nativeThreadId,
@@ -12492,12 +12502,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     : appContextEntries.map(formatAcpAppContextEntry).join("\n");
               const appContextSequence =
                 appContextEntries.length === 0 ? 0 : ++context.appContextSequence;
-              const steerId = yield* steering.send(
+              const steerOutcome = yield* steering.send(
                 runtime,
                 context.nativeThreadId,
                 steerText,
                 images,
               );
+              if (typeof steerOutcome === "object") {
+                return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                  driver,
+                  providerThreadId: turnInput.providerThread.id,
+                  providerTurnId: turnInput.providerTurnId,
+                });
+              }
+              const steerId = steerOutcome;
               let steerConfirmed = true;
               if (steerId !== undefined) {
                 const injected = steerInjection(steerId);
@@ -12540,7 +12558,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             (effect, turnInput) =>
               effect.pipe(
                 Effect.mapError((cause) =>
-                  cause._tag === "ProviderAdapterSteerRunUnsupportedError"
+                  cause._tag === "ProviderAdapterSteerRunUnsupportedError" ||
+                  cause._tag === "ProviderAdapterSteerDeclinedError"
                     ? cause
                     : new ProviderAdapter.ProviderAdapterSteerRunError({
                         driver,
