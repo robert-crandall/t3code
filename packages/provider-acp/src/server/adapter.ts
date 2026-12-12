@@ -12487,7 +12487,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       );
               if (
                 userText !== turnInput.message.text &&
-                isSlashCommand({ text: userText, attachments: turnInput.message.attachments })
+                isSlashCommand({ text: userText, attachments: [] })
               ) {
                 return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                   driver,

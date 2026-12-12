@@ -7237,6 +7237,14 @@ describe("AcpRegistryAdapterV2", () => {
           providerTurnId: running.providerTurn.id,
         };
 
+        const imageAttachment = {
+          type: "image" as const,
+          id: attachmentId,
+          name: "red.png",
+          mimeType: "image/png",
+          sizeBytes: Buffer.from(pngBase64, "base64").byteLength,
+        };
+
         const declinedSkill = yield* Effect.flip(
           session.runtime.steerTurn({
             ...steerBase,
@@ -7245,7 +7253,7 @@ describe("AcpRegistryAdapterV2", () => {
               creationSource: "web",
               messageId: MessageId.make("copilot-steer-skill-command"),
               text: "$deploy-check now",
-              attachments: [],
+              attachments: [imageAttachment],
             },
           }),
         );
@@ -7258,15 +7266,7 @@ describe("AcpRegistryAdapterV2", () => {
             creationSource: "web",
             messageId: MessageId.make("copilot-steer-injected-1"),
             text: "Check this image with $deploy-check",
-            attachments: [
-              {
-                type: "image",
-                id: attachmentId,
-                name: "red.png",
-                mimeType: "image/png",
-                sizeBytes: Buffer.from(pngBase64, "base64").byteLength,
-              },
-            ],
+            attachments: [imageAttachment],
           },
         });
 
