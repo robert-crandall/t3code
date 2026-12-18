@@ -117,11 +117,13 @@ jobs:
               echo "Disabling $path"
               gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$id/disable"
             done
-          for status in queued pending waiting requested; do
+          # List every page before cancelling: a cancel shifts the status-filtered pages.
+          runs=$(for status in queued pending waiting requested; do
             gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?status=$status" \
               --jq ".workflow_runs[] | select((.path | startswith(\".github/workflows/\")) and .path != \"$KEEP\") | [.id, .name] | @tsv"
-          done |
-            while IFS=$'\t' read -r id name; do
-              echo "Cancelling run $id ($name)"
-              gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" || true
-            done
+          done)
+          while IFS=$'\t' read -r id name; do
+            [[ -z "$id" ]] && continue
+            echo "Cancelling run $id ($name)"
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" || true
+          done <<< "$runs"
