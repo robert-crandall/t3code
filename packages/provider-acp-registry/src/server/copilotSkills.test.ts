@@ -68,7 +68,7 @@ describe("Copilot skills", () => {
       const skills = yield* discoverCopilotSkills(
         workspace,
         { HOME: home },
-        new Map([["shared", "instructions for the skill"]]),
+        Effect.succeed(new Map([["shared", "instructions for the skill"]])),
       );
       const byName = new Map(skills.map((skill) => [skill.name, skill]));
       expect(byName.get("personal")).toMatchObject({
@@ -125,7 +125,7 @@ describe("Copilot skills", () => {
         cwd: string,
         commands: ReadonlyMap<string, string | undefined> | undefined,
       ) =>
-        discoverCopilotSkills(cwd, {}, commands).pipe(
+        discoverCopilotSkills(cwd, {}, Effect.succeed(commands)).pipe(
           Effect.map((skills) =>
             rewriteCopilotSkillMentions("$check-docs $unknown", new Set(skills.map((s) => s.name))),
           ),

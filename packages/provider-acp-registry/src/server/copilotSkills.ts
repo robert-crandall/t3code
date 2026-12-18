@@ -52,7 +52,7 @@ function skillMetadata(
 export const discoverCopilotSkills = Effect.fn("discoverCopilotSkills")(function* (
   cwd: string | null | undefined,
   environment: NodeJS.ProcessEnv,
-  commandHints?: ReadonlyMap<string, string | undefined>,
+  commandHints?: Effect.Effect<ReadonlyMap<string, string | undefined> | undefined>,
 ): Effect.fn.Return<ReadonlyArray<ServerProviderSkill>, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -143,9 +143,14 @@ export const discoverCopilotSkills = Effect.fn("discoverCopilotSkills")(function
     yield* visit(root.directory, root.scope, 0);
   }
   // Only newer CLIs load this root, and only in trusted workspaces.
-  if (cwd && commandHints?.size) {
-    remainingEntries = MAX_SCAN_ENTRIES_PER_ROOT;
-    yield* visit(path.join(cwd, ".copilot", "skills"), "project", 0, commandHints);
+  if (cwd && commandHints) {
+    const directory = path.join(cwd, ".copilot", "skills");
+    const exists = yield* fileSystem.exists(directory).pipe(Effect.orElseSucceed(() => false));
+    const hints = exists ? yield* commandHints : undefined;
+    if (hints?.size) {
+      remainingEntries = MAX_SCAN_ENTRIES_PER_ROOT;
+      yield* visit(directory, "project", 0, hints);
+    }
   }
   return [...skills.values()];
 });
