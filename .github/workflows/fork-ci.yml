@@ -1,0 +1,97 @@
+# Minimal CI for the robert-crandall/t3code fork. Upstream workflows run on
+# Blacksmith runners this fork does not have, so they queue forever. This
+# file is fork-only (upstream merges never touch it) and keeps upstream
+# workflow files unmodified; they are disabled through the Actions API instead.
+name: Fork CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Same fast checks agents run locally before pushing (AGENTS.md): format and
+  # lint of changed files, knip, typecheck of affected packages, and the tests
+  # beside changed files.
+  check:
+    name: Check changed
+    if: github.repository == 'robert-crandall/t3code' && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # A pull request checks out GitHub's merge commit; depth 2 brings its
+      # first parent, the base branch, which check:changed diffs against.
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 2
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Ensure Electron runtime is installed
+        run: vp run --filter @t3tools/desktop ensure:electron
+
+      # Browser tests beside a changed file run in headless Chromium.
+      - name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Chromium
+        id: chromium_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+
+      - name: Install Chromium
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
+        run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+
+      - name: Install missing Chromium system dependencies
+        run: |
+          browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            node apps/web/node_modules/playwright/cli.js install-deps chromium
+          fi
+
+      - name: Check changed
+        run: vp run check:changed HEAD^1 --compact
+
+  # Upstream syncs can add new workflows, which GitHub enables by default.
+  # Disable every workflow except this one so nothing waits on Blacksmith.
+  disable-upstream-workflows:
+    name: Disable upstream workflows
+    if: github.repository == 'robert-crandall/t3code' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Disable workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP: .github/workflows/fork-ci.yml
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows" \
+            --jq '.workflows[] | select(.state == "active" and (.path | startswith(".github/workflows/"))) | [.id, .path] | @tsv' |
+            while IFS=$'\t' read -r id path; do
+              [[ "$path" == "$KEEP" ]] && continue
+              echo "Disabling $path"
+              gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$id/disable"
+            done
