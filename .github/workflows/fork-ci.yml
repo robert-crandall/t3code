@@ -21,10 +21,11 @@ concurrency:
 jobs:
   # Same fast checks agents run locally before pushing (AGENTS.md): format and
   # lint of changed files, knip, typecheck of affected packages, and the tests
-  # beside changed files.
+  # beside changed files. Pushes to main only run setup, which fills the caches
+  # pull requests restore from.
   check:
     name: Check changed
-    if: github.repository == 'robert-crandall/t3code' && github.event_name == 'pull_request'
+    if: github.repository == 'robert-crandall/t3code' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -42,6 +43,12 @@ jobs:
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
+
+      - name: Cache Electron download
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
 
       - name: Ensure Electron runtime is installed
         run: vp run --filter @t3tools/desktop ensure:electron
@@ -71,10 +78,12 @@ jobs:
           fi
 
       - name: Check changed
+        if: github.event_name == 'pull_request'
         run: vp run check:changed HEAD^1 --compact
 
   # Upstream syncs can add new workflows, which GitHub enables by default.
-  # Disable every workflow except this one so nothing waits on Blacksmith.
+  # Disable every workflow except this one, then cancel the runs they already
+  # queued (disabling does not), so nothing waits on Blacksmith.
   disable-upstream-workflows:
     name: Disable upstream workflows
     if: github.repository == 'robert-crandall/t3code' && github.event_name != 'pull_request'
@@ -83,15 +92,24 @@ jobs:
     permissions:
       actions: write
     steps:
-      - name: Disable workflows
+      - name: Disable workflows and cancel their queued runs
         env:
           GH_TOKEN: ${{ github.token }}
           KEEP: .github/workflows/fork-ci.yml
         run: |
+          set -euo pipefail
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows" \
             --jq '.workflows[] | select(.state == "active" and (.path | startswith(".github/workflows/"))) | [.id, .path] | @tsv' |
             while IFS=$'\t' read -r id path; do
               [[ "$path" == "$KEEP" ]] && continue
               echo "Disabling $path"
               gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$id/disable"
+            done
+          for status in queued pending waiting requested; do
+            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?status=$status" \
+              --jq ".workflow_runs[] | select((.path | startswith(\".github/workflows/\")) and .path != \"$KEEP\") | [.id, .name] | @tsv"
+          done |
+            while IFS=$'\t' read -r id name; do
+              echo "Cancelling run $id ($name)"
+              gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" || true
             done
