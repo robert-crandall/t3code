@@ -52,6 +52,7 @@ function skillMetadata(
 export const discoverCopilotSkills = Effect.fn("discoverCopilotSkills")(function* (
   cwd: string | null | undefined,
   environment: NodeJS.ProcessEnv,
+  commandHints?: Effect.Effect<ReadonlyMap<string, string | undefined> | undefined>,
 ): Effect.fn.Return<ReadonlyArray<ServerProviderSkill>, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -79,7 +80,8 @@ export const discoverCopilotSkills = Effect.fn("discoverCopilotSkills")(function
     directory: string,
     scope: "project" | "user",
     depth: number,
-  ) => Effect.Effect<void> = Effect.fnUntraced(function* (directory, scope, depth) {
+    hints?: ReadonlyMap<string, string | undefined>,
+  ) => Effect.Effect<void> = Effect.fnUntraced(function* (directory, scope, depth, hints) {
     if (depth > MAX_SCAN_DEPTH || remainingEntries <= 0) return;
     const resolved = yield* fileSystem.realPath(directory).pipe(Effect.option);
     if (Option.isNone(resolved) || seenRoots.has(resolved.value)) return;
@@ -102,7 +104,15 @@ export const discoverCopilotSkills = Effect.fn("discoverCopilotSkills")(function
           ? { name: folderName }
           : undefined;
       if (metadata) {
-        skills.set(metadata.name.toLowerCase(), {
+        const key = metadata.name.toLowerCase();
+        // Copilot advertises built-ins and skills alike. Only skills carry this input hint.
+        if (
+          hints &&
+          (hints.get(key) !== "instructions for the skill" || skills.get(key)?.scope === "project")
+        ) {
+          return;
+        }
+        skills.set(key, {
           name: metadata.name,
           path: skillPath,
           scope,
@@ -124,13 +134,23 @@ export const discoverCopilotSkills = Effect.fn("discoverCopilotSkills")(function
       const child = path.join(directory, entry);
       const info = yield* fileSystem.stat(child).pipe(Effect.option);
       if (Option.isNone(info) || info.value.type !== "Directory") continue;
-      yield* visit(child, scope, depth + 1);
+      yield* visit(child, scope, depth + 1, hints);
     }
   });
 
   for (const root of roots) {
     remainingEntries = MAX_SCAN_ENTRIES_PER_ROOT;
     yield* visit(root.directory, root.scope, 0);
+  }
+  // Only newer CLIs load this root, and only in trusted workspaces.
+  if (cwd && commandHints) {
+    const directory = path.join(cwd, ".copilot", "skills");
+    const exists = yield* fileSystem.exists(directory).pipe(Effect.orElseSucceed(() => false));
+    const hints = exists ? yield* commandHints : undefined;
+    if (hints?.size) {
+      remainingEntries = MAX_SCAN_ENTRIES_PER_ROOT;
+      yield* visit(directory, "project", 0, hints);
+    }
   }
   return [...skills.values()];
 });

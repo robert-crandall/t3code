@@ -492,6 +492,7 @@ export interface AcpAdapterV2Flavor {
   readonly rewriteUserText?: (
     text: string,
     turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+    commandHints: Effect.Effect<ReadonlyMap<string, string | undefined> | undefined>,
   ) => Effect.Effect<string, never, ChildProcessSpawner.ChildProcessSpawner>;
   readonly driver: ProviderDriverKind;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
@@ -3136,9 +3137,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             });
           }
         });
-        const advertisedCommandNames = yield* SubscriptionRef.make(
-          new Map<string, ReadonlySet<string>>(),
+        const advertisedCommandHints = yield* SubscriptionRef.make(
+          new Map<string, ReadonlyMap<string, string | undefined>>(),
         );
+        const sessionCommandHints = (sessionId: string) =>
+          SubscriptionRef.changes(advertisedCommandHints).pipe(
+            Stream.map((sessions) => sessions.get(sessionId)),
+            Stream.filter((hints) => hints !== undefined),
+            Stream.runHead,
+            Effect.timeoutOption(ACP_LOADED_COMMANDS_WAIT),
+            Effect.map((result) => Option.getOrUndefined(Option.flatten(result))),
+          );
         const compactsContext =
           flavor.supportsCompaction === true ||
           flavor.compactSession !== undefined ||
@@ -3153,6 +3162,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         );
         const advanceRuntimeCallbackGeneration = allocateRuntimeCallbackGeneration.pipe(
           Effect.tap((generation) => Ref.set(runtimeCallbackGeneration, generation)),
+          Effect.tap(() => SubscriptionRef.set(advertisedCommandHints, new Map())),
         );
         const runtimeCallbackPermit = yield* Semaphore.make(1);
         const runtimeTransitionPermit = yield* Semaphore.make(1);
@@ -9076,11 +9086,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (notification.update.sessionUpdate === "available_commands_update") {
                 const sessionId = rawNotification.sessionId;
                 const advertisedCommands = notification.update.availableCommands;
-                yield* SubscriptionRef.update(advertisedCommandNames, (current) => {
+                yield* SubscriptionRef.update(advertisedCommandHints, (current) => {
                   const updated = new Map(current);
                   updated.set(
                     sessionId,
-                    new Set(advertisedCommands.map((command) => command.name.trim().toLowerCase())),
+                    new Map(
+                      advertisedCommands.map((command) => [
+                        command.name.trim().toLowerCase(),
+                        command.input?.hint,
+                      ]),
+                    ),
                   );
                   return updated;
                 });
@@ -9985,6 +10000,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   runtimeMcpBridge = replacementMcpBridge;
                   openAgentRequests = replacementAgentRequests;
                   yield* Ref.set(runtimeCallbackGeneration, replacementGeneration);
+                  yield* SubscriptionRef.set(advertisedCommandHints, new Map());
                   prepareTerminalEnvironment(
                     yield* readMcpContext(threadId),
                     replacementExit.value.started.sessionId,
@@ -11312,7 +11328,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             flavor.rewriteUserText === undefined
               ? turnInput.message.text
               : yield* flavor
-                  .rewriteUserText(turnInput.message.text, turnInput)
+                  .rewriteUserText(
+                    turnInput.message.text,
+                    turnInput,
+                    sessionCommandHints(sessionId),
+                  )
                   .pipe(
                     Effect.provideService(
                       ChildProcessSpawner.ChildProcessSpawner,
@@ -11895,20 +11915,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             // Checked after activation: a loaded session advertises its own commands.
             const compactionSetup = yield* Ref.get(activeSessionSetup);
-            const sessionCommandNames =
+            const commandHints =
               flavor.compactViaAdvertisedCommand === true && isCompactionMessage(turnInput.message)
-                ? yield* SubscriptionRef.changes(advertisedCommandNames).pipe(
-                    Stream.map((names) => names.get(requestedSessionId)),
-                    Stream.filter((names) => names !== undefined),
-                    Stream.runHead,
-                    Effect.timeoutOption(ACP_LOADED_COMMANDS_WAIT),
-                    Effect.map(Option.flatten),
-                  )
-                : Option.none<ReadonlySet<string>>();
+                ? yield* sessionCommandHints(requestedSessionId)
+                : undefined;
             if (
               isCompactionMessage(turnInput.message) &&
-              ((flavor.compactViaAdvertisedCommand === true &&
-                !Option.exists(sessionCommandNames, (names) => names.has("compact"))) ||
+              ((flavor.compactViaAdvertisedCommand === true && !commandHints?.has("compact")) ||
                 (flavor.compactSession !== undefined &&
                   (compactionSetup === null ||
                     !flavor.compactSession.supported(compactionSetup.initializeResult))))
@@ -13023,7 +13036,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 flavor.rewriteUserText === undefined
                   ? turnInput.message.text
                   : yield* flavor
-                      .rewriteUserText(turnInput.message.text, context.input)
+                      .rewriteUserText(
+                        turnInput.message.text,
+                        context.input,
+                        sessionCommandHints(context.nativeThreadId),
+                      )
                       .pipe(
                         Effect.provideService(
                           ChildProcessSpawner.ChildProcessSpawner,
