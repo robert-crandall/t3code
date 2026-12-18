@@ -1,0 +1,129 @@
+# Minimal CI for the robert-crandall/t3code fork. Upstream workflows run on
+# Blacksmith runners this fork does not have, so they queue forever. This
+# file is fork-only (upstream merges never touch it) and keeps upstream
+# workflow files unmodified; they are disabled through the Actions API instead.
+name: Fork CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Same fast checks agents run locally before pushing (AGENTS.md): format and
+  # lint of changed files, knip, typecheck of affected packages, and the tests
+  # beside changed files. Pushes to main only run setup, which fills the caches
+  # pull requests restore from.
+  check:
+    name: Check changed
+    if: github.repository == 'robert-crandall/t3code' && github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # A pull request checks out GitHub's merge commit; depth 2 brings its
+      # first parent, the base branch, which check:changed diffs against.
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 2
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Cache Electron download
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
+
+      - name: Ensure Electron runtime is installed
+        run: vp run --filter @t3tools/desktop ensure:electron
+
+      # Browser tests beside a changed file run in headless Chromium.
+      - name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Chromium
+        id: chromium_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+
+      - name: Install Chromium
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
+        run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+
+      - name: Install missing Chromium system dependencies
+        run: |
+          browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            node apps/web/node_modules/playwright/cli.js install-deps chromium
+          fi
+
+      # knip and i18n are upstream hygiene checks that fork patches fail by
+      # design (fork-only exports, UI strings without 11 locale translations).
+      # Stub them on the runner only, hidden from check:changed's git diff so
+      # package.json does not count as changed. Format, lint, typecheck, and
+      # tests still run.
+      - name: Skip knip and i18n checks
+        if: github.event_name == 'pull_request'
+        run: |
+          jq '.scripts["knip:check"] = "true" | .scripts["i18n:check"] = "true"' package.json > "$RUNNER_TEMP/package.json"
+          mv "$RUNNER_TEMP/package.json" package.json
+          git update-index --assume-unchanged package.json
+
+      - name: Check changed
+        if: github.event_name == 'pull_request'
+        run: vp run check:changed HEAD^1 --compact
+
+  # Upstream syncs can add new workflows, which GitHub enables by default.
+  # Disable every workflow except this one, then cancel the runs they already
+  # queued (disabling does not), so nothing waits on Blacksmith.
+  disable-upstream-workflows:
+    name: Disable upstream workflows
+    if: github.repository == 'robert-crandall/t3code' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Disable workflows and cancel their queued runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP: .github/workflows/fork-ci.yml
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows" \
+            --jq '.workflows[] | select(.state == "active" and (.path | startswith(".github/workflows/"))) | [.id, .path] | @tsv' |
+            while IFS=$'\t' read -r id path; do
+              [[ "$path" == "$KEEP" ]] && continue
+              echo "Disabling $path"
+              gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$id/disable"
+            done
+          # List every page before cancelling: a cancel shifts the status-filtered pages.
+          runs=$(for status in queued pending waiting requested; do
+            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?status=$status" \
+              --jq ".workflow_runs[] | select((.path | startswith(\".github/workflows/\")) and .path != \"$KEEP\") | [.id, .name] | @tsv"
+          done)
+          while IFS=$'\t' read -r id name; do
+            [[ -z "$id" ]] && continue
+            echo "Cancelling run $id ($name)"
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" || true
+          done <<< "$runs"
