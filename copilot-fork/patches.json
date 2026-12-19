@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "aa42f5d202d62752146f7ae18eae8ffb7b638b83",
+  "lastUpstreamMainSha": "528077d35aceec60493bb8bad23eb618a149ab72",
   "patches": [
     {
       "pr": 36617,
@@ -1203,5 +1203,5 @@
       "skipReason": "Conflicting Antigravity single-mode Auto->Plan replacement warning with unresolved replay-test finding; Copilot CLI does not replace native Auto with Plan."
     }
   ],
-  "lastAuditedAt": "2026-12-19T15:41:25Z"
+  "lastAuditedAt": "2026-12-19T15:42:12Z"
 }
