@@ -593,6 +593,13 @@ const SETTINGS_SEARCH_ITEMS = [
     targetId: "boring-sidebar",
     searchTerms: [msg("beta boring sidebar wrap titles multiline lines truncate")],
   },
+  {
+    id: "thread-popout-windows",
+    title: msg("Thread pop-out windows"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta popout pop out detach floating standalone thread window")],
+    desktopOnly: true,
+  },
 
   {
     id: "tool-call-visibility",
