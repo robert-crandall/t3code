@@ -1666,6 +1666,7 @@ export const layerWithOptions = (
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly onlyIfIdleGeneration?: number;
+          readonly onlyIfRuntime?: ProviderAdapter.ProviderAdapterV2SessionRuntime;
           readonly keepIfBusyOtherThan?: OwnBusyTurns;
           readonly keepIf?: Effect.Effect<boolean>;
         }): Effect.fn.Return<readonly [Option.Option<LiveSessionEntry>, DateTime.Utc]> {
@@ -1686,6 +1687,10 @@ export const layerWithOptions = (
                   (existing.busyTurns.size > 0 ||
                     existing.idleGeneration !== input.onlyIfIdleGeneration)
                 ) {
+                  return ["kept", current] as const;
+                }
+                // A retry after a concurrent replacement must not release the new runtime.
+                if (input.onlyIfRuntime !== undefined && existing.runtime !== input.onlyIfRuntime) {
                   return ["kept", current] as const;
                 }
                 const own = input.keepIfBusyOtherThan;
@@ -1769,6 +1774,7 @@ export const layerWithOptions = (
         readonly replacementProviderSessionId?: ProviderSessionId;
         readonly cancelIdleFiber?: boolean;
         readonly onlyIfIdleGeneration?: number;
+        readonly onlyIfRuntime?: ProviderAdapter.ProviderAdapterV2SessionRuntime;
         readonly keepIfBusyOtherThan?: OwnBusyTurns;
         readonly keepIf?: Effect.Effect<boolean>;
         readonly gracefulSubscribers?: boolean;
@@ -2054,6 +2060,7 @@ export const layerWithOptions = (
             reason: "idle_timeout",
             cancelIdleFiber: false,
             onlyIfIdleGeneration: input.generation,
+            onlyIfRuntime: probedRuntime,
             keepIf: hasPendingLiveRuntimeRequest(entry.attachedThreadIds, input.providerSessionId),
             ...(pinExpired ? { pinExpired: true } : {}),
           }).pipe(
