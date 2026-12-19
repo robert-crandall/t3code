@@ -2610,6 +2610,7 @@
   "a24d19fb446705f6": "Keine Modelle verfügbar",
   "cc10e21581cfcf1b": "Ungültige Altersgrenze",
   "7e3fe38a53ce718a": ["Gib ganze Minuten von 1 bis ", ["max"], " ein oder lass das Feld leer."],
+  "b67e730f6c34ace2": "In dieser Umgebung läuft eine ältere Version von T3 Code. Aktualisiere T3 Code, um eine Cron-Aufgabe zu planen, oder wähle einen anderen Zeitplan.",
   "5e234c337a1af33b": "„Einmal“ ist hier nicht verfügbar",
   "68c10cbbb0399ed2": [
     "Diese Umgebung verwendet eine ältere Version von ",
@@ -2655,6 +2656,7 @@
   "9f0a7987478b5887": "Zeitplan",
   "686852c3d9caee81": "Die Uhrzeit verwendet die Zeitzone der Umgebung, die von der deines Smartphones abweichen kann.",
   "f2fa64d0e10aef83": "Uhrzeit",
+  "08336f8433289149": "Cron-Ausdruck",
   "65acb2ad23d2a8eb": "Datum",
   "c5e83111413c49b7": "Minuten zwischen Ausführungen",
   "8c5341faff9a2780": "Intervalle müssen mindestens 1 Minute betragen. Passe dieses Intervall vor dem Speichern an.",

@@ -2618,6 +2618,7 @@
   "a24d19fb446705f6": "Inga modeller tillgängliga",
   "cc10e21581cfcf1b": "Ogiltig åldersgräns",
   "7e3fe38a53ce718a": ["Ange hela minuter från 1 till ", ["max"], ", eller lämna tomt."],
+  "b67e730f6c34ace2": "Den här miljön kör en äldre version av T3 Code. Uppdatera T3 Code för att schemalägga ett cron-jobb eller välj ett annat schema.",
   "5e234c337a1af33b": "En gång är inte tillgängligt här",
   "68c10cbbb0399ed2": [
     "Den här miljön kör en äldre version av ",
@@ -2663,6 +2664,7 @@
   "9f0a7987478b5887": "Schema",
   "686852c3d9caee81": "Tiden använder miljöns tidszon, som kan skilja sig från telefonens.",
   "f2fa64d0e10aef83": "Tid",
+  "08336f8433289149": "Cron-uttryck",
   "65acb2ad23d2a8eb": "Datum",
   "c5e83111413c49b7": "Minuter mellan körningar",
   "8c5341faff9a2780": "Intervall måste vara minst 1 minut. Uppdatera intervallet innan du sparar.",
