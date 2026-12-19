@@ -1978,11 +1978,13 @@ export const layerWithOptions = (
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
                   Effect.catchCause(() => Effect.succeed(false)),
                 );
-          const runtimeProcessBound =
-            hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
+          const mustKeepRuntime =
+            hasPendingRuntimeWork &&
+            probedRuntime.backgroundTasksEndWithProcess === true &&
+            probedRuntime.recycleStalledBackgroundWork !== true;
           // Closing a session stops its agent scope and descendant tracker, which would kill a
           // dev server the agent started while its thread is still active.
-          const hasListeningAgentServer = runtimeProcessBound
+          const hasListeningAgentServer = mustKeepRuntime
             ? false
             : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
           const hasPendingWork =
@@ -2000,9 +2002,7 @@ export const layerWithOptions = (
           if (hasPendingWork) {
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
-            // Closing the process would kill work that ends with it, so only cap pins it would survive.
-            const processBound = runtimeProcessBound || hasListeningAgentServer;
-            if (processBound || now - pinnedSinceMs < maxIdlePinMs) {
+            if (mustKeepRuntime || hasListeningAgentServer || now - pinnedSinceMs < maxIdlePinMs) {
               const shouldContinuePin = yield* Ref.modify(sessions, (latest) => {
                 const latestEntry = latest.get(key);
                 if (
@@ -2093,10 +2093,8 @@ export const layerWithOptions = (
           ),
         );
 
-      // Provider activity restarts the pin budget, so background work that keeps
-      // reporting progress is never cut off; only work that outlives the process
-      // and went silent for maxIdlePinMs is released. Progress events can be
-      // frequent, so keep this untraced.
+      // Provider progress restarts the stall budget even for runtimes that opt into recycling.
+      // Progress events can be frequent, so keep this untraced.
       const scheduleIdleReleaseInternal = Effect.fnUntraced(function* (
         providerSessionId: ProviderSessionId,
         options?: { readonly providerActivity?: boolean },
