@@ -144,6 +144,7 @@ describe("DesktopCloudAuth", () => {
             }),
           openSystemSettings: () => Effect.succeed(false),
           copyText: () => Effect.void,
+          showItemInFolder: () => Effect.void,
         });
 
         const baseLayer = Layer.mergeAll(
@@ -252,6 +253,7 @@ describe("DesktopCloudAuth", () => {
         openExternal: () => Effect.succeed(true),
         openSystemSettings: () => Effect.succeed(false),
         copyText: () => Effect.void,
+        showItemInFolder: () => Effect.void,
       });
 
       const layer = Layer.effect(
@@ -294,6 +296,7 @@ describe("DesktopCloudAuth", () => {
         openExternal: () => Effect.succeed(true),
         openSystemSettings: () => Effect.succeed(false),
         copyText: () => Effect.void,
+        showItemInFolder: () => Effect.void,
       });
 
       const layer = Layer.effect(
@@ -336,6 +339,7 @@ describe("DesktopCloudAuth", () => {
         openExternal: () => Effect.succeed(true),
         openSystemSettings: () => Effect.succeed(false),
         copyText: () => Effect.void,
+        showItemInFolder: () => Effect.void,
       });
 
       const layer = Layer.effect(
@@ -411,6 +415,7 @@ describe("DesktopCloudAuth", () => {
           openExternal: () => Effect.succeed(true),
           openSystemSettings: () => Effect.succeed(false),
           copyText: () => Effect.void,
+          showItemInFolder: () => Effect.void,
         });
 
         // Case 1: Keychain fails once, succeeds on scheduled retry -> hydrates signedIn even if getAccessToken overlaps.
@@ -511,6 +516,7 @@ describe("DesktopCloudAuth", () => {
             }),
           openSystemSettings: () => Effect.succeed(false),
           copyText: () => Effect.void,
+          showItemInFolder: () => Effect.void,
         });
 
         const fallbackLayer = Layer.effect(
@@ -570,6 +576,7 @@ describe("DesktopCloudAuth", () => {
         openExternal: () => Effect.succeed(true),
         openSystemSettings: () => Effect.succeed(false),
         copyText: () => Effect.void,
+        showItemInFolder: () => Effect.void,
       });
 
       const layer = Layer.effect(
