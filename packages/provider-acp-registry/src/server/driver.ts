@@ -615,17 +615,6 @@ const checkAcpRegistryProviderReadinessWithIdentity = Effect.fn(
       };
 });
 
-export const checkAcpRegistryProviderReadiness = Effect.fn(
-  "AcpRegistryDriver.checkProviderReadiness",
-)(function* (
-  input: SnapshotIdentity & {
-    readonly settings: AcpRegistrySettings;
-    readonly environment: NodeJS.ProcessEnv;
-  },
-): Effect.fn.Return<ServerProvider, never, AcpRegistrySupport.AcpRegistryCatalog> {
-  return (yield* checkAcpRegistryProviderReadinessWithIdentity(input)).provider;
-});
-
 export type AcpRegistryDriverEnv =
   | AcpRegistryAdapterV2DriverEnv
   | Digest.Digest

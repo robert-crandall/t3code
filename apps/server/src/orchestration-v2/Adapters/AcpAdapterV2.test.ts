@@ -5613,6 +5613,7 @@ describe("AcpAdapterV2", () => {
           modelSelection,
           runtimePolicy,
         });
+        assert.isUndefined(runtime.recycleStalledBackgroundWork);
         let providerThread = yield* runtime.ensureThread({
           threadId,
           modelSelection,

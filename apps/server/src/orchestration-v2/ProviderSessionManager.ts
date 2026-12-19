@@ -1666,6 +1666,7 @@ export const layerWithOptions = (
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly onlyIfIdleGeneration?: number;
+          readonly onlyIfRuntime?: ProviderAdapter.ProviderAdapterV2SessionRuntime;
           readonly keepIfBusyOtherThan?: OwnBusyTurns;
           readonly keepIf?: Effect.Effect<boolean>;
         }): Effect.fn.Return<readonly [Option.Option<LiveSessionEntry>, DateTime.Utc]> {
@@ -1686,6 +1687,10 @@ export const layerWithOptions = (
                   (existing.busyTurns.size > 0 ||
                     existing.idleGeneration !== input.onlyIfIdleGeneration)
                 ) {
+                  return ["kept", current] as const;
+                }
+                // A retry after a concurrent replacement must not release the new runtime.
+                if (input.onlyIfRuntime !== undefined && existing.runtime !== input.onlyIfRuntime) {
                   return ["kept", current] as const;
                 }
                 const own = input.keepIfBusyOtherThan;
@@ -1769,6 +1774,7 @@ export const layerWithOptions = (
         readonly replacementProviderSessionId?: ProviderSessionId;
         readonly cancelIdleFiber?: boolean;
         readonly onlyIfIdleGeneration?: number;
+        readonly onlyIfRuntime?: ProviderAdapter.ProviderAdapterV2SessionRuntime;
         readonly keepIfBusyOtherThan?: OwnBusyTurns;
         readonly keepIf?: Effect.Effect<boolean>;
         readonly gracefulSubscribers?: boolean;
@@ -1978,11 +1984,13 @@ export const layerWithOptions = (
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
                   Effect.catchCause(() => Effect.succeed(false)),
                 );
-          const runtimeProcessBound =
-            hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
+          const mustKeepRuntime =
+            hasPendingRuntimeWork &&
+            probedRuntime.backgroundTasksEndWithProcess === true &&
+            probedRuntime.recycleStalledBackgroundWork !== true;
           // Closing a session stops its agent scope and descendant tracker, which would kill a
           // dev server the agent started while its thread is still active.
-          const hasListeningAgentServer = runtimeProcessBound
+          const hasListeningAgentServer = mustKeepRuntime
             ? false
             : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
           const hasPendingWork =
@@ -2000,9 +2008,7 @@ export const layerWithOptions = (
           if (hasPendingWork) {
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
-            // Closing the process would kill work that ends with it, so only cap pins it would survive.
-            const processBound = runtimeProcessBound || hasListeningAgentServer;
-            if (processBound || now - pinnedSinceMs < maxIdlePinMs) {
+            if (mustKeepRuntime || hasListeningAgentServer || now - pinnedSinceMs < maxIdlePinMs) {
               const shouldContinuePin = yield* Ref.modify(sessions, (latest) => {
                 const latestEntry = latest.get(key);
                 if (
@@ -2054,6 +2060,7 @@ export const layerWithOptions = (
             reason: "idle_timeout",
             cancelIdleFiber: false,
             onlyIfIdleGeneration: input.generation,
+            onlyIfRuntime: probedRuntime,
             keepIf: hasPendingLiveRuntimeRequest(entry.attachedThreadIds, input.providerSessionId),
             ...(pinExpired ? { pinExpired: true } : {}),
           }).pipe(
@@ -2093,41 +2100,51 @@ export const layerWithOptions = (
           ),
         );
 
-      // Provider activity restarts the pin budget, so background work that keeps
-      // reporting progress is never cut off; only work that outlives the process
-      // and went silent for maxIdlePinMs is released. Progress events can be
-      // frequent, so keep this untraced.
+      // Provider progress restarts the stall budget even for runtimes that opt into recycling.
+      // Progress events can be frequent, so keep this untraced.
       const scheduleIdleReleaseInternal = Effect.fnUntraced(function* (
         providerSessionId: ProviderSessionId,
         options?: { readonly providerActivity?: boolean },
       ) {
         const key = sessionKey(providerSessionId);
-        const current = yield* Ref.get(sessions);
-        const entry = current.get(key);
-        if (entry === undefined || entry.busyTurns.size > 0) {
-          return;
-        }
+        // Invalidate the old generation before interrupting so it cannot remove the session and skip cleanup.
+        const claimed = yield* Ref.modify(sessions, (current) => {
+          const entry = current.get(key);
+          if (entry === undefined || entry.busyTurns.size > 0) {
+            return [undefined, current] as const;
+          }
+          const generation = entry.idleGeneration + 1;
+          const updated = new Map(current).set(key, {
+            ...entry,
+            idleGeneration: generation,
+            idleFiber: null,
+            ...(options?.providerActivity === true ? { pinnedSinceMs: null } : {}),
+          });
+          return [
+            { idleFiber: entry.idleFiber, generation, runtime: entry.runtime },
+            updated,
+          ] as const;
+        });
+        if (claimed === undefined) return;
 
-        yield* cancelIdleFiber(entry.idleFiber);
-        const generation = entry.idleGeneration + 1;
-        const idleFiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
+        yield* cancelIdleFiber(claimed.idleFiber);
+        const { generation, runtime } = claimed;
+        const idleFiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(runtime))).pipe(
           Effect.andThen(releaseIfStillIdle({ providerSessionId, generation })),
           Effect.forkIn(layerScope),
         );
-        yield* Ref.update(sessions, (latest) => {
+        const stored = yield* Ref.modify(sessions, (latest) => {
           const latestEntry = latest.get(key);
-          if (latestEntry === undefined || latestEntry.busyTurns.size > 0) {
-            return latest;
+          if (
+            latestEntry?.runtime !== runtime ||
+            latestEntry.idleGeneration !== generation ||
+            latestEntry.busyTurns.size > 0
+          ) {
+            return [false, latest] as const;
           }
-          const updated = new Map(latest);
-          updated.set(key, {
-            ...latestEntry,
-            idleGeneration: generation,
-            idleFiber,
-            ...(options?.providerActivity === true ? { pinnedSinceMs: null } : {}),
-          });
-          return updated;
+          return [true, new Map(latest).set(key, { ...latestEntry, idleFiber })] as const;
         });
+        if (!stored) yield* cancelIdleFiber(idleFiber);
       });
 
       const scheduleIdleRelease = (providerSessionId: ProviderSessionId) =>

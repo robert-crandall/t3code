@@ -7206,12 +7206,22 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         yield* sql`
         INSERT INTO orchestration_v2_projection_subagents (
           subagent_id, thread_id, run_id, parent_node_id, provider, origin, status, updated_at,
-          payload_json
+          child_thread_id, provider_thread_id, payload_json
         ) VALUES
-          ('subagent:turn-start-commands:delegated', ${threadId}, NULL, 'node', 'codex',
-           'app_owned', 'completed', ${nowIso}, '{}'),
-          ('subagent:turn-start-commands:running', ${threadId}, NULL, 'node', 'codex',
-           'provider_native', 'running', ${nowIso}, '{}')
+          ('subagent:turn-start-commands:delegated', ${threadId}, ${runId}, 'node', 'codex',
+           'app_owned', 'completed', ${nowIso}, 'child:delegated', 'provider:delegated', '{}'),
+          ('subagent:turn-start-commands:delegated-active', ${threadId}, ${runId}, 'node', 'codex',
+           'app_owned', 'running', ${nowIso}, 'child:delegated-active', 'provider:delegated-active', '{}'),
+          ('subagent:turn-start-commands:running', ${threadId}, ${runId}, 'node', 'codex',
+           'provider_native', 'running', ${nowIso}, 'child:running', 'provider:running', '{}'),
+          ('subagent:turn-start-commands:unassigned', ${threadId}, NULL, 'node', 'codex',
+           'provider_native', 'running', ${nowIso}, 'child:unassigned', 'provider:unassigned', '{}'),
+          ('subagent:turn-start-commands:other', ${threadId}, 'run:other', 'node', 'codex',
+           'provider_native', 'running', ${nowIso}, 'child:other', 'provider:other', '{}'),
+          ('subagent:turn-start-commands:failed', ${threadId}, ${runId}, 'node', 'codex',
+           'provider_native', 'failed', ${nowIso}, 'child:failed', 'provider:failed', '{}'),
+          ('subagent:turn-start-commands:interrupted', ${threadId}, ${runId}, 'node', 'codex',
+           'provider_native', 'interrupted', ${nowIso}, 'child:interrupted', 'provider:interrupted', '{}')
       `;
         yield* sql`
         INSERT INTO orchestration_v2_projection_context_transfers (
@@ -7241,6 +7251,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           {
             childThreadId: ThreadId.make("thread:turn-start-commands:native-child"),
             providerThreadId: ProviderThreadId.make("provider-thread:turn-start-commands:native"),
+          },
+          {
+            childThreadId: ThreadId.make("child:running"),
+            providerThreadId: ProviderThreadId.make("provider:running"),
           },
         ]);
         assert.deepEqual(

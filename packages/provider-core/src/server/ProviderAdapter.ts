@@ -807,6 +807,8 @@ export interface ProviderAdapterV2SessionRuntime {
    * must keep Waiting.
    */
   readonly backgroundTasksEndWithProcess?: true;
+  /** Opt in to interrupting process-bound work after the idle pin cap without provider progress. */
+  readonly recycleStalledBackgroundWork?: true;
   readonly getModelContextWindow?: (
     modelSelection: ModelSelection,
     cwd?: string | null,
