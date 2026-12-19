@@ -23,6 +23,8 @@ const devElectronCommand =
     : "exec node scripts/dev-electron.mjs";
 const publicConfigDefine = {
   __T3CODE_BUILD_RELAY_URL__: JSON.stringify(repoEnv.T3CODE_RELAY_URL?.trim() ?? ""),
+  // This fork signs in through GitHub OAuth (DesktopCloudAuth), so there is no Clerk Connect config.
+  __T3CODE_BUILD_CONNECT_CONFIG__: "null",
 };
 
 const PAGE_WORLD_MODULE = /[\\/]src[\\/]preview[\\/]PageWorld\.ts$/;

@@ -164,3 +164,5 @@ export const CLOUD_AUTH_GET_ACCESS_TOKEN_CHANNEL = "desktop:cloud-auth-get-acces
 export const CLOUD_AUTH_SIGN_IN_CHANNEL = "desktop:cloud-auth-sign-in";
 export const CLOUD_AUTH_SIGN_OUT_CHANNEL = "desktop:cloud-auth-sign-out";
 export const CLOUD_AUTH_STATE_CHANNEL = "desktop:cloud-auth-state";
+export const IS_CUSTOM_FRONTEND_CHANNEL = "desktop:is-custom-frontend";
+export const RESTORE_BUNDLED_FRONTEND_CHANNEL = "desktop:restore-bundled-frontend";
