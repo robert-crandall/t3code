@@ -12,6 +12,7 @@ import { mFallback, type M } from "gt-i18n";
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import {
   buildProjectGroups,
+  derivePhysicalProjectKey,
   memberIconFallbacks,
   pickableProjectGroups,
   resolveScratchProjectScopeKey,
@@ -108,7 +109,16 @@ export function resolveHomeProjectFilterScope(
     sidebarProjectGroupingMode: options.projectGroupingMode,
     sidebarProjectGroupingOverrides: {},
   });
-  return pickableProjectGroups(scopes).find((scope) => scope.key === key) ?? null;
+  if (key === null) return null;
+  const pickable = pickableProjectGroups(scopes);
+  // A filter saved before grouping may still identify a single checkout.
+  return (
+    pickable.find((scope) => scope.key === key) ??
+    pickable.find((scope) =>
+      scope.projects.some((project) => derivePhysicalProjectKey(project) === key),
+    ) ??
+    null
+  );
 }
 
 export function findHomeProjectScope(
