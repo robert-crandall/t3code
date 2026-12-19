@@ -281,7 +281,9 @@ function shellCommandArgumentIndex(
       commandMode = true;
       continue;
     }
-    if (SHELL_OPTIONS_WITH_VALUE.has(option) || takesValue) {
+    // zsh's `-O` is the CORRECT_ALL flag, not Bash's shopt `-O name`.
+    const isZshFlag = shell === "zsh" && option === "-O";
+    if ((SHELL_OPTIONS_WITH_VALUE.has(option) && !isZshFlag) || takesValue) {
       index += 1;
       continue;
     }
@@ -762,6 +764,8 @@ function commandWithoutShellComments(
   return result + command.slice(cursor, end);
 }
 
+const ANSI_C_QUOTED = /\$'(?:[^'\\]|\\[\s\S])*'/uy;
+
 function readHeredocDelimiter(
   command: string,
   start: number,
@@ -796,6 +800,20 @@ function readHeredocDelimiter(
     if (character === '"' || character === "'") {
       quote = character;
       quoted = true;
+      continue;
+    }
+    if (character === "$" && command[index + 1] === "$") {
+      delimiter += "$$";
+      index += 1;
+      continue;
+    }
+    if (character === "$" && command[index + 1] === "'") {
+      ANSI_C_QUOTED.lastIndex = index;
+      const span = ANSI_C_QUOTED.exec(command)?.[0];
+      if (span === undefined) return null;
+      delimiter += tokenizeShellCommand(span)?.[0] ?? "";
+      quoted = true;
+      index += span.length - 1;
       continue;
     }
     if (/\s/u.test(character) || ";&|<>()".includes(character)) break;
@@ -1147,7 +1165,9 @@ function scriptWrappedCommand(tokens: ReadonlyArray<string>, index: number) {
   for (let i = index + 1, token = tokens[i]; token !== undefined; token = tokens[++i]) {
     if (token.startsWith("--command=")) return token.slice("--command=".length);
     if (/^(?:-[adefkpqr]*c|--command)$/u.test(token)) return tokens[i + 1] ?? null;
-    if (/^-[adefkpqr]+$/u.test(token)) continue;
+    const attachedCommand = /^-[adefkpqr]*c(.+)$/su.exec(token);
+    if (attachedCommand) return attachedCommand[1]!;
+    if (/^(?:-[adefkpqr]+|--(?:append|flush|force|quiet|return))$/u.test(token)) continue;
     if (token.startsWith("-") || SHELL_REDIRECTION_OPERATOR.test(token)) return null;
     if (fileIndex) return fileIndex > index + 1 ? i : null;
     fileIndex = i;
