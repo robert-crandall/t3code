@@ -256,6 +256,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     };
   }, [
     displayThreads,
+    threads,
     configs,
     now,
     queuedThreadKeys,

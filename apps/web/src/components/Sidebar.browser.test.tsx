@@ -443,9 +443,8 @@ describe("sidebar render isolation", () => {
     expect(rowRenders() - beforeSearch, "searching projects re-rendered thread rows").toBe(0);
     await userEvent.keyboard("{Enter}");
     await expect.element(searchInput).not.toBeInTheDocument();
-    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
-      "local:/projects/project-095",
-    ]);
+    // This fork groups non-Git projects by title (#41), so scope keys are title keys.
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual(["::title:project-095"]);
 
     vi.mocked(projectFaviconUrlAtom).mockClear();
     await userEvent.click(screen.getByRole("combobox", { name: "Projects: project-095" }));
@@ -462,8 +461,8 @@ describe("sidebar render isolation", () => {
     await userEvent.keyboard("{ArrowDown}{Shift>}{Enter}{/Shift}");
     await vi.waitFor(() =>
       expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
-        "local:/projects/project-095",
-        "local:/projects/project-096",
+        "::title:project-095",
+        "::title:project-096",
       ]),
     );
     await expect.element(reopenedSearch).toBeVisible();
