@@ -553,14 +553,19 @@ it("/side sends the draft's attachments and context, and keeps them when it does
     await expect.element(image).not.toBeInTheDocument();
   };
   // The tab opens once the start finished; until then `/side` refuses another side chat.
-  const sideChatTabs = page.getByRole("button", { name: "Side chat", exact: true });
+  // The sidebar also lists side chats by title, so only count the panel's tabs.
+  const sideChatTabCount = () =>
+    page
+      .getByRole("button", { name: "Side chat", exact: true })
+      .elements()
+      .filter((element) => element.closest("[data-right-panel-tabbar]") !== null).length;
   const sentMessage = async (fields: Record<string, unknown>, openTabs: number) => {
     await vi.waitFor(() =>
       expect(dispatchedCommands()).toContainEqual(
         expect.objectContaining({ type: "message.dispatch", ...fields }),
       ),
     );
-    await expect.element(sideChatTabs).toHaveLength(openTabs);
+    await expect.poll(sideChatTabCount).toBe(openTabs);
   };
 
   await sendImageToSideChat();
