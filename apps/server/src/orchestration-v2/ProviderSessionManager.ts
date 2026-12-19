@@ -2100,32 +2100,44 @@ export const layerWithOptions = (
         options?: { readonly providerActivity?: boolean },
       ) {
         const key = sessionKey(providerSessionId);
-        const current = yield* Ref.get(sessions);
-        const entry = current.get(key);
-        if (entry === undefined || entry.busyTurns.size > 0) {
-          return;
-        }
+        // Invalidate the old generation before interrupting so it cannot remove the session and skip cleanup.
+        const claimed = yield* Ref.modify(sessions, (current) => {
+          const entry = current.get(key);
+          if (entry === undefined || entry.busyTurns.size > 0) {
+            return [undefined, current] as const;
+          }
+          const generation = entry.idleGeneration + 1;
+          const updated = new Map(current).set(key, {
+            ...entry,
+            idleGeneration: generation,
+            idleFiber: null,
+            ...(options?.providerActivity === true ? { pinnedSinceMs: null } : {}),
+          });
+          return [
+            { idleFiber: entry.idleFiber, generation, runtime: entry.runtime },
+            updated,
+          ] as const;
+        });
+        if (claimed === undefined) return;
 
-        yield* cancelIdleFiber(entry.idleFiber);
-        const generation = entry.idleGeneration + 1;
-        const idleFiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
+        yield* cancelIdleFiber(claimed.idleFiber);
+        const { generation, runtime } = claimed;
+        const idleFiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(runtime))).pipe(
           Effect.andThen(releaseIfStillIdle({ providerSessionId, generation })),
           Effect.forkIn(layerScope),
         );
-        yield* Ref.update(sessions, (latest) => {
+        const stored = yield* Ref.modify(sessions, (latest) => {
           const latestEntry = latest.get(key);
-          if (latestEntry === undefined || latestEntry.busyTurns.size > 0) {
-            return latest;
+          if (
+            latestEntry?.runtime !== runtime ||
+            latestEntry.idleGeneration !== generation ||
+            latestEntry.busyTurns.size > 0
+          ) {
+            return [false, latest] as const;
           }
-          const updated = new Map(latest);
-          updated.set(key, {
-            ...latestEntry,
-            idleGeneration: generation,
-            idleFiber,
-            ...(options?.providerActivity === true ? { pinnedSinceMs: null } : {}),
-          });
-          return updated;
+          return [true, new Map(latest).set(key, { ...latestEntry, idleFiber })] as const;
         });
+        if (!stored) yield* cancelIdleFiber(idleFiber);
       });
 
       const scheduleIdleRelease = (providerSessionId: ProviderSessionId) =>

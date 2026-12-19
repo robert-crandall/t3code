@@ -737,6 +737,7 @@ function layerTest(input: {
     readonly armed: Ref.Ref<boolean>;
     readonly paused: Deferred.Deferred<void>;
   };
+  readonly beforePendingRequestRead?: Effect.Effect<void>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly backgroundTasksEndWithProcess?: boolean;
@@ -864,6 +865,17 @@ function layerTest(input: {
       ...(input.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: input.idleTimeoutMs }),
       ...(input.maxIdlePinMs === undefined ? {} : { maxIdlePinMs: input.maxIdlePinMs }),
     }).pipe(
+      Layer.updateService(ProjectionStore.ProjectionStoreV2, (store) => {
+        const beforeRead = input.beforePendingRequestRead;
+        if (beforeRead === undefined) return store;
+        return {
+          ...store,
+          getThreadRecords: (threadId, fields, filter) =>
+            (filter?.runtimeRequestStatuses ? beforeRead : Effect.void).pipe(
+              Effect.andThen(store.getThreadRecords(threadId, fields, filter)),
+            ),
+        };
+      }),
       Layer.provide(
         Layer.mergeAll(
           layerRegistry.pipe(Layer.provideMerge(McpProviderSessions.layer)),
@@ -7278,6 +7290,59 @@ it.effect(
               Effect.tap((value) => Queue.offer(probes, value)),
             ),
             eventStreamsEnded,
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 keeps the session live when progress interrupts the final idle check",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const probed = yield* Deferred.make<void>();
+      const checking = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const { providerSessionId, providerThreads } = yield* openSessionWithBackgroundCommand(
+          "progress-during-idle-release",
+        );
+        const runtime = Option.getOrThrow(yield* manager.get(providerSessionId));
+        const subscription = yield* runtime.subscribeEvents!;
+
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(checking);
+        yield* Queue.offer((yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!, {
+          type: "provider_thread.updated",
+          driver: CODEX_DRIVER,
+          providerThread: providerThreads[0]!,
+        });
+        // Let the event pump request interruption while the final read is blocked.
+        yield* TestClock.adjust(0);
+        yield* Deferred.succeed(resume, undefined);
+        yield* subscription.events.pipe(Stream.runHead);
+
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        yield* TestClock.adjust("1 second");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            maxIdlePinMs: 0,
+            recycleStalledBackgroundWork: true,
+            hasPendingBackgroundWork: Deferred.succeed(probed, undefined).pipe(Effect.as(true)),
+            beforePendingRequestRead: Effect.gen(function* () {
+              if (!(yield* Deferred.isDone(probed))) return;
+              yield* Deferred.succeed(checking, undefined);
+              yield* Deferred.await(resume);
+            }),
           }),
         ),
         Effect.scoped,
