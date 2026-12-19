@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "0ad4b6187dcc3e3884e2d712a080007d1b34b13a",
+  "lastUpstreamMainSha": "5c30b614e70bf648a840c76aee085615614174a0",
   "patches": [
     {
       "pr": 36617,
@@ -915,8 +915,8 @@
       "title": "fix(server): say which HTTP MCP servers an ACP agent skipped",
       "url": "https://github.com/pingdotgg/t3code/pull/47724",
       "reviewedHeadSha": "d5d6648bee12d3c0531f3b8685c23cb31fb2e5bf",
-      "status": "skipped",
-      "skipReason": "<2 days old, CONFLICTING, and warns only when an ACP agent omits mcpCapabilities.http (Copilot CLI advertises mcpCapabilities.http and uses HTTP MCP)."
+      "status": "merged_upstream",
+      "notes": "Integrated via upstream 5c30b614e70; fork keeps per-transport MCP filtering and routes the http check through upstream acceptsHttpMcpServers. Copilot advertises http, so it sees no skipped-servers notice."
     },
     {
       "pr": 46081,
@@ -1203,5 +1203,5 @@
       "skipReason": "Conflicting Antigravity single-mode Auto->Plan replacement warning with unresolved replay-test finding; Copilot CLI does not replace native Auto with Plan."
     }
   ],
-  "lastAuditedAt": "2026-12-19T15:48:46Z"
+  "lastAuditedAt": "2026-12-19T15:51:19Z"
 }
