@@ -322,10 +322,13 @@ export function createSidebarSortingStrategy(input: {
     });
     const firstShelf = items.findIndex(isShelfHeader);
     const shelfRect = rects[firstShelf];
-    const beforeShelf = rects[firstShelf - 1];
-    const beforeShelfTrailing = trailingFor(items[firstShelf - 1]);
-    const lastRect = rects.at(-1);
-    const lastTrailing = trailingFor(items.at(-1));
+    // Collapsed group members mount no row, so their rects are holes.
+    const beforeShelfIndex = rects.slice(0, firstShelf).findLastIndex(Boolean);
+    const beforeShelf = rects[beforeShelfIndex];
+    const beforeShelfTrailing = trailingFor(items[beforeShelfIndex]);
+    const lastIndex = rects.findLastIndex(Boolean);
+    const lastRect = rects[lastIndex];
+    const lastTrailing = trailingFor(items[lastIndex]);
     let shelfSpace =
       shelfRect &&
       beforeShelf &&

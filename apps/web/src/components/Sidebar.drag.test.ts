@@ -368,6 +368,56 @@ describe("sidebar drag projection", () => {
     },
   );
 
+  it.each(["active", "settled"] as const)(
+    "keeps bottom-pinned shelves in place when %s ends with a collapsed group",
+    (section) => {
+      const collapsed: SidebarListItem[] = [
+        { kind: "group", key: "heading", section, group: "G" },
+        { kind: "thread", key: "g1", section, group: "G", hidden: true },
+      ];
+      const items = [
+        pinnedHeader,
+        divider,
+        thread("a1", "active"),
+        thread("a2", "active"),
+        ...(section === "active" ? collapsed : []),
+        settledHeader,
+        marker("settled-placeholder"),
+        thread("s1", "settled"),
+        ...(section === "settled" ? collapsed : []),
+      ];
+      const isHidden = (item: SidebarListItem) => item.kind === "thread" && item.hidden === true;
+      const mounted = layout(
+        items.filter((item) => !isHidden(item)),
+        "a1",
+        "a2",
+      );
+      // Collapsed members mount no row, so dnd-kit leaves holes; the shelf sits 200px lower.
+      const rects: typeof mounted.rects = Array(items.length);
+      let next = 0;
+      for (const [index, item] of items.entries()) {
+        if (isHidden(item)) continue;
+        const rect = mounted.rects[next++]!;
+        rects[index] =
+          index >= items.indexOf(settledHeader)
+            ? { ...rect, top: rect.top + 200, bottom: rect.bottom + 200 }
+            : rect;
+      }
+      const strategy = createSidebarSortingStrategy({
+        items,
+        settledOrder: [],
+        settledExpanded: true,
+      });
+      const args = { ...mounted, rects, activeIndex: 2, overIndex: 3 };
+      expect(strategy({ ...args, index: 3 })?.y).toBe(-83);
+      for (const id of [sidebarMarkerId("settled-header"), "s1", "heading"]) {
+        expect(
+          strategy({ ...args, index: items.findIndex((item) => sidebarListItemId(item) === id) }),
+        ).toEqual(stationary);
+      }
+    },
+  );
+
   it("updates the projection when the target or measured geometry changes", () => {
     const strategy = createSidebarSortingStrategy({
       items: pinned,
@@ -426,7 +476,7 @@ describe("sidebar drag projection", () => {
         return new Map(Object.entries(trailingByKey));
       },
     });
-    const args = layout(items, "a2", "a2");
+    const args = layout(items, "a2", "a3");
     // Inject the real DOM offsets produced by 3 side chats (111px) after a1 and 2 (74px) after a3.
     let extra = 0;
     for (const [index, item] of items.entries()) {
@@ -434,11 +484,12 @@ describe("sidebar drag projection", () => {
       args.rects[index]!.bottom += extra;
       if (item.kind === "thread") extra += trailingByKey[item.key] ?? 0;
     }
-    expect(strategy({ ...args, index: 2 })?.y).toBe(48);
+    // a3 rises by exactly a2's card; the side chats above it must not inflate the shift.
+    expect(strategy({ ...args, index: 2 })?.y).toBe(0);
     expect(strategy({ ...args, index: 3 })).toEqual(stationary);
-    expect(strategy({ ...args, index: 4 })?.y).toBe(48);
-    expect(strategy({ ...args, index: 5 })?.y).toBe(48);
-    expect(strategy({ ...args, index: 6 })?.y).toBe(48);
+    expect(strategy({ ...args, index: 4 })?.y).toBe(-83);
+    expect(strategy({ ...args, index: 5 })?.y).toBe(0);
+    expect(strategy({ ...args, index: 6 })?.y).toBe(0);
     expect(reads).toBe(1);
   });
 });
