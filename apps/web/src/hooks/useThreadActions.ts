@@ -48,6 +48,7 @@ import {
   readEnvironmentSupportsAutoSettleOptOut,
   readEnvironmentThreadRefs,
   readProject,
+  readProjects,
   readThreadShell,
   readThreadShells,
   waitForThreadShell,
@@ -588,7 +589,11 @@ export function useThreadActions() {
     const findOrphanedWorktreePath = async (
       candidates: ReadonlyArray<Pick<typeof thread, "id" | "worktreePath">>,
     ) => {
-      const worktreePath = getOrphanedWorktreePathForThread(candidates, threadRef.threadId);
+      const worktreePath = getOrphanedWorktreePathForThread(
+        candidates,
+        threadRef.threadId,
+        readProjects().filter((project) => project.environmentId === threadRef.environmentId),
+      );
       // A shell that leaves idle subagent children out cannot prove nobody else uses the
       // worktree, so the server's list decides. A failed read keeps the worktree.
       if (worktreePath === null || environmentConfig?.shellThreadFamilies !== true) {
