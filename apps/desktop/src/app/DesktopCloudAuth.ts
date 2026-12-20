@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - Loopback OAuth callback uses Node http.Server and crypto directly.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Loopback OAuth callback uses Node http.Server and crypto directly.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import * as Context from "effect/Context";

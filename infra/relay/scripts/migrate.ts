@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - standalone Node CLI script for Postgres schema migrations.
+// oxlint-disable effecttsgo/node-builtin-import -- standalone Node CLI script for Postgres schema migrations.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type * as NodeTls from "node:tls";

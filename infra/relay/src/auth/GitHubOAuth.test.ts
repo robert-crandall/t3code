@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no createHash sync helper.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no createHash sync helper.
 import * as NodeCrypto from "node:crypto";
 
 import * as Cloudflare from "@alchemy.run/cloudflare";

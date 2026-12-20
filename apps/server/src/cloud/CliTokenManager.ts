@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The CLI loopback OAuth callback and cross-process refresh lock use Node HTTP/path boundaries.
+// oxlint-disable effecttsgo/node-builtin-import -- The CLI loopback OAuth callback and cross-process refresh lock use Node HTTP/path boundaries.
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 

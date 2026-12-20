@@ -1,12 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off
-// Headless pre-swap smoke gate for a signed macOS T3 Code (Beta).app candidate.
-// Verifies:
-//   1. Bundled CLI reports the expected version.
-//   2. Migrations succeed cleanly on a read-mark-pinned APFS CoW clone of live statev2.sqlite
-//      (via migrations-only `environment list --json`, zero server/workflow side effects).
-//   3. Cold-cache Copilot ACP (`acpRegistry_github_copilot`) resolves on the real Mac network
-//      and completes a bounded 1-turn prompt (`PONG`) against an isolated T3CODE_HOME.
-//   4. App bundle codesign signature remains valid after running from inside the bundle.
+// Headless pre-swap smoke gate for a signed macOS T3 Code (Beta).app candidate: checks the bundled
+// CLI version, migrations on a read-mark-pinned APFS clone of live statev2.sqlite, a bounded cold-cache
+// Copilot ACP `PONG` turn against an isolated T3CODE_HOME, and the bundle codesign signature.
 
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

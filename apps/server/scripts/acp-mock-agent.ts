@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import
 import * as NodeFS from "node:fs";
 
 import * as Effect from "effect/Effect";
@@ -176,7 +176,7 @@ if (ignoreSigterm) {
   // the SIGTERM it would handle) does nothing, so only SIGKILL, SIGINT or `_test/exit` end it.
   process.on("SIGTERM", () => {});
   process.exit = (() => undefined) as typeof process.exit;
-  // @effect-diagnostics-next-line globalTimers:off - Only keeps the process alive; no Effect runs here.
+  // oxlint-disable-next-line effecttsgo/global-timers -- Only keeps the process alive; no Effect runs here.
   setInterval(() => undefined, 60_000);
 } else {
   process.once("SIGTERM", () => {

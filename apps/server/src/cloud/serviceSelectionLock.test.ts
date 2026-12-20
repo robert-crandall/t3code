@@ -92,7 +92,7 @@ it.layer(NodeServices.layer)("service selection lock", (it) => {
       const lock = `${selectionPath}.selection-lock`;
 
       const releaseFirst = yield* Effect.promise(() => acquireServiceSelectionLock(selectionPath));
-      // @effect-diagnostics-next-line abortControllerInEffect:off -- Testing standalone AbortSignal cancellation.
+      // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Testing standalone AbortSignal cancellation.
       const controller = new AbortController();
       // Acquire runs synchronously until awaiting the default retry timer + abort listener.
       const pendingSecond = acquireServiceSelectionLock(selectionPath, {
