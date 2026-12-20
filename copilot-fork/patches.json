@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "83941219454c0ecd253c26a5498d2f7e1b6046c0",
+  "lastUpstreamMainSha": "9e5f65ec7c34509dcba67a76498145ecee47e775",
   "patches": [
     {
       "pr": 36617,
@@ -986,10 +986,9 @@
       "pr": 50434,
       "url": "https://github.com/pingdotgg/t3code/pull/50434",
       "title": "fix(acp): retain sessions while prompt calls remain open",
-      "status": "skipped",
+      "status": "merged_upstream",
       "reviewedHeadSha": "658e92cab46256837eb8c59f04242eaf3daf4482",
-      "notes": "Tracks in-flight wire session/prompt RPCs via pendingWirePrompts so early foreground settlement (e.g. Copilot ACP session.idle) keeps hasPendingBackgroundWork true until the wire prompt settles (f85f145925). Upstream merged it as 9e5f65ec7c34509dcba67a76498145ecee47e775 (2026-12-11) with pendingWirePrompts.size > 0 inside sessionHasPendingBackgroundWork and hasPendingBackgroundWork always exposed. A trial merge fails 3 fork Copilot session.idle quiescence tests in AcpRegistryAdapterV2.test.ts, so upstream integration stops at its parent 8394121945 until the owner decides how to reconcile.",
-      "skipReason": "Adding pendingWirePrompts.size > 0 directly to sessionHasPendingBackgroundWork conflates open foreground prompt RPCs with background subagent work."
+      "notes": "Integrated via upstream 9e5f65ec7c34509dcba67a76498145ecee47e775: pendingWirePrompts retains the session while a session/prompt RPC stays open and hasPendingBackgroundWork is always exposed. Fork reconciliation (owner-approved 2026-12-20): reportSessionIdle for the root session clears pendingWirePrompts, so Copilot session.idle stays authoritative quiescence and an open prompt RPC cannot pin the session past it. Agents without session idle keep upstream retention unchanged. Covered by upstream \"retains finalized ACP prompts until every wire call settles\" and the fork Copilot session.idle tests in AcpRegistryAdapterV2.test.ts."
     },
     {
       "pr": 50426,
@@ -1219,5 +1218,5 @@
       "skipReason": "Clerk-only offline sign-in recovery in CloudAuthProvider and cloudAccountService; the fork uses self-hosted GitHub OAuth. Excluded from the upstream merge, so its files keep the fork side."
     }
   ],
-  "lastAuditedAt": "2026-12-20T10:40:27Z"
+  "lastAuditedAt": "2026-12-20T23:13:59Z"
 }
