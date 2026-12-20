@@ -1474,12 +1474,15 @@ describe("AcpRegistryAdapterV2", () => {
         };
         return { new: sent("session/new"), load: sent("session/load") };
       });
-      const plainHttp = (authorization: string) => [
+      const proxyHttp = (authorization: string) => [
         {
           type: "http",
           name: "t3-code",
           url: endpoint,
-          headers: [{ name: "Authorization", value: authorization }],
+          headers: [
+            { name: "Authorization", value: authorization },
+            { name: "t3-tool-exposure", value: "deferred-proxy" },
+          ],
         },
       ];
       const http = (authorization: string) => [
@@ -1505,6 +1508,15 @@ describe("AcpRegistryAdapterV2", () => {
           ],
         },
       ];
+      const proxyStdio = (authorization: string) => [
+        {
+          ...stdio(authorization)[0]!,
+          env: [
+            ...stdio(authorization)[0]!.env,
+            { name: "T3_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" },
+          ],
+        },
+      ];
 
       assert.deepEqual(
         yield* sessionMcpServers({ agentId: "github-copilot-cli" }, { T3_ACP_MCP_HTTP: "1" }),
@@ -1518,30 +1530,19 @@ describe("AcpRegistryAdapterV2", () => {
         ),
         { new: acp, load: acp },
       );
-      const deferredProxyStdio = (authorization: string) =>
-        stdio(authorization).map((entry) => ({
-          ...entry,
-          env: [...entry.env, { name: "T3_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" }],
-        }));
       assert.deepEqual(yield* sessionMcpServers({ agentId: "github-copilot-cli" }), {
-        new: deferredProxyStdio("Bearer opened-token"),
-        load: deferredProxyStdio("Bearer rotated-token"),
+        new: proxyStdio("Bearer opened-token"),
+        load: proxyStdio("Bearer rotated-token"),
       });
       assert.deepEqual(
         yield* sessionMcpServers({ agentId: "kimi-code" }, { T3_ACP_MCP_HTTP: "1" }),
         {
-          new: plainHttp("Bearer opened-token"),
-          load: plainHttp("Bearer rotated-token"),
+          new: proxyHttp("Bearer opened-token"),
+          load: proxyHttp("Bearer rotated-token"),
         },
       );
       // Local agy / antigravity commands defer optional tools through tool_call, as the Antigravity provider does.
-      const agyStdio = stdio("Bearer opened-token");
-      const expectedAgyStdio = [
-        {
-          ...agyStdio[0],
-          env: [...agyStdio[0]!.env, { name: "T3_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" }],
-        },
-      ];
+      const expectedAgyStdio = proxyStdio("Bearer opened-token");
       assert.deepEqual(
         (yield* sessionMcpServers({ source: "local", commandPath: "agy", commandArgs: ["acp"] }))
           .new,
@@ -1560,13 +1561,14 @@ describe("AcpRegistryAdapterV2", () => {
         commandPath: "C:\\tools\\node.exe",
         commandArgs: ["agent.mjs"],
       };
+      // Non-Claude ACP Registry agents defer optional tools via deferred-proxy.
       assert.deepEqual(yield* sessionMcpServers(localAgent, { T3_ACP_MCP_HTTP: "1" }), {
-        new: plainHttp("Bearer opened-token"),
-        load: plainHttp("Bearer rotated-token"),
+        new: proxyHttp("Bearer opened-token"),
+        load: proxyHttp("Bearer rotated-token"),
       });
       assert.deepEqual(yield* sessionMcpServers(localAgent), {
-        new: stdio("Bearer opened-token"),
-        load: stdio("Bearer rotated-token"),
+        new: proxyStdio("Bearer opened-token"),
+        load: proxyStdio("Bearer rotated-token"),
       });
     }).pipe(Effect.provide(layerTest)),
   );
