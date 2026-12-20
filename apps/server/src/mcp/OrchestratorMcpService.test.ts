@@ -6055,9 +6055,12 @@ describe("OrchestratorMcpService thread lookup", () => {
     Effect.gen(function* () {
       const { read, send, wait } = yield* failuresFor([]);
       assert.equal(read.code, "thread_not_found");
-      assert.equal(read.message, `Thread ${bareId} is no longer available.`);
+      // Linked environments are always on, so the read may add the links hint but never an mcp: guess.
+      assert.isTrue(read.message.startsWith(`Thread ${bareId} is no longer available.`));
+      assert.notInclude(read.message, "mcp:");
       assert.equal(send.code, "thread_not_found");
-      assert.equal(send.message, `Thread ${bareId} was not found.`);
+      assert.isTrue(send.message.startsWith(`Thread ${bareId} was not found.`));
+      assert.notInclude(send.message, "mcp:");
       assert.equal(wait.code, "thread_not_found");
       assert.equal(wait.message, send.message);
     }),
@@ -6066,8 +6069,11 @@ describe("OrchestratorMcpService thread lookup", () => {
   it.effect("does not name an mcp: thread that was deleted", () =>
     Effect.gen(function* () {
       const { read, send, wait } = yield* failuresFor([deletedLaunched]);
-      assert.equal(read.message, `Thread ${bareId} is no longer available.`);
-      assert.equal(send.message, `Thread ${bareId} was not found.`);
+      // Linked environments are always on, so the read may add the links hint but never an mcp: guess.
+      assert.isTrue(read.message.startsWith(`Thread ${bareId} is no longer available.`));
+      assert.notInclude(read.message, "mcp:");
+      assert.isTrue(send.message.startsWith(`Thread ${bareId} was not found.`));
+      assert.notInclude(send.message, "mcp:");
       assert.equal(wait.message, send.message);
     }),
   );
