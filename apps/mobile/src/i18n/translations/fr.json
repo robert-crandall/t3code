@@ -2658,6 +2658,7 @@
     ["max"],
     ", ou laissez vide."
   ],
+  "b67e730f6c34ace2": "Cet environnement utilise une ancienne version de T3 Code. Mettez à jour T3 Code pour planifier une tâche cron ou choisissez une autre planification.",
   "5e234c337a1af33b": "Une fois n’est pas disponible ici",
   "68c10cbbb0399ed2": [
     "Cet environnement exécute une ancienne version de ",
@@ -2703,6 +2704,7 @@
   "9f0a7987478b5887": "Planification",
   "686852c3d9caee81": "L’heure suit le fuseau horaire de l’environnement, qui peut différer de celui de votre téléphone.",
   "f2fa64d0e10aef83": "Heure",
+  "08336f8433289149": "Expression cron",
   "65acb2ad23d2a8eb": "Date",
   "c5e83111413c49b7": "Minutes entre les exécutions",
   "8c5341faff9a2780": "Les intervalles doivent être d’au moins 1 minute. Modifiez cet intervalle avant d’enregistrer.",

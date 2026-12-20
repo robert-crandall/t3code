@@ -2641,6 +2641,7 @@
   "a24d19fb446705f6": "Nenhum modelo disponível",
   "cc10e21581cfcf1b": "Limite de idade inválido",
   "7e3fe38a53ce718a": ["Informe minutos inteiros de 1 a ", ["max"], " ou deixe em branco."],
+  "b67e730f6c34ace2": "Este ambiente usa uma versão anterior do T3 Code. Atualize o T3 Code para agendar uma tarefa cron ou escolha outro agendamento.",
   "5e234c337a1af33b": "\"Uma vez\" não está disponível aqui",
   "68c10cbbb0399ed2": [
     "Este ambiente roda uma versão antiga do ",
@@ -2686,6 +2687,7 @@
   "9f0a7987478b5887": "Agendamento",
   "686852c3d9caee81": "O horário usa o fuso horário do ambiente, que pode ser diferente do seu celular.",
   "f2fa64d0e10aef83": "Hora",
+  "08336f8433289149": "Expressão cron",
   "65acb2ad23d2a8eb": "Data",
   "c5e83111413c49b7": "Minutos entre execuções",
   "8c5341faff9a2780": "Os intervalos devem ser de pelo menos 1 minuto. Atualize este intervalo antes de salvar.",

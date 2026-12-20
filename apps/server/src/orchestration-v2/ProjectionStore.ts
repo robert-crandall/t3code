@@ -6590,14 +6590,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               INDEXED BY sqlite_autoindex_orchestration_v2_projection_nodes_1
               WHERE thread_id = ${threadId} AND node_id IN (SELECT json_extract(payload_json, '$.rootNodeId') FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId} AND run_id = ${runId}) ORDER BY node_id ASC
             `.pipe(Effect.flatMap(decodeRows(decodeNodePayload, threadId)));
-            // Only completed provider-native subagents and active ones on this same run are routed,
-            // and routing only needs their IDs. Keep the two arms in UNION ALL so SQLite uses
-            // orchestration_v2_projection_subagents_routable_idx for the completed arm.
             const routableSubagents = yield* sql`
               SELECT "childThreadId", "providerThreadId"
               FROM (
                 SELECT subagent_id, child_thread_id AS "childThreadId", provider_thread_id AS "providerThreadId"
                 FROM orchestration_v2_projection_subagents
+                -- Keep origin and status literal to match the partial index in 100_TurnStartReadIndexes.
+                INDEXED BY orchestration_v2_projection_subagents_routable_idx
                 WHERE thread_id = ${threadId} AND origin = 'provider_native' AND status = 'completed'
                 UNION ALL
                 SELECT subagent_id, child_thread_id AS "childThreadId", provider_thread_id AS "providerThreadId"

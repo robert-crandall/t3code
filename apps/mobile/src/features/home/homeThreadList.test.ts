@@ -259,5 +259,17 @@ describe("home project scopes", () => {
         projectGroupingMode: "repository",
       }),
     ).toBe(scopes[0]);
+    expect(
+      resolveHomeProjectFilterScope(scopes, projects, {
+        selectedProjectKey: "environment-remote:/home/dev/repos/github",
+        projectGroupingMode: "repository",
+      }),
+    ).toBeNull();
+    expect(
+      resolveHomeProjectFilterScope([{ ...scopes[0]!, archived: true }], projects, {
+        selectedProjectKey: "environment-local:/Users/dev/repos/github",
+        projectGroupingMode: "repository",
+      }),
+    ).toBeNull();
   });
 });

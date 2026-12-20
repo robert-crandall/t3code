@@ -220,19 +220,12 @@ function startWithMissingWorktree(
             projectionReadCount += 1;
             return Effect.succeed(projection);
           },
-          getTurnStartContext: () => {
+          getTurnStartContext: (requestedThreadId, requestedRunId) => {
+            expect([requestedThreadId, requestedRunId]).toEqual([threadId, runId]);
             projectionReadCount += 1;
             return Effect.succeed({
               ...projection,
-              routableSubagents: (projection.subagents ?? [])
-                .filter(
-                  (subagent) =>
-                    subagent.origin === "provider_native" && subagent.status === "completed",
-                )
-                .map(({ childThreadId, providerThreadId }) => ({
-                  childThreadId,
-                  providerThreadId,
-                })),
+              routableSubagents: [],
               hasConversation: projection.messages.some(
                 (m) =>
                   m.role === "user" &&
@@ -525,6 +518,7 @@ it.each([
 });
 
 function makeLocalCommandHarness(input: {
+  readonly routableSubagents?: ReadonlyArray<ProjectionStore.ProjectionRoutableSubagent>;
   readonly text: string;
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
@@ -1371,23 +1365,20 @@ function makeLocalCommandHarness(input: {
           updatedAt: handoff.createdAt,
         }),
   );
-  const getTurnStartContext = vi.fn(() =>
-    Effect.succeed({
-      ...projection,
-      routableSubagents: (projection.subagents ?? [])
-        .filter(
-          (subagent) => subagent.origin === "provider_native" && subagent.status === "completed",
-        )
-        .map(({ childThreadId, providerThreadId }) => ({
-          childThreadId,
-          providerThreadId,
-        })),
-      hasConversation: projection.messages.some(
-        (m) =>
-          m.role === "user" &&
-          (m.text.trim().toLowerCase() !== "/compact" || m.attachments.length > 0),
-      ),
-    }),
+  const getTurnStartContext = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getTurnStartContext"]>(
+    (requestedThreadId, requestedRunId) =>
+      Effect.succeed({
+        ...projection,
+        routableSubagents:
+          requestedThreadId === threadId && requestedRunId === runId
+            ? (input.routableSubagents ?? [])
+            : [],
+        hasConversation: projection.messages.some(
+          (m) =>
+            m.role === "user" &&
+            (m.text.trim().toLowerCase() !== "/compact" || m.attachments.length > 0),
+        ),
+      }),
   );
   const getInheritedBackgroundTurnItems = vi.fn<
     ProjectionStore.ProjectionStoreV2Shape["getInheritedBackgroundTurnItems"]
@@ -2395,35 +2386,14 @@ effectIt.effect("leaves delegated children to their own runs when the parent sta
   Effect.gen(function* () {
     const harness = makeLocalCommandHarness({
       text: "Continue",
+      routableSubagents: [
+        {
+          childThreadId: ThreadId.make("thread:provider_native"),
+          providerThreadId: ProviderThreadId.make("provider-thread:provider_native"),
+        },
+      ],
       previousTurn: { runStatus: "completed", turnStatus: "completed" },
     });
-    const projection = harness.projection();
-    const completedChild = (origin: "provider_native" | "app_owned") => ({
-      id: NodeId.make(`node:${origin}`),
-      threadId: projection.thread.id,
-      runId: projection.runs[0]!.id,
-      parentNodeId: NodeId.make(`node:${origin}:parent`),
-      origin,
-      createdBy: "agent" as const,
-      driver: ProviderDriverKind.make("codex"),
-      providerInstanceId: ProviderInstanceId.make("codex"),
-      providerThreadId: ProviderThreadId.make(`provider-thread:${origin}`),
-      childThreadId: ThreadId.make(`thread:${origin}`),
-      nativeTaskRef: null,
-      prompt: "work",
-      title: null,
-      model: null,
-      status: "completed" as const,
-      result: "done",
-      startedAt: null,
-      completedAt: null,
-      updatedAt: projection.updatedAt,
-    });
-    harness.setProjection({
-      ...projection,
-      subagents: [completedChild("provider_native"), completedChild("app_owned")],
-    });
-
     yield* harness.start;
 
     // A delegated child thread has its own run on the shared session; a parent run that also
@@ -2441,45 +2411,14 @@ effectIt.effect(
     Effect.gen(function* () {
       const harness = makeLocalCommandHarness({
         text: "Steer",
+        routableSubagents: [
+          {
+            childThreadId: ThreadId.make("thread:same-run"),
+            providerThreadId: ProviderThreadId.make("provider-thread:same-run"),
+          },
+        ],
         previousTurn: { runStatus: "completed", turnStatus: "completed" },
       });
-      const projection = harness.projection();
-      const startingRun = projection.runs.at(-1)!;
-      const child = (
-        idSuffix: string,
-        childRunId: RunId,
-        status: "running" | "interrupted" | "failed",
-      ) => ({
-        id: NodeId.make(`node:${idSuffix}`),
-        threadId: projection.thread.id,
-        runId: childRunId,
-        parentNodeId: NodeId.make(`node:${idSuffix}:parent`),
-        origin: "provider_native" as const,
-        createdBy: "agent" as const,
-        driver: ProviderDriverKind.make("acpRegistry"),
-        providerInstanceId: ProviderInstanceId.make("acpRegistry"),
-        providerThreadId: ProviderThreadId.make(`provider-thread:${idSuffix}`),
-        childThreadId: ThreadId.make(`thread:${idSuffix}`),
-        nativeTaskRef: null,
-        prompt: "work",
-        title: null,
-        model: null,
-        status,
-        result: null,
-        startedAt: null,
-        completedAt: null,
-        updatedAt: projection.updatedAt,
-      });
-      harness.setProjection({
-        ...projection,
-        subagents: [
-          child("same-run", startingRun.id, "running"),
-          child("same-run-interrupted", startingRun.id, "interrupted"),
-          child("same-run-failed", startingRun.id, "failed"),
-          child("other-run", RunId.make("run:other"), "running"),
-        ],
-      });
-
       yield* harness.start;
 
       expect(harness.startRootRun.mock.calls[0]?.[0]).toMatchObject({

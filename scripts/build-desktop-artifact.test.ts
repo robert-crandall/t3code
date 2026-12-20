@@ -47,6 +47,7 @@ import {
   ancestorNodeModulesPaths,
   copyDirectoryPreservingSymlinks,
   LinuxBrowserSecretHostError,
+  LINUX_REQUIRED_RESOURCE_EXECUTABLES,
   LinuxPackagedAppMissingError,
   MacPackagedAppMissingError,
   stageBrowserSecret,
@@ -241,8 +242,18 @@ const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function
   yield* Effect.promise(() =>
     createPackageWithOptions(sourceDir, path.join(resourcesDir, "app.asar"), {}),
   );
-  return { stageDistDir } as const;
+  return { stageDistDir, resourcesDir } as const;
 });
+
+const elfHeader = (machine: number) => {
+  const header = new Uint8Array(64);
+  header.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
+  header[16] = 3;
+  header[18] = machine & 0xff;
+  header[19] = machine >> 8;
+  return header;
+};
+const ELF_MACHINE_AARCH64 = 0xb7;
 
 it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   it.effect("rejects overlapping builds from another process until restoration finishes", () =>
@@ -1578,9 +1589,15 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           resourcesPath: "linux-arm64-unpacked/resources",
           serverEntrySource: 'import "t3code-deliberately-missing-package";\n',
         });
+        const path = yield* Path.Path;
+        for (const helper of LINUX_REQUIRED_RESOURCE_EXECUTABLES) {
+          const executable = path.join(fixture.resourcesDir, helper);
+          yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
+          yield* fs.writeFile(executable, elfHeader(ELF_MACHINE_AARCH64));
+        }
         const error = yield* validateLinuxPackagedPayload({
           stageDistDir: fixture.stageDistDir,
-        }).pipe(Effect.flip);
+        }).pipe(Effect.provideService(HostProcess.Architecture, "arm64"), Effect.flip);
         assert.instanceOf(error, BundleNotSelfContainedError);
         assert.include(error.output, "t3code-deliberately-missing-package");
 

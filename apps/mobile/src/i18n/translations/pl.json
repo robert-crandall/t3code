@@ -2739,6 +2739,7 @@
   "a24d19fb446705f6": "Brak dostępnych modeli",
   "cc10e21581cfcf1b": "Nieprawidłowy limit wieku",
   "7e3fe38a53ce718a": ["Wprowadź pełne minuty od 1 do ", ["max"], " albo zostaw puste."],
+  "b67e730f6c34ace2": "W tym środowisku działa starsza wersja T3 Code. Zaktualizuj T3 Code, aby zaplanować zadanie cron, lub wybierz inny harmonogram.",
   "5e234c337a1af33b": "Jednorazowo nie jest tu dostępne",
   "68c10cbbb0399ed2": [
     "To środowisko uruchamia starszy ",
@@ -2784,6 +2785,7 @@
   "9f0a7987478b5887": "Harmonogram",
   "686852c3d9caee81": "Czas używa strefy czasowej środowiska, która może różnić się od strefy Twojego telefonu.",
   "f2fa64d0e10aef83": "Czas",
+  "08336f8433289149": "Wyrażenie cron",
   "65acb2ad23d2a8eb": "Data",
   "c5e83111413c49b7": "Minuty między uruchomieniami",
   "8c5341faff9a2780": "Interwały muszą wynosić co najmniej 1 minutę. Zaktualizuj ten interwał przed zapisaniem.",

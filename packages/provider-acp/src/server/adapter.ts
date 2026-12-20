@@ -766,6 +766,7 @@ export interface AcpAdapterV2Flavor {
   ) => AcpSubagentSessionEvent | undefined;
   /** Native subagents run inside the agent process, so they end when its runtime does. */
   readonly subagentsOwnedByRuntime?: boolean;
+  readonly recycleStalledBackgroundWork?: true;
   readonly extractSubagentUpdate?: (
     toolCall: AcpToolCallState,
   ) => AcpAdapterV2SubagentUpdate | undefined;
@@ -12886,6 +12887,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           canResumeAfterRestart: canLoadSession || canResumeSession,
           ...(flavor.subagentsOwnedByRuntime === true
             ? { backgroundTasksEndWithProcess: true as const }
+            : {}),
+          ...(flavor.recycleStalledBackgroundWork === true
+            ? { recycleStalledBackgroundWork: true as const }
             : {}),
           events: Stream.fromEffectRepeat(Queue.take(events)),
           readInstructionInvalidations: Ref.get(providerThreadByNativeSessionId).pipe(

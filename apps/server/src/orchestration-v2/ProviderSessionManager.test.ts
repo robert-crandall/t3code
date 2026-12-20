@@ -48,6 +48,7 @@ import { HttpServer } from "effect/http";
 
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -526,6 +527,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly backgroundTasksEndWithProcess?: boolean;
+    readonly recycleStalledBackgroundWork?: true;
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     readonly interruptTurn?: Effect.Effect<void>;
@@ -650,6 +652,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           ...(options.backgroundTasksEndWithProcess === false
             ? {}
             : { backgroundTasksEndWithProcess: true as const }),
+          ...(options.recycleStalledBackgroundWork
+            ? { recycleStalledBackgroundWork: true as const }
+            : {}),
           ...(options.hasPendingBackgroundWork === undefined
             ? {}
             : { hasPendingBackgroundWork: options.hasPendingBackgroundWork }),
@@ -707,6 +712,7 @@ function layerTest(input: {
   readonly state: Ref.Ref<TestProviderRuntimeState>;
   readonly idleTimeoutMs?: number;
   readonly maxIdlePinMs?: number;
+  readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
   readonly failEventStream?: boolean;
   readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
   readonly capabilities?: OrchestrationV2ProviderCapabilities;
@@ -731,9 +737,11 @@ function layerTest(input: {
     readonly armed: Ref.Ref<boolean>;
     readonly paused: Deferred.Deferred<void>;
   };
+  readonly beforePendingRequestRead?: Effect.Effect<void>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly backgroundTasksEndWithProcess?: boolean;
+  readonly recycleStalledBackgroundWork?: true;
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly interruptTurn?: Effect.Effect<void>;
@@ -787,6 +795,9 @@ function layerTest(input: {
       ...(input.startupPhase === undefined ? {} : { startupPhase: input.startupPhase }),
       ...(input.mcpConfigs === undefined ? {} : { mcpConfigs: input.mcpConfigs }),
       ...(input.beforeOpen === undefined ? {} : { beforeOpen: input.beforeOpen }),
+      ...(input.recycleStalledBackgroundWork
+        ? { recycleStalledBackgroundWork: true as const }
+        : {}),
       ...(input.hasPendingBackgroundWork === undefined
         ? {}
         : { hasPendingBackgroundWork: input.hasPendingBackgroundWork }),
@@ -854,6 +865,17 @@ function layerTest(input: {
       ...(input.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: input.idleTimeoutMs }),
       ...(input.maxIdlePinMs === undefined ? {} : { maxIdlePinMs: input.maxIdlePinMs }),
     }).pipe(
+      Layer.updateService(ProjectionStore.ProjectionStoreV2, (store) => {
+        const beforeRead = input.beforePendingRequestRead;
+        if (beforeRead === undefined) return store;
+        return {
+          ...store,
+          getThreadRecords: (threadId, fields, filter) =>
+            (filter?.runtimeRequestStatuses ? beforeRead : Effect.void).pipe(
+              Effect.andThen(store.getThreadRecords(threadId, fields, filter)),
+            ),
+        };
+      }),
       Layer.provide(
         Layer.mergeAll(
           layerRegistry.pipe(Layer.provideMerge(McpProviderSessions.layer)),
@@ -868,6 +890,7 @@ function layerTest(input: {
           input.installationGateLayer ?? ProviderInstallationGate.layer,
           ThreadCommandExecutor.layer,
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
+          ...(input.portDiscoveryLayer === undefined ? [] : [input.portDiscoveryLayer]),
           ...(input.projectServiceLayer === undefined ? [] : [input.projectServiceLayer]),
         ),
       ),
@@ -7210,6 +7233,195 @@ it.effect("ProviderSessionManagerV2 gives a delegated child its project's device
 );
 
 it.effect(
+  "ProviderSessionManagerV2 keeps silent process-bound background work past the pin cap",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const pending = yield* Ref.make(true);
+      const probes = yield* Queue.unbounded<boolean>();
+      const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = yield* idAllocator.allocate.thread({
+          fixtureName: "provider-session-manager-process-bound-pin",
+          projectId: yield* idAllocator.allocate.project({
+            fixtureName: "provider-session-manager-process-bound-pin",
+          }),
+        });
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        // Each idle check probes once; a release ends the event stream instead.
+        const nextIdleCheck = TestClock.adjust("1 minute").pipe(
+          Effect.andThen(
+            Effect.raceFirst(
+              Queue.take(probes).pipe(Effect.as("probed" as const)),
+              Queue.take(eventStreamsEnded).pipe(Effect.as("released" as const)),
+            ),
+          ),
+        );
+
+        for (let minute = 0; minute < 5 * 60; minute += 1) {
+          assert.equal(yield* nextIdleCheck, "probed");
+        }
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+        yield* Ref.set(pending, false);
+        assert.equal(yield* nextIdleCheck, "probed");
+        assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            backgroundTasksEndWithProcess: true,
+            hasPendingBackgroundWork: Ref.get(pending).pipe(
+              Effect.tap((value) => Queue.offer(probes, value)),
+            ),
+            eventStreamsEnded,
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 keeps the session live when progress interrupts the final idle check",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const probed = yield* Deferred.make<void>();
+      const checking = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const { providerSessionId, providerThreads } = yield* openSessionWithBackgroundCommand(
+          "progress-during-idle-release",
+        );
+        const runtime = Option.getOrThrow(yield* manager.get(providerSessionId));
+        const subscription = yield* runtime.subscribeEvents!;
+
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(checking);
+        yield* Queue.offer((yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!, {
+          type: "provider_thread.updated",
+          driver: CODEX_DRIVER,
+          providerThread: providerThreads[0]!,
+        });
+        // Let the event pump request interruption while the final read is blocked.
+        yield* TestClock.adjust(0);
+        yield* Deferred.succeed(resume, undefined);
+        yield* subscription.events.pipe(Stream.runHead);
+
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        yield* TestClock.adjust("1 second");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            maxIdlePinMs: 0,
+            recycleStalledBackgroundWork: true,
+            hasPendingBackgroundWork: Deferred.succeed(probed, undefined).pipe(Effect.as(true)),
+            beforePendingRequestRead: Effect.gen(function* () {
+              if (!(yield* Deferred.isDone(probed))) return;
+              yield* Deferred.succeed(checking, undefined);
+              yield* Deferred.await(resume);
+            }),
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 resets the stall cap on progress and protects listening servers during recycling",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const listening = yield* Ref.make(false);
+      const threadId = ThreadId.make("thread-stall-listener");
+      const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const subscription = yield* runtime.subscribeEvents!;
+        yield* TestClock.adjust("3 seconds");
+        yield* Queue.offer((yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!, {
+          type: "provider_thread.updated",
+          driver: CODEX_DRIVER,
+          providerThread: makeProviderThread({
+            idAllocator,
+            threadId,
+            providerSessionId,
+            now: yield* DateTime.now,
+          }),
+        });
+        yield* subscription.events.pipe(Stream.runHead);
+        yield* TestClock.adjust("2 seconds");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+
+        yield* Ref.set(listening, true);
+        yield* TestClock.adjust("5 seconds");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        yield* Ref.set(listening, false);
+        yield* TestClock.adjust("1 second");
+        assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            maxIdlePinMs: 3_000,
+            recycleStalledBackgroundWork: true,
+            hasPendingBackgroundWork: Effect.succeed(true),
+            eventStreamsEnded,
+            portDiscoveryLayer: Layer.mock(PortScanner.PortDiscovery)({
+              trackAgent: () => () => undefined,
+              hasAgentServerForThreads: (ids) =>
+                Ref.get(listening).pipe(Effect.map((active) => active && ids.has(threadId))),
+            }),
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
+it.effect(
   "ProviderSessionManagerV2 interrupts runtime-owned native subagents and queues background_stall wake on idle pin expiry even with an empty task roster",
   () =>
     Effect.gen(function* () {
@@ -7405,6 +7617,7 @@ it.effect(
             state,
             idleTimeoutMs: 1_000,
             maxIdlePinMs: 3_000,
+            recycleStalledBackgroundWork: true,
             hasPendingBackgroundWork: Effect.succeed(true),
             backgroundTasksEndWithProcess: true,
           }),
@@ -7461,6 +7674,7 @@ it.effect(
             state,
             idleTimeoutMs: 1_000,
             maxIdlePinMs: 3_000,
+            recycleStalledBackgroundWork: true,
             hasPendingBackgroundWork: Effect.succeed(true),
           }),
         ),
@@ -7562,6 +7776,7 @@ it.effect(
             state,
             idleTimeoutMs: 1_000,
             maxIdlePinMs: 3_000,
+            recycleStalledBackgroundWork: true,
             hasPendingBackgroundWork: Effect.succeed(true),
             backgroundTasksEndWithProcess: true,
           }),
@@ -7738,6 +7953,7 @@ it.effect(
             state,
             idleTimeoutMs: 1_000,
             maxIdlePinMs: 3_000,
+            recycleStalledBackgroundWork: true,
             hasPendingBackgroundWork: Effect.succeed(true),
           }),
         ),
@@ -7828,6 +8044,7 @@ it.effect(
             state,
             idleTimeoutMs: 1_000,
             maxIdlePinMs: 3_000,
+            recycleStalledBackgroundWork: true,
             hasPendingBackgroundWork: Effect.gen(function* () {
               if (!probedOnce) {
                 probedOnce = true;

@@ -1974,6 +1974,7 @@ describe("AcpRegistryAdapterV2", () => {
         gate,
       );
       yield* session.runtime.startTurn(session.turnInput(1));
+      assert.isUndefined(session.runtime.recycleStalledBackgroundWork);
       const beforeAcceptance = yield* session.throughMarker("before acceptance");
       assert.isFalse(beforeAcceptance.some((event) => event.type === "turn.terminal"));
       gate.release("accepted");
@@ -4441,6 +4442,7 @@ describe("AcpRegistryAdapterV2", () => {
         assert.isDefined(attempt1Turn);
         assert.isDefined(launchedSubagent);
         assert.isTrue(session.runtime.backgroundTasksEndWithProcess);
+        assert.isTrue(session.runtime.recycleStalledBackgroundWork);
         assert.isTrue(
           yield* session.runtime.hasPendingBackgroundWorkForThread!(attempt1.providerThread, {
             includeSubagents: true,
