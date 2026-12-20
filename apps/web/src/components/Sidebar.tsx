@@ -2293,7 +2293,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const group = outline.group.id;
         return [
           ...(outline.members[0] === thread
-            ? [{ kind: "group" as const, key: outline.id, section, group }]
+            ? [
+                {
+                  kind: "group" as const,
+                  key: outline.id,
+                  section,
+                  group,
+                  ...(outline.collapsed ? { collapsed: true as const } : {}),
+                },
+              ]
             : []),
           {
             kind: "thread",
@@ -2348,7 +2356,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           item.key +
           (item.kind === "thread" && item.group
             ? ":" + item.group + (item.hidden ? ":hidden" : "")
-            : ""),
+            : item.kind === "group" && item.collapsed
+              ? ":collapsed"
+              : ""),
     )
     .join("\n");
   const [sidebarListItemsState, setSidebarListItems] = useState(sidebarListItemsFresh);
