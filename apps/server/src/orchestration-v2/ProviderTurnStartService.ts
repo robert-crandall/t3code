@@ -2215,6 +2215,18 @@ export const layer: Layer.Layer<
             (handoff) =>
               handoff.delivery?.nativeThreadId === providerThread.nativeThreadRef?.nativeId,
           );
+        // The failed start that this run retries can leave the thread loaded, and then no load
+        // tells the provider which run its restart load is for.
+        if (
+          run.restartContinuationOfRunId !== undefined &&
+          session.retryRestartLoad !== undefined
+        ) {
+          yield* session.retryRestartLoad({
+            providerThread,
+            runId: run.restartContinuationOfRunId,
+            retryRunId: run.id,
+          });
+        }
         const resumed = yield* Effect.result(
           uncertainDelivery ||
             (nativeSessionLacksKeptTurns && !nativeSessionUnprompted) ||
@@ -2238,6 +2250,9 @@ export const layer: Layer.Layer<
                 modelSelection: run.modelSelection,
                 runtimePolicy: resolvedRuntimePolicy,
                 importedNativeSession,
+                ...(run.restartContinuationOfRunId === undefined
+                  ? {}
+                  : { restartContinuationRunId: run.id }),
               }),
         );
         if (resumed._tag === "Success" && nativeSessionLacksKeptTurns) {
