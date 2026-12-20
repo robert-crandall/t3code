@@ -69,6 +69,18 @@ vi.mock(import("../state/threads"), async (original) => {
     },
   };
 });
+vi.mock(import("../state/projects"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    environmentProjects: {
+      ...actual.environmentProjects,
+      get projectsAtom() {
+        return projectsAtom as never;
+      },
+    },
+  };
+});
 vi.mock(import("../hooks/useSettings"), async (original) => ({
   ...(await original()),
   subscribeClientSettings: ((listener: () => void) => {
@@ -79,6 +91,8 @@ vi.mock(import("../hooks/useSettings"), async (original) => ({
     notificationMode: state.mode,
     inAppNotificationsEnabled: state.inApp,
     sideThreadOpenTarget: "panel",
+    sidebarProjectGroupingMode: "repository",
+    sidebarProjectGroupingOverrides: {},
   })) as never,
 }));
 vi.mock(import("../threadNotifications"), async (original) => ({
@@ -88,6 +102,7 @@ vi.mock(import("../threadNotifications"), async (original) => ({
   setNotificationBadge: state.badge,
 }));
 
+import { useUiStateStore } from "../uiStateStore";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
 let registry: AtomRegistry.AtomRegistry;
@@ -95,6 +110,19 @@ const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
 const noRequestsAtom = Atom.make(new Map());
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
+const projectsAtom = Atom.make(
+  ["project", "other"].map((id) => ({
+    id,
+    environmentId: "one",
+    title: id,
+    workspaceRoot: `/repo/${id}`,
+    repositoryIdentity: null,
+    defaultModelSelection: null,
+    createdAt: "2026-09-13T07:00:00.000Z",
+    updatedAt: "2026-09-13T07:00:00.000Z",
+    scripts: [],
+  })),
+);
 state.shells = { set: (id, value) => registry.set(shellAtom(id), value) };
 
 class TestNotification extends EventTarget {
@@ -215,6 +243,8 @@ function setup() {
   state.mode = "notifications";
   state.inApp = false;
   state.settingsListeners.clear();
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
+  stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
   registry.set(environmentIdsAtom, ["one", "two"]);
   state.shells.set("one", shell());
   state.shells.set("two", shell());
@@ -587,4 +617,44 @@ it("suppresses a delayed background-wake side-chat completion if the parent is s
   });
   vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
   expect(TestNotification.sent).toHaveLength(0);
+});
+
+it("follows this tab's project filter without replaying suppressed alerts", async () => {
+  await using app = setup();
+  app.start();
+  const completed = (turnId: string, completedAt: string) =>
+    shell({ latestTurn: { turnId, state: "completed", completedAt } });
+  const titles = () => TestNotification.sent.map(({ title }) => title);
+
+  useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
+  state.shells.set("one", completed("turn", "2026-09-13T07:00:01.000Z"));
+  expect(titles()).toEqual([]);
+  expect(state.sound).not.toHaveBeenCalled();
+
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
+  expect(titles()).toEqual([]);
+
+  state.shells.set(
+    "one",
+    shell({ latestTurn: { turnId: "next", state: "running", completedAt: null } }),
+  );
+  state.shells.set("one", completed("next", "2026-09-13T07:00:05.000Z"));
+  expect(titles()).toEqual(["Thread completed"]);
+
+  useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
+  expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+});
+
+it("notifies like the sidebar when the filtered project has not loaded", async () => {
+  await using app = setup();
+  useUiStateStore.setState({ sidebarProjectScopeKeys: ["offline:/repo/elsewhere"] });
+  app.start();
+  state.shells.set(
+    "one",
+    shell({
+      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
+    }),
+  );
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
 });
