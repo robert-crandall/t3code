@@ -1340,7 +1340,8 @@ it.effect("a run interrupted right after it reserves the task does not block the
       // The reservation is the first Set.add of the task id; interrupt the run right there.
       const add = Set.prototype.add;
       let interrupted = false;
-      const first = yield* Effect.gen(function* () {
+      let first: Exit.Exit<unknown, unknown>;
+      {
         using _reserve = vi.spyOn(Set.prototype, "add").mockImplementation(function (
           this: Set<unknown>,
           value: unknown,
@@ -1352,10 +1353,10 @@ it.effect("a run interrupted right after it reserves the task does not block the
           }
           return result;
         });
-        return yield* service
+        first = yield* service
           .runNow({ id: task.id })
           .pipe(Effect.forkChild, Effect.flatMap(Fiber.await));
-      });
+      }
       assert.isTrue(interrupted);
       assert.isTrue(Exit.hasInterrupts(first));
 

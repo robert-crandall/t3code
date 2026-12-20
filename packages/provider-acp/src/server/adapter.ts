@@ -10322,26 +10322,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const initialStart = yield* Effect.result(
           startAcpRuntime(input.threadId, input.initialNativeThreadId),
         );
-        const started = Result.isSuccess(initialStart)
-          ? initialStart.success
-          : yield* Effect.gen(function* () {
-              const failedMethod =
-                "method" in initialStart.failure ? initialStart.failure.method : undefined;
-              if (
-                input.initialNativeThreadId === undefined ||
-                (failedMethod !== "session/load" && failedMethod !== "session/resume")
-              ) {
-                return yield* initialStart.failure;
-              }
-              yield* Ref.set(initialSessionActivationFailure, {
-                sessionId: input.initialNativeThreadId,
-                error: initialStart.failure,
-              });
-              itemIdentityVersion = 2;
-              yield* Ref.set(runtimeRestartRequired, false);
-              prepareClaimableTerminalEnvironment(yield* readMcpContext(input.threadId));
-              return yield* startAcpRuntime(input.threadId);
-            });
+        let started;
+        if (Result.isSuccess(initialStart)) {
+          started = initialStart.success;
+        } else {
+          const failedMethod =
+            "method" in initialStart.failure ? initialStart.failure.method : undefined;
+          if (
+            input.initialNativeThreadId === undefined ||
+            (failedMethod !== "session/load" && failedMethod !== "session/resume")
+          ) {
+            return yield* initialStart.failure;
+          }
+          yield* Ref.set(initialSessionActivationFailure, {
+            sessionId: input.initialNativeThreadId,
+            error: initialStart.failure,
+          });
+          itemIdentityVersion = 2;
+          yield* Ref.set(runtimeRestartRequired, false);
+          prepareClaimableTerminalEnvironment(yield* readMcpContext(input.threadId));
+          started = yield* startAcpRuntime(input.threadId);
+        }
         yield* Ref.set(activeSessionId, started.sessionId);
         yield* Ref.set(
           resumedSessionAwaitingFirstPrompt,

@@ -130,11 +130,12 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
     );
     const executable = yield* installation.acquire().pipe(
       Effect.mapError(
-        () =>
+        (cause) =>
           new ProviderSetupError({
             instanceId: options.instanceId,
             operation: "install",
             detail: "Set up managed Codex before starting a session.",
+            cause,
           }),
       ),
     );
@@ -161,11 +162,12 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
     );
     yield* fs.makeDirectory(homePath, { recursive: true }).pipe(
       Effect.mapError(
-        () =>
+        (cause) =>
           new ProviderSetupError({
             instanceId: options.instanceId,
             operation: "runtime",
             detail: "Could not prepare the managed Codex runtime.",
+            cause,
           }),
       ),
     );
