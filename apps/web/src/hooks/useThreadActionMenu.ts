@@ -162,7 +162,6 @@ export function useThreadActionMenu(input: {
       canRename: onStartRename !== undefined,
       ...(groups ? { grouped: !!thread.group, groups } : {}),
       branch: thread.branch ?? null,
-      projectFilter: null,
       isPinned: thread.pinnedAt != null,
       isBackground: hasAnyThreadTag(thread.tags, backgroundThreadTags),
       canToggleBackground:
