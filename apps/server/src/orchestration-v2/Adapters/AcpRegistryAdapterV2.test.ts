@@ -116,14 +116,12 @@ const layerInjectedRuntimeCatalog = Layer.mock(AcpRegistrySupport.AcpRegistryCat
 });
 
 const layerTest = Layer.mergeAll(
-  NodeServices.layer,
-  NodeCrypto.layer,
   IdAllocator.layer,
   McpProviderSessions.layer,
   layerHost,
   layerRegistry,
   ServerSettings.layerTest(),
-);
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 const CLAUDE_ROOT_SESSION = "claude-session";
 
@@ -6579,11 +6577,13 @@ describe("AcpRegistryAdapterV2", () => {
 
       yield* session.runtime.startTurn(session.turnInput(2));
       const turn2 = yield* session.throughMarker("turn 2 failed");
-      assert.isTrue(
-        turn2.some((event) => event.type === "turn.terminal" && event.status === "failed"),
-      );
-
       const afterFail = yield* session.throughMarker("child finished");
+      // The prompt error settles turn 2 asynchronously, so its terminal can trail the marker.
+      assert.isTrue(
+        [...turn2, ...afterFail].some(
+          (event) => event.type === "turn.terminal" && event.status === "failed",
+        ),
+      );
       assert.isTrue(
         afterFail.some(
           (event) =>

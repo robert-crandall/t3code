@@ -21,6 +21,7 @@ import { useThreadSearchHistory } from "./useThreadSearchHistory";
 import { resolveMobileBackgroundTagSettings } from "../../persistence/mobile-preferences";
 import { useProjects } from "../../state/entities";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { threadListEnvironmentsAtom } from "../../state/presentation";
 import {
   searchThreadShellsAtom,
   steadyBackgroundHiddenThreadKeysAtom,
@@ -147,7 +148,11 @@ export function HomeRouteScreen() {
   const pendingTasks = usePendingNewTasks();
   const { openPendingTask, confirmDeletePendingTask } =
     usePendingTaskListActions(selectThreadRoute);
-  const environments = homeListFilterEnvironments(workspaceEnvironments);
+  const machines = useAtomValue(
+    threadListEnvironmentsAtom,
+    (state) => state.machineByEnvironmentId,
+  );
+  const environments = homeListFilterEnvironments(workspaceEnvironments, machines);
   const availableEnvironmentIds = useMemo(
     () => new Set(environments.map((environment) => environment.environmentId)),
     [environments],

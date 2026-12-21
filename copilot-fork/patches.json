@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "9e5f65ec7c34509dcba67a76498145ecee47e775",
+  "lastUpstreamMainSha": "1809b8df0fe610650b83535991cdde421c1ef875",
   "patches": [
     {
       "pr": 36617,

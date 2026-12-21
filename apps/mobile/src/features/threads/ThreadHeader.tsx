@@ -37,8 +37,6 @@ export function ThreadHeader(props: {
   readonly onOpenFilesInspector: () => void;
   readonly onPromoteSideChat?: () => void;
   readonly promotingSideChat?: boolean;
-  readonly hasSubagents?: boolean;
-  readonly onOpenAgentsInspector?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -52,7 +50,6 @@ export function ThreadHeader(props: {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
-  const agentsVisible = props.inspectorMode === "agents" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
   if (props.onPromoteSideChat) {
     actions.push({
@@ -61,15 +58,6 @@ export function ThreadHeader(props: {
       loading: props.promotingSideChat,
       disabled: props.promotingSideChat,
       onPress: props.onPromoteSideChat,
-    });
-  }
-  if (props.hasSubagents && props.onOpenAgentsInspector) {
-    actions.push({
-      accessibilityLabel: gt`Agents`,
-      icon: "person.2",
-      selected: agentsVisible,
-      separateBackground: false,
-      onPress: agentsVisible ? toggleAuxiliaryPane : props.onOpenAgentsInspector,
     });
   }
   if (props.hasThreadCwd) {

@@ -27,24 +27,24 @@ const state = vi.hoisted(() => ({
   copy: vi.fn(),
   download: vi.fn(),
   pullRequests: [] as ThreadPullRequestLink[],
+  linkPullRequestCommand: undefined as unknown,
+  unlinkPullRequestCommand: undefined as unknown,
 }));
 
 vi.mock(import("../state/use-atom-query-runner"), async (original) => ({
   ...(await original()),
   useAtomQueryRunner: (() => state.search) as never,
 }));
-vi.mock(import("../state/use-atom-command"), async (original) => {
-  const { threadEnvironment } = await import("../state/threads");
-  return {
-    ...(await original()),
-    useAtomCommand: ((command: unknown) =>
-      command === threadEnvironment.linkPullRequest
-        ? state.link
-        : command === threadEnvironment.unlinkPullRequest
-          ? state.unlink
-          : state.openEditor) as never,
-  };
-});
+// Awaiting ../state/threads here would deadlock: it imports this mocked module back.
+vi.mock(import("../state/use-atom-command"), async (original) => ({
+  ...(await original()),
+  useAtomCommand: ((command: unknown) =>
+    command === state.linkPullRequestCommand
+      ? state.link
+      : command === state.unlinkPullRequestCommand
+        ? state.unlink
+        : state.openEditor) as never,
+}));
 vi.mock(import("../state/session"), async (original) => {
   const { useSyncExternalStore } = await import("react");
   const readEnvironmentScope = (id: EnvironmentId | null, scope: AuthEnvironmentScope) =>
@@ -133,6 +133,10 @@ vi.mock(import("@t3tools/client-runtime/change-request-links"), async (original)
 }));
 
 import ChatMarkdown from "./ChatMarkdown";
+import { threadEnvironment } from "../state/threads";
+
+state.linkPullRequestCommand = threadEnvironment.linkPullRequest;
+state.unlinkPullRequestCommand = threadEnvironment.unlinkPullRequest;
 
 const threadRef = {
   environmentId: EnvironmentId.make("selected"),

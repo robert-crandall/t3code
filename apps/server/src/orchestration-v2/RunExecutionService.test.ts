@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointScopeId,
@@ -65,6 +66,8 @@ import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
+const layerIdAllocatorTest = IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom));
+
 const mockEventSink = (implementation: Partial<EventSink.EventSinkV2["Service"]>) =>
   Layer.mock(EventSink.EventSinkV2)({
     consumeProviderEvents: (source, process, after) =>
@@ -95,7 +98,7 @@ const layerRunExecutionTest = RunExecutionService.layer.pipe(
       Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
       layerTurnItemPositionsTest,
       mockEventSink({}),
-      IdAllocator.layer,
+      layerIdAllocatorTest,
       ThreadCommandExecutor.layer,
       Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
         ingestNormalized: () => Effect.succeed([]),
@@ -873,7 +876,7 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
             }),
             layerTurnItemPositionsTest,
             mockEventSink({}),
-            IdAllocator.layer,
+            layerIdAllocatorTest,
             ThreadCommandExecutor.layer,
             Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
               ingestNormalized: () => Effect.succeed([]),
@@ -1019,7 +1022,7 @@ it.effect("starts the provider when checkpoint baseline capture fails", () =>
                 { events: input.events, effects: input.effects },
               ]).pipe(Effect.as([])),
           }),
-          IdAllocator.layer,
+          layerIdAllocatorTest,
           ThreadCommandExecutor.layer,
           Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
             ingestNormalized: () => Effect.succeed([]),
@@ -1140,7 +1143,7 @@ it.effect("prompts the provider only after a forked baseline capture finishes", 
           }),
           layerTurnItemPositionsTest,
           mockEventSink({}),
-          IdAllocator.layer,
+          layerIdAllocatorTest,
           ThreadCommandExecutor.layer,
           Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
             ingestNormalized: () => Effect.succeed([]),
@@ -1253,7 +1256,7 @@ it.effect.each(["failure", "interruption", "stale-attempt", "start-guard"] as co
                   return { committed: true, storedEvents: [] };
                 }),
             }),
-            IdAllocator.layer,
+            layerIdAllocatorTest,
             ThreadCommandExecutor.layer,
             Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
               ingestNormalized: () => Effect.succeed([]),
@@ -1435,7 +1438,7 @@ it.effect("ingests new member threads of an owned child after the root turn term
               }),
             writeIfRunCurrent: () => Effect.succeed({ committed: true, storedEvents: [] }),
           }),
-          IdAllocator.layer,
+          layerIdAllocatorTest,
           ThreadCommandExecutor.layer,
           Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
             ingestNormalized: (input) =>
@@ -1988,7 +1991,7 @@ it.effect(
                 }),
               writeIfRunCurrent: () => Effect.succeed({ committed: true, storedEvents: [] }),
             }),
-            IdAllocator.layer,
+            layerIdAllocatorTest,
             ThreadCommandExecutor.layer,
             Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
               ingestNormalized: (input) =>
@@ -2425,7 +2428,7 @@ it.effect("settles native subagents when a workspace handoff completes the root 
                 Effect.as({ committed: true, storedEvents: [] }),
               ),
           }),
-          IdAllocator.layer,
+          layerIdAllocatorTest,
           ThreadCommandExecutor.layer,
           Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
             ingestNormalized: () => Effect.succeed([]),
@@ -2573,7 +2576,7 @@ it.effect("emits run_interrupt_result when superseded attempt still has a hard-s
         runId: ids.runId,
         signal: "interrupt-request",
       });
-    }).pipe(Effect.provide(IdAllocator.layer));
+    }).pipe(Effect.provide(layerIdAllocatorTest));
     assert.equal(written[0]?.parentItemId, expectedRequestId);
   }),
 );
@@ -3381,7 +3384,7 @@ function captureRootRunTermination(input: {
                   )
                 : Effect.succeed({ committed: false, storedEvents: [] }),
           }),
-          IdAllocator.layer,
+          layerIdAllocatorTest,
           ThreadCommandExecutor.layer,
           Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
             ingestNormalized: (request) =>
@@ -3952,7 +3955,7 @@ function runBackgroundItemScenario(
               }),
             writeIfRunCurrent: () => Effect.succeed({ committed: true, storedEvents: [] }),
           }),
-          IdAllocator.layer,
+          layerIdAllocatorTest,
           ThreadCommandExecutor.layer,
           Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
             ingestNormalized: (input) => {
