@@ -386,7 +386,10 @@ export function useThreadListV2(input: {
       scopes,
     ],
   );
-  useOlderSettledShelfGrowth(olderSettledShelf, layout.listedSettledThreads);
+  const olderSettledFailed = useOlderSettledShelfGrowth(
+    olderSettledShelf,
+    layout.listedSettledThreads,
+  );
   const contentOnlyThreadKeys = useKeySet([...layout.contentOnlyThreadKeys].sort().join("\n"));
   const pendingTasks = useMemo(() => {
     const scopedProjectKeys =
@@ -456,7 +459,7 @@ export function useThreadListV2(input: {
     input.shelfPreferencesLoaded,
     messages,
   ]);
-  return { layout, items, contentOnlyThreadKeys, olderSettledShelf };
+  return { layout, items, contentOnlyThreadKeys, olderSettledShelf, olderSettledFailed };
 }
 
 const EMPTY_PROJECT_SCOPES: ReadonlyMap<string, HomeProjectScope> = new Map();

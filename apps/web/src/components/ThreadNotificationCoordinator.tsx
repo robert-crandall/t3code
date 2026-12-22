@@ -459,7 +459,9 @@ export function startThreadNotifications(
       entry.gate.observe(state.thread.id, prior, state, {
         archived: state.thread.archivedAt !== null || parentState?.thread.archivedAt != null,
         quiet:
-          state.raw.latestRunStopRequested === true || !inProjectScope(environmentId, state.thread),
+          state.raw.latestRunStopRequested === true ||
+          state.raw.latestRunQuiet === true ||
+          !inProjectScope(environmentId, state.thread),
         snoozed:
           isSnoozedForNotification(state.thread, state.completedAt, now) ||
           (parentState !== undefined &&

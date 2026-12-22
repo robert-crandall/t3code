@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "6cffa10cdfc73139b32a49f85b3143d3479a2fc2",
+  "lastUpstreamMainSha": "9fb0c59b31d8cef3406373e366dafa66138ba207",
   "patches": [
     {
       "pr": 36617,
@@ -1218,7 +1218,7 @@
       "skipReason": "Clerk-only offline sign-in recovery in CloudAuthProvider and cloudAccountService; the fork uses self-hosted GitHub OAuth. Excluded from the upstream merge, so its files keep the fork side."
     }
   ],
-  "lastAuditedAt": "2026-12-22T10:52:08Z",
+  "lastAuditedAt": "2026-12-22T11:45:01Z",
   "decisions": [
     {
       "date": "2026-12-22",
@@ -1342,6 +1342,120 @@
       "files": ["apps/server/src/orchestration-v2/ProviderTurnStartService.test.ts"],
       "choice": "upstream",
       "reason": "Upstream records pending worktree setup on disk when a failed hook leaves a checkout, replacing the in-memory hand-off. The fork test now expects setup to be pending right after the failure; reuse and single-create assertions kept."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#54061",
+      "files": ["apps/server/src/orchestration-v2/ProviderSessionManager.ts"],
+      "choice": "both",
+      "reason": "Upstream checkWhenIdle idle-release check combined with the fork's claim/store/retry handling of provider sessions."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#55328",
+      "files": ["apps/server/src/orchestration-v2/RestartContinuation.ts"],
+      "choice": "both",
+      "reason": "Upstream restart-recovery skip reasons taken; fork continuation comment and behavior kept."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#55495",
+      "files": ["apps/server/src/orchestration-v2/ProviderSessionManager.ts"],
+      "choice": "both",
+      "reason": "Upstream lastPromptedTurn tracking placed inside the fork's permit block so fork serialization still guards it."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code (Clerk desktop sign-in / passkey, 6cffa10cdf..9fb0c59b31)",
+      "files": [
+        "apps/web/src/routes/welcome.tsx",
+        "apps/web/src/components/onboarding/WelcomePage.tsx",
+        "apps/mobile/src/features/connection/WelcomeRouteScreen.tsx"
+      ],
+      "choice": "fork",
+      "reason": "Fork has self-hosted GitHub OAuth and no Clerk: DesktopSignInStep and passkey staging stay dropped; upstream onCancel flow kept; WelcomeAfterSignOut uses the fork useCloudAuth."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code (project settings docs)",
+      "files": ["docs/user/project-settings.md"],
+      "choice": "both",
+      "reason": "Kept fork and upstream bullets; they document independent settings."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code (ACP registry driver, 6cffa10cdf..9fb0c59b31)",
+      "files": [
+        "packages/provider-acp-registry/src/server/driver.ts",
+        "packages/provider-acp/src/server/adapter.ts"
+      ],
+      "choice": "both",
+      "reason": "Upstream setVersion options/cached handling, audio-input liveConfiguration and provisional backoff taken inside the fork's liveRevision and Ref.modify structure (Copilot/ACP runtime is fork-owned)."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code (web/mobile thread UI, 6cffa10cdf..9fb0c59b31)",
+      "files": [
+        "apps/mobile/src/features/threads/thread-inspector-header.tsx",
+        "apps/mobile/src/features/threads/ThreadRouteScreen.tsx",
+        "apps/web/src/components/ThreadNotificationCoordinator.tsx",
+        "apps/web/src/components/CommandPalette.tsx",
+        "apps/mobile/src/features/keyboard/CommandPalette.tsx"
+      ],
+      "choice": "both",
+      "reason": "Upstream promote action kept with fork activity menu; upstream latestRunQuiet combined with fork parent snooze; fork background-thread toggle kept in the upstream command palette."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#54061",
+      "files": ["apps/server/src/relay/AgentAwarenessRelay.test.ts"],
+      "choice": "both",
+      "reason": "Relay is fork-owned: kept fork suite and added upstream's new 'reads a tool completion only when it can end background work' test."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#54952, pingdotgg/t3code#55029",
+      "files": [
+        "apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts",
+        "apps/server/src/orchestration-v2/Adapters/AcpRegistryAdapterV2.test.ts",
+        "apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.test.ts",
+        "apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.fork.test.ts",
+        "apps/server/src/orchestration-v2/Adapters/AcpRegistryAdapterV2.fork.test.ts",
+        "apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.fork.test.ts"
+      ],
+      "choice": "both",
+      "reason": "Took upstream's harness-based ACP suites; moved fork-only or fork-modified tests into *.fork.test.ts companions with lint-compliant Layer.succeed catalog stubs (no mock allowlist change)."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#54952",
+      "files": ["apps/server/src/orchestration-v2/Adapters/AcpRegistryAdapterV2.test.ts"],
+      "choice": "fork",
+      "reason": "Adapted migrated upstream tests to fork Copilot/ACP behavior: removed 'never steers Copilot by cancelling its prompt' (the fork companion asserts steering by interrupt/restart for Copilot and gemini); Copilot and gemini get deferred-proxy HTTP/stdio MCP because the fork offers HTTP MCP to every registry agent; background-terminal roster waits require status idle because the fork's turn start publishes an explicit empty roster while active."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#55130",
+      "files": ["apps/server/src/orchestration-v2/RunExecutionService.test.ts"],
+      "choice": "upstream",
+      "reason": "Upstream now replays the live provider-turn snapshot when the interrupt after an ingestion failure fails, keeping the turn retryable; the fork-retained test now asserts the replayed running snapshot instead of no repair."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#54061, pingdotgg/t3code#55130",
+      "files": [
+        "apps/server/src/orchestration-v2/RunExecutionService.test.ts",
+        "apps/server/src/orchestration-v2/ProviderTurnControlService.test.ts"
+      ],
+      "choice": "upstream",
+      "reason": "Fork-only tests adapted to upstream dependencies: RunExecutionService layer now provides ThreadViewers; ProjectionStore stub gains applyStoredEvents, getPendingHandoffSnapshot and findWelcomeThreadId."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#55328",
+      "files": ["apps/server/src/orchestration-v2/RestartContinuation.test.ts"],
+      "choice": "upstream",
+      "reason": "Upstream restart continuation now inspects the dispatch result's storedEvents; the fork-retained test's dispatch fakes return a valid empty OrchestratorV2DispatchResult instead of {}."
     }
   ]
 }

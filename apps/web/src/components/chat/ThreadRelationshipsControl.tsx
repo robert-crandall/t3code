@@ -92,9 +92,16 @@ import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
 import { canPromoteSideChatThread, usePromoteSideChat } from "../../hooks/usePromoteSideChat";
 import { reconcileProjectedSubagent } from "./threadSubagentsPanel.logic";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { useOwnerWindow } from "../../lib/ownerWindow";
+import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
-import { useRightPanelStore } from "../../rightPanelStore";
+import {
+  rightPanelHostRef,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+  withoutConversationSurfaces,
+} from "../../rightPanelStore";
 
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
@@ -551,6 +558,29 @@ export function ThreadRelationshipsPanel(props: {
   const parentProjection = useQuietThreadProjection(parentRef)?.projection;
   const navigate = useNavigate();
   const view = useOwnerWindow();
+  const subagentsOpen = useRightPanelStore((state) => {
+    const stored = selectThreadRightPanelState(state.byThreadKey, rightPanelHostRef(ref));
+    const panel = view !== window ? withoutConversationSurfaces(stored) : stored;
+    return panel.isOpen && panel.activeSurfaceId === "subagents";
+  });
+  const toggleSubagents = () => {
+    const panels = useRightPanelStore.getState();
+    if (subagentsOpen) {
+      panels.setMaximized(rightPanelHostRef(ref), false);
+      panels.close(ref);
+      // Closing the panel can remount this button in the inline details card.
+      requestWorkspaceFocus(
+        {
+          area: "details",
+          selector: '[data-thread-details-panel="inline"] [data-lineage-subagents]',
+        },
+        view.document,
+      );
+    } else {
+      panels.open(ref, "subagents");
+    }
+  };
+  const onToggleSubagents = useStableCallback(toggleSubagents);
   const trigger = useSideThreadTrigger();
   const { promote: promoteSideChat } = usePromoteSideChat();
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack);
@@ -1148,6 +1178,7 @@ export function ThreadRelationshipsPanel(props: {
     remoteActive.length > 0 ||
     remotePrevious.length > 0 ||
     hasProjectionSubagents;
+  const panelLabel = subagentsOpen ? gt`Close right panel` : gt`Open subagents in panel`;
 
   return (
     <TooltipProvider>
@@ -1180,11 +1211,13 @@ export function ThreadRelationshipsPanel(props: {
                         size="icon-xs"
                         variant="ghost"
                         part="icon"
-                        aria-label={gt`Open subagents in panel`}
-                        onClick={() => useRightPanelStore.getState().open(ref, "subagents")}
+                        data-lineage-subagents
+                        aria-label={panelLabel}
+                        aria-expanded={subagentsOpen}
+                        onClick={onToggleSubagents}
                       />
                     }
-                    label={gt`Open subagents in panel`}
+                    label={panelLabel}
                     side="left"
                   >
                     <PanelRightIcon className="size-3.5" />

@@ -32,6 +32,10 @@ import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import type { OrchestratorV2DispatchResult } from "./Orchestrator.ts";
+
+// These tests assert the dispatched command, not the events it commits.
+const dispatchResult: OrchestratorV2DispatchResult = { sequence: 0, storedEvents: [] };
 
 const layerIdAllocatorTest = IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom));
 
@@ -266,7 +270,7 @@ it.effect.each(["completed", "waiting", "cancelled"] as const)(
               recoverDelegatedTask: () => Effect.void,
               dispatch: (command) => {
                 commands.push(command);
-                return Effect.succeed({} as never);
+                return Effect.succeed(dispatchResult);
               },
             }),
             ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
@@ -491,7 +495,7 @@ it.effect("does not duplicate delivery and yields to newer user work or opt-out"
         commands.push(command);
         if (command.type === "message.dispatch")
           projection = { ...projection, messages: [{ id: command.messageId } as never] };
-        return Effect.succeed({} as never);
+        return Effect.succeed(dispatchResult);
       },
     });
     const layerEnabled = Layer.merge(
@@ -963,7 +967,7 @@ it.effect("does not cancel or resume a run that completes while shutdown intent 
             dispatch: () =>
               Effect.sync(() => {
                 dispatched = true;
-                return {} as never;
+                return dispatchResult;
               }),
           }),
         ),
@@ -987,7 +991,7 @@ const continuationDispatches = (
             recoverDelegatedTask: () => Effect.void,
             dispatch: (command) => {
               if (command.type === "message.dispatch") dispatches.push(command);
-              return Effect.succeed({} as never);
+              return Effect.succeed(dispatchResult);
             },
           }),
           ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
@@ -1254,7 +1258,7 @@ it.effect.each([
               dispatch: () =>
                 Effect.sync(() => {
                   dispatched += 1;
-                  return {} as never;
+                  return dispatchResult;
                 }),
             }),
             ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
@@ -1621,7 +1625,7 @@ it.effect(
                   recoverDelegatedTask: () => Effect.void,
                   dispatch: (command) => {
                     if (command.type === "message.dispatch") dispatches.push(command);
-                    return Effect.succeed({} as never);
+                    return Effect.succeed(dispatchResult);
                   },
                 }),
                 ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
