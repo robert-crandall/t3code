@@ -389,8 +389,8 @@
       "url": "https://github.com/pingdotgg/t3code/pull/42195",
       "title": "fix(provider-acp): Windows T3_ACP_MCP_CALL fallback calls resolve as T3 tools",
       "status": "skipped",
-      "reviewedHeadSha": "18b2c066e67cad28b82333b3b4bf897210b671de",
-      "skipReason": "Windows-only T3_ACP_MCP_CALL PowerShell command-line heuristic (+651/-4); fork targets Linux and macOS."
+      "reviewedHeadSha": "6d1f4f5c3beb3814e62a4a4e80080dc4dabca554",
+      "skipReason": "Re-reviewed 6d1f4f5c3b (2026-12-22): now a small ACP_MCP_FALLBACK_CALL regex widening, but it targets Windows acp-mcp-call.cmd/PowerShell/%VAR% forms; fork targets Linux and macOS where acp-mcp-call is already matched."
     },
     {
       "pr": 41698,
@@ -843,7 +843,7 @@
       "reviewedHeadSha": "050a034d5cdcffe73689c98a4deffa6615936278",
       "forkCommits": ["c827db5e68"],
       "status": "integrated",
-      "notes": "Strips any trailing lone UTF-16 high surrogate ([\\uD800-\\uDBFF]) after .slice(0, maximumLength) in packages/provider-acp/src/server/sessionConfig.ts so clipping ACP option names/values/descriptions at code-unit boundaries never emits broken replacement characters."
+      "notes": "Strips any trailing lone UTF-16 high surrogate ([\\uD800-\\uDBFF]) after .slice(0, maximumLength) in packages/provider-acp/src/server/sessionConfig.ts so clipping ACP option names/values/descriptions at code-unit boundaries never emits broken replacement characters. Closed unmerged upstream on 2026-12-21 (automation pipeline stopped: needs a real ACP provider emitting boundary-split names to prove); retained in fork."
     },
     {
       "pr": 46783,
@@ -852,7 +852,7 @@
       "reviewedHeadSha": "665c54b59c9c46e881705181ba2520d5d8642e3e",
       "forkCommits": ["62308c7fa5"],
       "status": "integrated",
-      "notes": "Escalates detached ACP agent teardown from SIGTERM to SIGKILL after grace period when runtime closes directly; updated through 665c54b59c (fc39de3981, 7770fe41c7)."
+      "notes": "Escalates detached ACP agent teardown from SIGTERM to SIGKILL after grace period when runtime closes directly; updated through 665c54b59c (fc39de3981, 7770fe41c7). Closed unmerged upstream on 2026-12-21 (conflict-window bot after 7 days); retained in fork."
     },
     {
       "pr": 46397,
@@ -1061,15 +1061,15 @@
       "title": "fix(acp-registry): honor advertised HTTP MCP transport",
       "status": "integrated",
       "reviewedHeadSha": "af620a8ac73473503c5bbfac767b92c42794047d",
-      "notes": "Sets mcpOverHttp: true in provider-acp-registry so AcpSessionRuntime honors advertised mcpCapabilities.http for all HTTP-capable ACP registry agents (preserving HTTP MCP for Copilot and stdio fallback otherwise) and removes the Command Code-only mcpTransport allowlist."
+      "notes": "Sets mcpOverHttp: true in provider-acp-registry so AcpSessionRuntime honors advertised mcpCapabilities.http for all HTTP-capable ACP registry agents (preserving HTTP MCP for Copilot and stdio fallback otherwise) and removes the Command Code-only mcpTransport allowlist. Closed unmerged upstream on 2026-12-21 (automation pipeline stopped: needs signed-in Kimi/Qwen HTTP-MCP runtime); retained in fork."
     },
     {
       "pr": 53520,
       "url": "https://github.com/pingdotgg/t3code/pull/53520",
       "title": "fix(acp): use a canonical scratch path for text generation",
       "status": "integrated",
-      "reviewedHeadSha": "6e3ce1e46cf045bc656b3d0b782e963b74bfcf45",
-      "notes": "Canonicalizes makeTempDirectoryScoped scratch cwd via fs.realPath in AcpRegistryTextGeneration to avoid symlink (/var/folders -> /private/var/folders) and Windows 8.3 short-path mismatches."
+      "reviewedHeadSha": "ceed4985a6859eae8c1d8247397537fee1efb3a9",
+      "notes": "Canonicalizes makeTempDirectoryScoped scratch cwd via fs.realPath in AcpRegistryTextGeneration to avoid symlink (/var/folders -> /private/var/folders) and Windows 8.3 short-path mismatches. Head ceed4985a6 adds only a test rewrite for newer upstream's replaced stub catalog (AcpRegistryProbe.test.ts); fork's integrated test still targets the stub catalog, so not ported."
     },
     {
       "pr": 51978,
@@ -1116,8 +1116,8 @@
       "url": "https://github.com/pingdotgg/t3code/pull/52897",
       "title": "fix(acp-registry): Copilot follow-ups steer by interrupt and restart again",
       "status": "skipped",
-      "reviewedHeadSha": "da451ca59b8aec4cdfd558e02b01946210cdacae",
-      "skipReason": "Removes Copilot supportsSteeringByInterruptRestart: false without a <1.0.106 version guard (risking background subagent termination on older installs) and stopped in upstream pipeline; superseded in direction by native non-cancelling _session/steering in Copilot CLI >=1.0.125 (pingdotgg/t3code#56005)."
+      "reviewedHeadSha": "b5cbebf4278cdcfebba4674bf99fd5b983d8d885",
+      "skipReason": "Removes Copilot supportsSteeringByInterruptRestart: false without a <1.0.106 version guard (risking background subagent termination on older installs) and stopped in upstream pipeline; superseded in direction by native non-cancelling _session/steering in Copilot CLI >=1.0.125 (pingdotgg/t3code#56005). Re-reviewed b5cbebf427 (2026-12-22): same delta, still no version guard."
     },
     {
       "pr": 53028,
@@ -1132,8 +1132,8 @@
       "url": "https://github.com/pingdotgg/t3code/pull/53117",
       "title": "fix(acp): support request-scoped MCP messages",
       "status": "skipped",
-      "reviewedHeadSha": "e43553694b481358cb7192cac8ca6744d393fc84",
-      "skipReason": "Unreviewed <1-day-old MCP-over-ACP draft request-scoped message extension (+398/-46); Copilot CLI uses HTTP MCP rather than mcp/message."
+      "reviewedHeadSha": "043398e9b9b27d1c2c4ac3d0d0ec2ec9b88c7dad",
+      "skipReason": "Re-reviewed 043398e9b9 (2026-12-22): request-scoped mcp/message (serverId/requestId) for MCP-over-ACP across effect-acp and provider-acp (+572/-67); Copilot CLI uses HTTP MCP, not mcp/message, so invasive for no fork benefit."
     },
     {
       "pr": 56145,
@@ -1142,16 +1142,16 @@
       "reviewedHeadSha": "70778473d4de18d0446e9161d9a28f36fc793a64",
       "forkCommits": ["fbc9db5abf"],
       "status": "integrated",
-      "notes": "Normalizes MCP/ACP elicitation/create form requests in effect-acp and provider-acp when mode is omitted alongside requestedSchema, unwraps single-non-null nullable primitive type arrays (e.g. ['string', 'null']), infers string/array field types from enum/oneOf/anyOf/items, supports anyOf titled choices, and preserves own __proto__ property keys."
+      "notes": "Normalizes MCP/ACP elicitation/create form requests in effect-acp and provider-acp when mode is omitted alongside requestedSchema, unwraps single-non-null nullable primitive type arrays (e.g. ['string', 'null']), infers string/array field types from enum/oneOf/anyOf/items, supports anyOf titled choices, and preserves own __proto__ property keys. Closed unmerged upstream on 2026-12-19 (author closed to free an open-PR slot); retained in fork."
     },
     {
       "pr": 55956,
       "title": "fix(acp): show exit details instead of \"Provider turn failed.\" when runtime terminates",
       "url": "https://github.com/pingdotgg/t3code/pull/55956",
-      "reviewedHeadSha": "0f9e4adf9a9186cd2326e3089b1a55e0b95022fd",
+      "reviewedHeadSha": "b9117dc494e50375e1c141176517072b38a8feb7",
       "forkCommits": ["11e2f0d766"],
       "status": "integrated",
-      "notes": "Forwards AcpError from onTermination into handleRuntimeTerminationAtGeneration in provider-acp, wrapping it in ProviderAdapterEventStreamError so unexpected ACP process exits surface exit code/signal (with raw stderr secrets kept out of user-facing messages) and log orchestration-v2.acp-runtime-terminated."
+      "notes": "Forwards AcpError from onTermination into handleRuntimeTerminationAtGeneration in provider-acp, wrapping it in ProviderAdapterEventStreamError so unexpected ACP process exits surface exit code/signal (with raw stderr secrets kept out of user-facing messages) and log orchestration-v2.acp-runtime-terminated. Head b9117dc494 (2026-12-22 re-review) only merges upstream main 3d8a97b92b; PR delta unchanged."
     },
     {
       "pr": 56005,
@@ -1165,9 +1165,9 @@
       "pr": 55915,
       "title": "fix(usage): render provider-bound HTTP quotas in native limit pools with ACP icons",
       "url": "https://github.com/pingdotgg/t3code/pull/55915",
-      "reviewedHeadSha": "4f5d2af6082c1f1fd8a67330e5b496d474b01313",
+      "reviewedHeadSha": "90aaebcbb6493388234a79c671739c6eade18823",
       "status": "skipped",
-      "skipReason": "Opened <24h ago (2026-12-14) UI/usage-pool presentation refactor (+529/-33 across web, mobile, mobile-nitro, shared, contracts) with an unresolved CodeRabbit finding on native Codex session-suppression bleeding into HTTP quotas (usageLimits.ts:539) and paused reviews."
+      "skipReason": "Re-reviewed 90aaebcbb6 (2026-12-22): still CONFLICTING upstream, UI/usage-pool presentation refactor (+529/-33 across web, mobile, mobile-nitro, shared) unrelated to Copilot ACP reliability."
     },
     {
       "pr": 54698,
@@ -1216,7 +1216,153 @@
       "status": "skipped",
       "reviewedHeadSha": "44576f6ffff0b42dd3160aa505e77ef3a64d17b1",
       "skipReason": "Clerk-only offline sign-in recovery in CloudAuthProvider and cloudAccountService; the fork uses self-hosted GitHub OAuth. Excluded from the upstream merge, so its files keep the fork side."
+    },
+    {
+      "pr": 60698,
+      "url": "https://github.com/pingdotgg/t3code/pull/60698",
+      "title": "fix(acp-registry): keep command updates received during model discovery",
+      "reviewedHeadSha": "028ff2cf6e2b5a00fb027f70765c073e8632ac79",
+      "forkCommits": ["8645233520"],
+      "status": "integrated",
+      "notes": "Probe reads the latest available_commands_update list before each model-discovery publication and once more after discovery, so Copilot commands/skills that arrive after the 5s grace are not lost. Hand-ported onto the fork probe (normalizeAcpRegistryCommands with Copilot knownSkills on every read). Upstream added no test; verified with a throwaway probe test (commands delayed 5.5s, onProbed sleeps) that fails before and passes after."
+    },
+    {
+      "pr": 60115,
+      "url": "https://github.com/pingdotgg/t3code/pull/60115",
+      "title": "fix(acp): a failed sign-in after auth_required keeps the sign-in message",
+      "reviewedHeadSha": "2129f0c83ce9cbcccd47aafee2caa3645659a0fc",
+      "forkCommits": ["40b36dfc38"],
+      "status": "integrated",
+      "notes": "Keeps the auth_required (-32000) error when the automatic authenticate after it fails, and stops resume from falling back to a fresh session/new on auth_required; openSession reports requiresSignIn. Ported AcpSessionRuntime/adapter/mock-agent changes as-is; AcpJsonRpcConnection test applied; upstream AcpAdapter.test.ts case re-expressed in fork AcpAdapterV2.test.ts against the real mock agent (initialize, session/resume, auth/login only), proven to fail without the fix."
+    },
+    {
+      "pr": 62256,
+      "url": "https://github.com/pingdotgg/t3code/pull/62256",
+      "title": "fix(acp-registry): write selected model for wrapped local Copilot launchers",
+      "status": "skipped",
+      "reviewedHeadSha": "4cdbee6656efffea0e68f0ce9e2591839b6f4724",
+      "skipReason": "Detects Copilot from the initialize reply so wrapped local launchers (e.g. copilot-preview.cmd) get alwaysSetModel/unsetOptionDefaults. Fork detects Copilot via isCopilotAcpRegistrySettings (registry id plus copilot/github-copilot-cli basenames, #39626) and uses no wrapper; conflicts with fork acp-registry adapter; opened 2026-12-21."
+    },
+    {
+      "pr": 60606,
+      "url": "https://github.com/pingdotgg/t3code/pull/60606",
+      "title": "fix(shared): keep Copilot's saved agent when switching workspaces",
+      "status": "skipped",
+      "reviewedHeadSha": "68dd92f633b3c04b22f49613ad22e801dd1f5435",
+      "skipReason": "Unresolved Major CodeRabbit finding: when a saved Copilot agent is absent from the live session the picker now shows it as selected while the adapter silently runs the default agent. Touches fork-owned workspace behavior; revisit on a new head."
+    },
+    {
+      "pr": 60281,
+      "url": "https://github.com/pingdotgg/t3code/pull/60281",
+      "title": "fix(acp): Copilot agents no longer call deferred T3 tools unavailable",
+      "status": "skipped",
+      "reviewedHeadSha": "60700158885ca1e99a36e23ab3e064fad18ecfa3",
+      "skipReason": "Adds instructions for the 'deferred' MCP tool-exposure mode that upstream Copilot uses since #34245; fork Copilot runs acp-registry with deferMcpTools 'proxy' (deferred-proxy), which already receives tool_search/tool_call instructions. Not applicable."
+    },
+    {
+      "pr": 62965,
+      "url": "https://github.com/pingdotgg/t3code/pull/62965",
+      "title": "fix(acp): Copilot shell waits and agent checks no longer show as \"Read file\"",
+      "status": "skipped",
+      "reviewedHeadSha": "d70b7ad761e3f8e933b49334e100c6b3e0d392a6",
+      "skipReason": "Cosmetic tool-title projection for Copilot shell read/stop calls (shown as 'Read file'); opened 2026-12-22 with no fork-side breakage."
+    },
+    {
+      "pr": 57531,
+      "url": "https://github.com/pingdotgg/t3code/pull/57531",
+      "title": "fix(acp-registry): show SKILL.md ACP commands in $ picker",
+      "status": "skipped",
+      "reviewedHeadSha": "4f426b6992674c99ce86c8d32bd195a2994cae94",
+      "skipReason": "Classifies SKILL.md-backed unprefixed commands (Grok CLI) as skills; Copilot skill discovery is already handled by fork #26438 port. CONFLICTING, +427/-62 across registry coordinator/adapter/probe."
+    },
+    {
+      "pr": 56864,
+      "url": "https://github.com/pingdotgg/t3code/pull/56864",
+      "title": "fix(acp-registry): models listed under ACP select groups show their group",
+      "status": "skipped",
+      "reviewedHeadSha": "91a4c623e2f42900d062a6fd0d1fde969c6001ca",
+      "skipReason": "Model-picker group labels for duplicate ACP model names (web + mobile-nitro UI); cosmetic for Copilot, two unresolved CodeRabbit findings, takeover:needs-julius."
+    },
+    {
+      "pr": 58610,
+      "url": "https://github.com/pingdotgg/t3code/pull/58610",
+      "title": "fix(antigravity): retry failed limit checks over ACP",
+      "status": "skipped",
+      "reviewedHeadSha": "8502a76f762f40804c69924b7a6c9a8978005d98",
+      "skipReason": "Antigravity-only usage-limit retry (+1874/-251, 52 files incl. i18n and mobile); unrelated to Copilot ACP."
+    },
+    {
+      "pr": 59515,
+      "url": "https://github.com/pingdotgg/t3code/pull/59515",
+      "title": "feat(acp): steer running agents without interrupting tools",
+      "status": "skipped",
+      "reviewedHeadSha": "923e42dc192150a2be6aefd63cf8c50ef61d125e",
+      "skipReason": "Invasive non-interrupting steering across orchestration-v2 EffectWorker/projections (+678/-59), CONFLICTING upstream; fork Copilot steering policy is fork-owned (see #52897)."
+    },
+    {
+      "pr": 60713,
+      "url": "https://github.com/pingdotgg/t3code/pull/60713",
+      "title": "fix(server): use agy login for Antigravity Google sign-in on 1.5.28+",
+      "status": "skipped",
+      "reviewedHeadSha": "9b0654aa919fcb2ab9d8455cc437ad8100a1a6ea",
+      "skipReason": "Antigravity-only Google sign-in via agy login (+641/-11); auth flow for a provider the fork does not use."
+    },
+    {
+      "pr": 58879,
+      "url": "https://github.com/pingdotgg/t3code/pull/58879",
+      "title": "fix(web): local ACP setup follows the typed display name",
+      "status": "skipped",
+      "reviewedHeadSha": "4e8916a248e4fa829876242e2d961e2ae8d44c4b",
+      "skipReason": "Cosmetic Add Provider dialog label (+6/-2)."
+    },
+    {
+      "pr": 58040,
+      "url": "https://github.com/pingdotgg/t3code/pull/58040",
+      "title": "fix(provider-acp): permission requests racing turn finalization no longer fail with no active turn",
+      "status": "skipped",
+      "reviewedHeadSha": "1d5e12e1a5fa894c625dca516bc4d5a19bc57020",
+      "skipReason": "Permission/user-input admission race refactor in provider-acp adapter (+559/-313), CONFLICTING and needs-rebase with an unresolved test-wait finding; too invasive to cherry-pick, revisit when rebased or merged."
+    },
+    {
+      "pr": 57537,
+      "url": "https://github.com/pingdotgg/t3code/pull/57537",
+      "title": "fix(acp): send session/delete when a thread is deleted",
+      "status": "skipped",
+      "reviewedHeadSha": "21247f66e73c2889934e59fff25025d6f5f4a1cd",
+      "skipReason": "Sends session/delete on thread delete across orchestration-v2 outbox/worker/event sink (+721/-28, 17 files); invasive lifecycle change touching fork-owned thread/workspace flows."
+    },
+    {
+      "pr": 58782,
+      "url": "https://github.com/pingdotgg/t3code/pull/58782",
+      "title": "fix(server): stop advertising audio input on Antigravity third-party models",
+      "status": "skipped",
+      "reviewedHeadSha": "764bfcfa5191276541fcc556ee713c3c020ea9fd",
+      "skipReason": "Antigravity-only audio input advertisement change; unrelated to Copilot ACP."
+    },
+    {
+      "pr": 61178,
+      "url": "https://github.com/pingdotgg/t3code/pull/61178",
+      "title": "fix(acp): show agent defaults in question forms",
+      "status": "skipped",
+      "reviewedHeadSha": "b7d112d4a13a95ebfd5784f3ccbc765f88dd6842",
+      "skipReason": "Feature: show agent default choices in ACP question forms; touches shared web ChatComposer and pending-input answer logic; not a Copilot reliability fix."
     }
   ],
-  "lastAuditedAt": "2026-12-20T23:13:59Z"
+  "lastAuditedAt": "2026-12-22T11:20:00Z",
+  "decisions": [
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#60698",
+      "files": ["packages/provider-acp-registry/src/server/probe.ts"],
+      "choice": "port with fork Copilot knownSkills preserved",
+      "reason": "Upstream patch conflicts with fork probe; kept fork Copilot skill classification (fork-owned Copilot/ACP) and took upstream's latest-commands-read structure."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#60115",
+      "files": ["apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts"],
+      "choice": "adapt upstream adapter test to fork suite",
+      "reason": "Upstream AcpAdapter.test.ts does not exist in fork (AcpAdapterV2.test.ts); re-expressed the same assertions (single start, requiresSignIn, no fresh session) against the real mock agent."
+    }
+  ]
 }
