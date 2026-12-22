@@ -10524,6 +10524,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             "method" in initialStart.failure ? initialStart.failure.method : undefined;
           if (
             input.initialNativeThreadId === undefined ||
+            AcpSessionRuntime.isAcpAuthenticationRequired(initialStart.failure) ||
             (failedMethod !== "session/load" && failedMethod !== "session/resume")
           ) {
             return yield* initialStart.failure;
@@ -14545,7 +14546,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               new ProviderAdapter.ProviderAdapterOpenSessionError({
                 driver,
                 providerSessionId: input.providerSessionId,
-                ...(flavor.requiresSignIn?.(cause) === true ? { requiresSignIn: true } : {}),
+                ...(flavor.requiresSignIn?.(cause) === true ||
+                AcpSessionRuntime.isAcpAuthenticationRequired(cause)
+                  ? { requiresSignIn: true }
+                  : {}),
                 cause,
               }),
           ),

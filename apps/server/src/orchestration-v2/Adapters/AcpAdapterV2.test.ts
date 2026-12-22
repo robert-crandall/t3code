@@ -5480,6 +5480,51 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live("reports sign-in instead of opening a fresh session when resume needs auth", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
+      const instanceId = ProviderInstanceId.make("acp-test-resume-needs-auth");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            protocolEvents,
+            environment: () => ({
+              T3_ACP_AUTH_METHOD_ID: "test",
+              T3_ACP_REQUIRE_AUTH: "1",
+              T3_ACP_FAIL_AUTHENTICATE: "1",
+            }),
+          }),
+        },
+        selfInvocation,
+      });
+      const error = yield* adapter
+        .openSession({
+          threadId: ThreadId.make("thread-acp-resume-needs-auth"),
+          providerSessionId: ProviderSessionId.make("provider-session-acp-resume-needs-auth"),
+          modelSelection: { instanceId, model: "default" },
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: process.cwd(),
+          }),
+          initialNativeThreadId: "signed-out-session",
+        })
+        .pipe(Effect.flip);
+      assert.equal(error._tag, "ProviderAdapterOpenSessionError");
+      assert.isTrue(error._tag === "ProviderAdapterOpenSessionError" && error.requiresSignIn);
+      const methods = yield* pollProtocolMethods(protocolEvents);
+      assert.deepEqual(methods, ["initialize", "session/resume", "auth/login"]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live("preserves new-session fallback when an eager ACP session load is stale", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
