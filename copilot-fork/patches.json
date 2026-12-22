@@ -1370,6 +1370,13 @@
       "files": ["apps/server/src/orchestration-v2/Adapters/AcpRegistryAdapterV2.test.ts"],
       "choice": "pre-existing flake; wait for the failed turn.terminal instead of requiring it before the marker",
       "reason": "Failed 14/20 under parallel load on last green 5ac975f5bd (pre-existing). Test now waits for the failed terminal (times out if absent), so the assertion is unchanged; 40/40 passes under load."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "use-thread-pr.demand.test.tsx expo import",
+      "files": ["apps/mobile/src/state/use-thread-pr.demand.test.tsx"],
+      "choice": "pre-existing failure; mock ./threads so the suite does not load expo",
+      "reason": "Suite failed to load with '__DEV__ is not defined' on main e0876c2756 and integration 11b3a1fac1, so its 3 tests never ran. Test-only change; all 3 now run and pass."
     }
   ]
 }

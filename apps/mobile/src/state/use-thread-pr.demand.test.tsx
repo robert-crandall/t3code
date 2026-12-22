@@ -66,6 +66,8 @@ vi.mock("./server", async () => {
   };
 });
 
+vi.mock("./threads", () => ({ environmentThreadShells: {} }));
+
 import { ThreadPrDemandProvider } from "./thread-pr-demand";
 import { useThreadPr } from "./use-thread-pr";
 
