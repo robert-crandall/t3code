@@ -416,6 +416,7 @@ export function startThreadNotifications(
       const needsAttention = isSideChat
         ? status === "failed" || status === "limited"
         : status === "input" ||
+          status === "action" ||
           status === "request" ||
           status === "approval" ||
           status === "failed" ||

@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "4466d167b6279c4a6928b4879d6515c578e00254",
+  "lastUpstreamMainSha": "8a83968cde4b2d5c41ac88e5874e7dabefcade39",
   "patches": [
     {
       "pr": 36617,
@@ -1218,7 +1218,7 @@
       "skipReason": "Clerk-only offline sign-in recovery in CloudAuthProvider and cloudAccountService; the fork uses self-hosted GitHub OAuth. Excluded from the upstream merge, so its files keep the fork side."
     }
   ],
-  "lastAuditedAt": "2026-12-22T13:07:57Z",
+  "lastAuditedAt": "2026-12-22T13:39:57Z",
   "decisions": [
     {
       "date": "2026-12-22",
@@ -1564,6 +1564,52 @@
       "files": ["apps/server/src/provider/agentContextBudget.json"],
       "choice": "measured",
       "reason": "Set mcpToolListJsonBytes to the measured 64630 for the combined fork and upstream schedule_task schema."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#55735, pingdotgg/t3code#55725",
+      "files": ["apps/server/src/relay/AgentAwarenessRelay.ts"],
+      "choice": "fork + compatible upstream",
+      "reason": "Relay is fork-owned. Took upstream waitRequestId snapshot field and agentAwarenessPublishIdentity(state, waitRequestId, latestRunId) while keeping fork suppressedPrePromotion, terminalIdentity and desktop-activity suppression. Kept the held-completion publish block removed, because fork #36 intentionally keeps settled threads silent during the completion hold. Relay tests pass."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#55682, pingdotgg/t3code#55708",
+      "files": [
+        "apps/server/src/orchestration-v2/ThreadFork.execution.test.ts",
+        "apps/server/src/orchestration-v2/ProviderTurnStartService.test.ts",
+        "apps/server/src/orchestration-v2/ProviderTurnControlService.test.ts"
+      ],
+      "choice": "keep fork tests, follow upstream testkit move",
+      "reason": "Upstream moved orchestration-v2 testkits to apps/server/testkit (ProviderTurnStartService.testkit.ts became ProviderTurnStartFixtures.ts). Repointed fork-retained tests to the new paths and added the new getCheckpointScopeCwds stub to the ProjectionStore test double."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "8a83968cde",
+      "files": ["apps/web/src/components/Icons.tsx"],
+      "choice": "upstream + fork removal",
+      "reason": "Took upstream filled icons; kept fork removal of unused Clerk-only GitHubIcon/GoogleIcon."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "8a83968cde",
+      "files": ["apps/web/src/components/sidebar/SidebarThreadRow.tsx"],
+      "choice": "both",
+      "reason": "Took upstream hoverControlRenders gating and kept fork #39 focus-visible status-slot classes."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "8a83968cde",
+      "files": ["apps/web/src/components/ThreadNotificationCoordinator.tsx"],
+      "choice": "both",
+      "reason": "Kept fork side-chat attention rule and added upstream action status for non-side-chat threads."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "8a83968cde",
+      "files": ["apps/mobile/app.config.ts"],
+      "choice": "both",
+      "reason": "Kept fork customScheme override; took upstream version 2.6.0."
     }
   ]
 }

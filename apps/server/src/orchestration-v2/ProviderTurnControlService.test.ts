@@ -193,6 +193,7 @@ function layerProjectionStore(
       getPendingNativeRequests: () => Effect.die("unused getPendingNativeRequests"),
       getProviderControlContext,
       getCheckpointContext: () => Effect.die("not used"),
+      getCheckpointScopeCwds: () => Effect.die("not used"),
       getCheckpointRefresh: () => Effect.die("not used"),
       getCheckpointRollbackContext: () => Effect.die("unused rollback context"),
       getCheckpointCaptureContext: () => Effect.die("not used"),
