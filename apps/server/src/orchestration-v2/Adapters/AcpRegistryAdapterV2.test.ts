@@ -6578,12 +6578,12 @@ describe("AcpRegistryAdapterV2", () => {
       yield* session.runtime.startTurn(session.turnInput(2));
       const turn2 = yield* session.throughMarker("turn 2 failed");
       const afterFail = yield* session.throughMarker("child finished");
+      const isFailedTerminal = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+        event.type === "turn.terminal" && event.status === "failed";
       // The prompt error settles turn 2 asynchronously, so its terminal can trail the marker.
-      assert.isTrue(
-        [...turn2, ...afterFail].some(
-          (event) => event.type === "turn.terminal" && event.status === "failed",
-        ),
-      );
+      if (![...turn2, ...afterFail].some(isFailedTerminal)) {
+        yield* session.until(isFailedTerminal);
+      }
       assert.isTrue(
         afterFail.some(
           (event) =>

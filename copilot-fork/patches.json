@@ -1363,6 +1363,13 @@
       "files": ["apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts"],
       "choice": "adapt upstream adapter test to fork suite",
       "reason": "Upstream AcpAdapter.test.ts does not exist in fork (AcpAdapterV2.test.ts); re-expressed the same assertions (single start, requiresSignIn, no fresh session) against the real mock agent."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "AcpRegistryAdapterV2.test.ts carryover-child failed-turn test",
+      "files": ["apps/server/src/orchestration-v2/Adapters/AcpRegistryAdapterV2.test.ts"],
+      "choice": "pre-existing flake; wait for the failed turn.terminal instead of requiring it before the marker",
+      "reason": "Failed 14/20 under parallel load on last green 5ac975f5bd (pre-existing). Test now waits for the failed terminal (times out if absent), so the assertion is unchanged; 40/40 passes under load."
     }
   ]
 }
