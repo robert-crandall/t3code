@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "cf49ef199fad16c35ae0d4db3b05311ba616f1fe",
+  "lastUpstreamMainSha": "4466d167b6279c4a6928b4879d6515c578e00254",
   "patches": [
     {
       "pr": 36617,
@@ -1218,7 +1218,7 @@
       "skipReason": "Clerk-only offline sign-in recovery in CloudAuthProvider and cloudAccountService; the fork uses self-hosted GitHub OAuth. Excluded from the upstream merge, so its files keep the fork side."
     }
   ],
-  "lastAuditedAt": "2026-12-22T12:26:36Z",
+  "lastAuditedAt": "2026-12-22T13:07:57Z",
   "decisions": [
     {
       "date": "2026-12-22",
@@ -1528,6 +1528,42 @@
       "files": ["apps/mobile/src/state/use-thread-pr.demand.test.tsx"],
       "choice": "fix-test",
       "reason": "Suite failed at import on the last green too: the fork's state/threads.ts reads background-thread preferences, pulling native expo storage into a jsdom test. Mocked ./preferences like threads.test.ts; assertions unchanged; passed 5/5 runs."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#52176 (4466d167b6)",
+      "files": [
+        "packages/contracts/src/scheduledTask.ts",
+        "packages/contracts/src/orchestratorMcp.ts",
+        "packages/contracts/src/environment.ts",
+        "apps/server/src/scheduledTasks/ScheduledTaskService.ts",
+        "apps/server/src/environment/ServerEnvironment.ts",
+        "apps/server/src/mcp/OrchestratorMcpService.ts",
+        "apps/server/src/mcp/toolkits/orchestrator/handlers.ts",
+        "apps/web/src/components/settings/ScheduledTasksSettings.tsx",
+        "apps/web/src/components/settings/scheduledTasksSettings.logic.ts",
+        "apps/mobile/src/features/settings/SettingsScheduledTasksRouteScreen.tsx",
+        "docs/user/project-settings.md"
+      ],
+      "choice": "both",
+      "reason": "Scheduling is fork-owned. Upstream sendMode (queue/auto steer, migration 144 send_mode/last_run_queued) coexists with the fork's background tag (fork_background_thread column); kept both in contracts, SQL, MCP, capabilities, web/mobile settings and docs."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#52176 (4466d167b6)",
+      "files": [
+        "apps/server/src/scheduledTasks/ScheduledTaskService.test.ts",
+        "apps/server/src/mcp/toolkits/core.test.ts"
+      ],
+      "choice": "both",
+      "reason": "Took upstream's new and extended tests (steer cases, declined steer, stale-save sendMode); kept all fork tests, added the fork's held-failure and cancelled cases to the parameterized run-outcome test, kept the fork background assertion next to upstream's sendMode check. Fork tests' ThreadManagement mocks gained upstream's event-sequence and message stubs that the new run watch reads."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#52176 (4466d167b6)",
+      "files": ["apps/server/src/provider/agentContextBudget.json"],
+      "choice": "measured",
+      "reason": "Set mcpToolListJsonBytes to the measured 64630 for the combined fork and upstream schedule_task schema."
     }
   ]
 }
