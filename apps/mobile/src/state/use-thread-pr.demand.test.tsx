@@ -57,6 +57,11 @@ vi.mock("../connection/runtime", async () => {
     ),
   };
 });
+// The fork's thread shells read background-thread preferences, which load native storage.
+vi.mock("./preferences", async () => {
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  return { mobilePreferencesAtom: Atom.make(AsyncResult.initial()) };
+});
 vi.mock("./server", async () => {
   const { Atom } = await import("effect/reactivity");
   const config = Atom.make({ environment: { capabilities: { threadPullRequests: true } } });

@@ -278,7 +278,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
                             Effect.tap((working) =>
                               Effect.gen(function* () {
                                 if (
-                                  working.length > 0 &&
+                                  working.atWork.length > 0 &&
                                   (yield* Deferred.isDone(trailingTranscriptGate.reached))
                                 ) {
                                   yield* Deferred.succeed(

@@ -7,6 +7,7 @@ import { Pressable, StatusBar, StyleSheet, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
@@ -81,6 +82,17 @@ export function WelcomeRouteScreen() {
     }
   }, [focused, isSignedIn, navigation, paired]);
 
+  if (isSignedIn) {
+    return (
+      <View
+        className="flex-1 items-center justify-center"
+        style={{ backgroundColor: colors.background }}
+      >
+        <AppActivityIndicator />
+      </View>
+    );
+  }
+
   return (
     <View className="flex-1" style={{ backgroundColor: colors.background }}>
       {focused ? <StatusBar barStyle={colors.statusBar} /> : null}
@@ -94,8 +106,6 @@ export function WelcomeRouteScreen() {
           alignItems: "center",
           paddingTop: insets.top,
           paddingBottom: Math.max(insets.bottom, 20) + 24,
-          paddingLeft: insets.left,
-          paddingRight: insets.right,
         }}
       >
         <WelcomeIntro>
@@ -173,20 +183,21 @@ export function WelcomeAfterSignOut() {
   const { colorScheme } = useControlTheme();
   const colors = palettes[colorScheme];
   const wasSignedIn = useRef(false);
-  const [covering, setCovering] = useState(false);
+  const [cover, setCover] = useState<"hidden" | "fading" | "ready">("hidden");
+  const covering = cover !== "hidden";
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Sign-in and the catalog change outside React; a sign-out that empties the catalog starts the cover.
   useEffect(() => {
     if (isSignedIn) wasSignedIn.current = true;
     if (isSignedIn !== false || !empty || !wasSignedIn.current) return;
     wasSignedIn.current = false;
-    setCovering(true);
+    setCover("fading");
   }, [empty, isSignedIn]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets the root navigator once the cover is opaque and drops the cover when Welcome reports it is on screen.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the cover until Welcome reports its native presentation has finished.
   useEffect(() => {
     if (!covering) return;
-    const uncover = () => setCovering(false);
+    const uncover = () => setCover("hidden");
     uncoverSignOut = uncover;
     let cancelled = false;
     // Welcome's first frame must already hold the decoded artwork, as at launch.
@@ -194,13 +205,7 @@ export function WelcomeAfterSignOut() {
       Promise.race([preloadWelcomeArt(colorScheme).catch(() => {}), wait(SIGN_OUT_PRELOAD_MS)]),
       wait(SIGN_OUT_FADE_MS),
     ]).then(() => {
-      if (cancelled) return;
-      whenRootNavigationReady(() =>
-        resetRootStack(rootNavigationRef, (state) => {
-          const home = state.routes.find((route) => route.name === "Home") ?? { name: "Home" };
-          return { ...state, index: 1, routes: [home, { name: "Welcome" }] };
-        }),
-      );
+      if (!cancelled) setCover("ready");
     });
     const limit = setTimeout(uncover, SIGN_OUT_COVER_MS);
     return () => {
@@ -209,6 +214,17 @@ export function WelcomeAfterSignOut() {
       if (uncoverSignOut === uncover) uncoverSignOut = null;
     };
   }, [colorScheme, covering]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets the root navigator once the cover is opaque.
+  useEffect(() => {
+    if (cover !== "ready") return;
+    whenRootNavigationReady(() =>
+      resetRootStack(rootNavigationRef, (state) => {
+        const home = state.routes.find((route) => route.name === "Home") ?? { name: "Home" };
+        return { ...state, index: 1, routes: [home, { name: "Welcome" }] };
+      }),
+    );
+  }, [cover]);
 
   if (!covering) return null;
   return (

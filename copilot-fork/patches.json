@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "2f622116cc6aaace52774f8d42e9a5aa2ec6097a",
+  "lastUpstreamMainSha": "cf49ef199fad16c35ae0d4db3b05311ba616f1fe",
   "patches": [
     {
       "pr": 36617,
@@ -1218,7 +1218,7 @@
       "skipReason": "Clerk-only offline sign-in recovery in CloudAuthProvider and cloudAccountService; the fork uses self-hosted GitHub OAuth. Excluded from the upstream merge, so its files keep the fork side."
     }
   ],
-  "lastAuditedAt": "2026-12-22T11:46:14Z",
+  "lastAuditedAt": "2026-12-22T12:26:36Z",
   "decisions": [
     {
       "date": "2026-12-22",
@@ -1473,6 +1473,61 @@
       ],
       "choice": "fork",
       "reason": "Fork uses self-hosted GitHub OAuth with no Clerk: kept the fork SettingsAuth route and useCloudAuth screens, dropped the Clerk AccountView sheet, Clerk catalog/override/patch and upstream minimumReleaseAgeExclude entries; only the mobile-nitro clerk-ios pin bump is taken."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#55654",
+      "files": [
+        "apps/mobile/src/features/connection/WelcomeRouteScreen.tsx",
+        "apps/mobile/src/features/layout/account-presentation.tsx",
+        "apps/mobile/src/features/layout/account-presentation.android.tsx"
+      ],
+      "choice": "both",
+      "reason": "Took upstream's Welcome cover state machine and signed-in spinner; kept fork useCloudAuth and SettingsAuth navigation, dropping the Clerk account-sheet atom (fork has no account sheet)."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#54917",
+      "files": [
+        "apps/server/src/checkpointing/CheckpointDiffQuery.test.ts",
+        "apps/server/src/orchestration-v2/CheckpointCaptureService.test.ts"
+      ],
+      "choice": "both",
+      "reason": "Took upstream's real-SQLite checkpoint test harness and ported the fork side-chat promotion tests (baseline-ref diff fallback, missing checkpoint reconciliation) onto it instead of Layer.mock fakes."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#55477",
+      "files": [
+        "apps/server/src/orchestration-v2/EffectWorker.test.ts",
+        "oxlint-plugin-t3code/legacy-mock-soup-allowlist.json"
+      ],
+      "choice": "both",
+      "reason": "Took upstream's mock-soup cleanup; ported the fork Copilot restart test (runtime-restart on detach/replace) onto upstream's executor harness via decorated services. Allowlist keeps only fork-retained suites upstream deleted (ProviderTurnControl/Start, RestartContinuation, RunExecution, ThreadFork.execution)."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#52165",
+      "files": ["apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.fork.test.ts"],
+      "choice": "upstream",
+      "reason": "subagentsOutlivingPrompt now returns {atWork,parked,ended}; fork companion test gates on atWork, which preserves its 'still working' intent."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code cf49ef199f",
+      "files": [
+        "apps/server/src/provider/agentContextBudget.json",
+        "apps/server/src/orchestration-v2/testkit/pullRequestFixtures.ts"
+      ],
+      "choice": "both",
+      "reason": "Set mcpToolListJsonBytes to the measured 64633 (upstream tools plus fork MCP tools); upstream's BackgroundPolicy test fixture gains the fork's desktop-activity fields."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "fork test (pre-existing failure on 5ac975f5bd)",
+      "files": ["apps/mobile/src/state/use-thread-pr.demand.test.tsx"],
+      "choice": "fix-test",
+      "reason": "Suite failed at import on the last green too: the fork's state/threads.ts reads background-thread preferences, pulling native expo storage into a jsdom test. Mocked ./preferences like threads.test.ts; assertions unchanged; passed 5/5 runs."
     }
   ]
 }
