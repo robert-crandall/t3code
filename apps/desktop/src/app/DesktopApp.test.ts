@@ -143,7 +143,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           relaunch: () => Effect.void,
         }),
         Effect.provideService(DesktopHostBootstrap.DesktopHostBootstrap, {
-          configure: Effect.void,
+          configure: () => Effect.void,
         } as DesktopHostBootstrap.DesktopHostBootstrap["Service"]),
         Effect.provideService(DesktopCloudAuth.DesktopCloudAuth, {
           start: Effect.void,

@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "1809b8df0fe610650b83535991cdde421c1ef875",
+  "lastUpstreamMainSha": "57761ea1b289851210f3ae4609cd9b50fe7b7943",
   "patches": [
     {
       "pr": 36617,
@@ -1218,5 +1218,77 @@
       "skipReason": "Clerk-only offline sign-in recovery in CloudAuthProvider and cloudAccountService; the fork uses self-hosted GitHub OAuth. Excluded from the upstream merge, so its files keep the fork side."
     }
   ],
-  "lastAuditedAt": "2026-12-20T23:13:59Z"
+  "lastAuditedAt": "2026-12-22T09:13:12Z",
+  "decisions": [
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#52177",
+      "files": [
+        "apps/desktop/src/app/DesktopHostBootstrap.ts",
+        "apps/desktop/src/app/DesktopHostBootstrap.test.ts",
+        "apps/desktop/src/app/DesktopApp.ts",
+        "apps/desktop/src/app/DesktopLifecycle.ts"
+      ],
+      "choice": "combined",
+      "reason": "Ported the upstream channel-switch prompt into the fork's Clerk-free DesktopHostBootstrap; channel-switch relaunch uses its execPath, otherwise the fork Linux launcher path is kept."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#54323",
+      "files": ["packages/contracts/src/settings.ts", "packages/contracts/src/settings.test.ts"],
+      "choice": "upstream",
+      "reason": "ClientSettingsPatch is now Partial<ClientSettings>; retired the fork's hand-maintained patch schema and moved fork patch-decode assertions to ClientSettingsSchema."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#54902",
+      "files": ["apps/web/src/components/settings/LabsSettingsPanel.tsx"],
+      "choice": "combined",
+      "reason": "Took the upstream Labs warning UI but kept fork useCloudAuth (self-hosted GitHub OAuth) instead of Clerk useAuth."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#54350",
+      "files": [
+        "apps/server/src/orchestration-v2/ProviderSessionManager.ts",
+        "apps/server/src/orchestration-v2/ProviderSessionManager.test.ts"
+      ],
+      "choice": "combined",
+      "reason": "Adopted upstream filtered subscribeEvents(accept) and FiberSet cleanup while keeping the fork permit-guarded close and instruction-invalidation flush; fork call sites now publish raw events."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#54301",
+      "files": ["packages/provider-acp-registry/src/server/adapter.ts"],
+      "choice": "combined",
+      "reason": "Took upstream type-only settings import alongside the fork isCopilotAcpRegistrySettings helper."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#54506",
+      "files": [
+        "packages/provider-acp/src/server/adapter.ts",
+        "apps/server/src/orchestration-v2/Adapters/AcpRegistryAdapterV2.test.ts"
+      ],
+      "choice": "combined",
+      "reason": "Kept upstream agentBackgroundWork roster plus fork resetRootSessionWork; adapted the new upstream test to wait for the idle roster because the fork turn start publishes an explicit empty roster."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code@57761ea1b2",
+      "files": [
+        "apps/server/src/orchestration-v2/ThreadLaunchService.test.ts",
+        "apps/server/src/orchestration-v2/ProviderTurnControlService.test.ts"
+      ],
+      "choice": "fork",
+      "reason": "Moved the fork initial-tags launch test onto upstream's makeLaunchFixture and renamed a fork projection stub to upstream getPendingNativeRequests."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code@57761ea1b2",
+      "files": ["apps/server/src/provider/agentContextBudget.json"],
+      "choice": "combined",
+      "reason": "Recorded the measured merged agent context budget."
+    }
+  ]
 }
