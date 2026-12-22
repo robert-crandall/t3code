@@ -446,7 +446,7 @@ const discoverAcpRegistryModelOptions = Effect.fn("AcpRegistryProbe.discoverMode
   function* (
     runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
     original: AcpRegistryLiveConfiguration,
-    result: AcpRegistryConfigurationProbeResult,
+    readResult: Effect.Effect<AcpRegistryConfigurationProbeResult>,
     discovery: AcpRegistryModelDiscovery,
   ) {
     const originalModelId = original.currentModelId;
@@ -459,7 +459,7 @@ const discoverAcpRegistryModelOptions = Effect.fn("AcpRegistryProbe.discoverMode
       // Each answer is a bounded batch; asking again after it publishes progress and
       // continues, and every model is tried at most once per probe.
       while (true) {
-        const modelIds = (yield* discovery.onProbed(result))
+        const modelIds = (yield* discovery.onProbed(yield* readResult))
           .filter((modelId) => !attempted.has(modelId) && offered.has(modelId))
           .slice(0, MODEL_DISCOVERY_BATCH_SIZE);
         if (modelIds.length === 0) return;
@@ -712,7 +712,8 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       return {
         resolved,
         started,
-        commands: normalizeAcpRegistryCommands(yield* Ref.get(commandsRef), knownSkills),
+        commandsRef,
+        knownSkills,
         liveConfiguration,
         runtime,
       };
@@ -730,7 +731,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
     );
     return yield* Effect.gen(function* () {
       const session = yield* openSession;
-      const result: AcpRegistryConfigurationProbeResult = {
+      const result = {
         probe: acpRegistryProbeResult(
           input.instanceId,
           session.started,
@@ -741,20 +742,25 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           },
           session.liveConfiguration,
         ),
-        slashCommands: session.commands.slashCommands,
-        skills: session.commands.skills,
         modelsFromModelSelect: session.liveConfiguration.modelsFromModelSelect === true,
       };
+      // Commands keep arriving during model discovery, so read the latest list for each publication.
+      const readResult = Ref.get(session.commandsRef).pipe(
+        Effect.map((commands): AcpRegistryConfigurationProbeResult => ({
+          ...result,
+          ...normalizeAcpRegistryCommands(commands, session.knownSkills),
+        })),
+      );
       // Runs in the probe session before it is deleted, outside the setup deadline.
       if (input.modelDiscovery !== undefined) {
         yield* discoverAcpRegistryModelOptions(
           session.runtime,
           session.liveConfiguration,
-          result,
+          readResult,
           input.modelDiscovery,
         );
       }
-      return result;
+      return yield* readResult;
     }).pipe(
       Effect.mapError((error) =>
         error._tag === "AcpRegistryOperationError" ? error : acpRegistryProbeFailure(error),
