@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "57761ea1b289851210f3ae4609cd9b50fe7b7943",
+  "lastUpstreamMainSha": "6cffa10cdfc73139b32a49f85b3143d3479a2fc2",
   "patches": [
     {
       "pr": 36617,
@@ -1218,7 +1218,7 @@
       "skipReason": "Clerk-only offline sign-in recovery in CloudAuthProvider and cloudAccountService; the fork uses self-hosted GitHub OAuth. Excluded from the upstream merge, so its files keep the fork side."
     }
   ],
-  "lastAuditedAt": "2026-12-22T09:13:12Z",
+  "lastAuditedAt": "2026-12-22T10:52:08Z",
   "decisions": [
     {
       "date": "2026-12-22",
@@ -1289,6 +1289,59 @@
       "files": ["apps/server/src/provider/agentContextBudget.json"],
       "choice": "combined",
       "reason": "Recorded the measured merged agent context budget."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code (Clerk passkey staging in build-desktop-artifact)",
+      "files": ["scripts/build-desktop-artifact.ts"],
+      "choice": "fork",
+      "reason": "The fork removed Clerk; upstream's stageClerkPasskeyNativeBinaries staging for @clerk/electron-passkeys stays dropped."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code (onnx binding prune + stage guard tests)",
+      "files": ["scripts/build-desktop-artifact.test.ts"],
+      "choice": "both",
+      "reason": "Kept the fork's preflight/universal/boolean-flag tests and added upstream's pruneOnnxBindings and StagePackageMutationOutsideStageError tests; restored the Cause import the merge dropped."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#54716",
+      "files": ["apps/server/src/scheduledTasks/ScheduledTaskService.test.ts"],
+      "choice": "both",
+      "reason": "Kept the fork's corrupted next_run_at dispatch test and added upstream's interrupted once/interval/fixed-time restart tests."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code (idle sidebar sorting strategy)",
+      "files": ["apps/web/src/components/Sidebar.tsx"],
+      "choice": "combined",
+      "reason": "Upstream builds the sorting strategy only while dragging (IDLE_SORTING_STRATEGY otherwise); the fork's readTrailingHeights and boundary-label omissions are passed through when dragging."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#55066 (4819838c06)",
+      "files": [
+        "apps/server/src/persistence/OrchestrationEventStore.ts",
+        "apps/server/src/orchestration-v2/EventSink.ts",
+        "apps/server/src/orchestration-v2/ProjectionStore.ts"
+      ],
+      "choice": "both",
+      "reason": "Kept upstream's single-decode append. Its projections store payload_json without schema defaults, so the fork compare-and-write never matched and instruction invalidation retried forever. Compare-and-write now canonicalizes the stored payload (decode then encode) before comparing."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#54350 (aef695befd)",
+      "files": ["apps/server/src/orchestration-v2/RunExecutionService.test.ts"],
+      "choice": "upstream",
+      "reason": "subscribeEvents became a filter-taking function that reads providerSession capabilities. Adapted the fork-only test fakes to the new shape; assertions unchanged."
+    },
+    {
+      "date": "2026-12-22",
+      "commitOrPr": "pingdotgg/t3code#48259 (d264d9ce06)",
+      "files": ["apps/server/src/orchestration-v2/ProviderTurnStartService.test.ts"],
+      "choice": "upstream",
+      "reason": "Upstream records pending worktree setup on disk when a failed hook leaves a checkout, replacing the in-memory hand-off. The fork test now expects setup to be pending right after the failure; reuse and single-create assertions kept."
     }
   ]
 }

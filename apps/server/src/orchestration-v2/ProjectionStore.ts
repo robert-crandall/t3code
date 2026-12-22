@@ -1726,6 +1726,14 @@ const decodeTurnItemPayload = Schema.decodeUnknownEffect(
 const decodeTurnItemPayloadSync = Schema.decodeUnknownSync(
   Schema.fromJsonString(OrchestrationV2TurnItemJsonSchema),
 );
+// Stored payload_json keeps the appended event's shape, which can omit fields the schema defaults
+// on decode; compare-and-write callers compare against this canonical form.
+export const canonicalProviderThreadPayloadJson = (json: string) =>
+  decodeProviderThreadPayload(json).pipe(Effect.flatMap(encodeProviderThreadPayload));
+export const canonicalTurnItemPayloadJson = (json: string) =>
+  decodeTurnItemPayload(json).pipe(Effect.flatMap(encodeTurnItemPayload));
+export const canonicalSubagentPayloadJson = (json: string) =>
+  decodeSubagentPayload(json).pipe(Effect.flatMap(encodeSubagentPayload));
 const decodeCheckpointScopePayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2CheckpointScopeJsonSchema),
 );

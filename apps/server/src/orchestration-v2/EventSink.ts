@@ -830,16 +830,20 @@ const layerBase: Layer.Layer<
     });
 
     // Appends the events only if the stored payload still matches, in one transaction.
-    const writeIfStoredPayloadMatches = <E>(
+    const writeIfStoredPayloadMatches = <E, C>(
       readStoredPayload: Effect.Effect<ReadonlyArray<{ readonly payload_json: string }>, E>,
+      canonicalize: (json: string) => Effect.Effect<string, C>,
       expectedJson: string,
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
     ) =>
       commitThenPublish(
         projectedThreadIds(events),
         Effect.gen(function* () {
-          const rows = yield* readStoredPayload;
-          if (rows[0]?.payload_json !== expectedJson) {
+          const stored = (yield* readStoredPayload)[0]?.payload_json;
+          if (
+            stored === undefined ||
+            (stored !== expectedJson && (yield* canonicalize(stored)) !== expectedJson)
+          ) {
             return {
               committed: false as const,
               storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
@@ -872,6 +876,7 @@ const layerBase: Layer.Layer<
           WHERE provider_thread_id = ${input.expected.id}
           LIMIT 1
         `,
+        ProjectionStore.canonicalProviderThreadPayloadJson,
         expectedJson,
         input.events,
       );
@@ -892,6 +897,7 @@ const layerBase: Layer.Layer<
           WHERE turn_item_id = ${input.expected.id}
           LIMIT 1
         `,
+        ProjectionStore.canonicalTurnItemPayloadJson,
         expectedJson,
         input.events,
       );
@@ -912,6 +918,7 @@ const layerBase: Layer.Layer<
           WHERE subagent_id = ${input.expected.id}
           LIMIT 1
         `,
+        ProjectionStore.canonicalSubagentPayloadJson,
         expectedJson,
         input.events,
       );
