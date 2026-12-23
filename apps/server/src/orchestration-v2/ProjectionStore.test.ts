@@ -50,7 +50,7 @@ import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import {
@@ -794,6 +794,8 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
       [{ latestRunLimit: 2 }, [4, 5]],
       [{ latestRunLimit: 2, runStatuses: ["rolled_back"] as const }, [1, 4, 5]],
       [{ includeLatestExecutedRun: true, runStatuses: ["rolled_back"] as const }, [1, 4]],
+      [{ includeLatestRun: true, runStatuses: ["rolled_back"] as const }, [1, 4]],
+      [{ includeLatestRun: true, runStatuses: [] as const }, [4]],
     ] as const) {
       const traced = traceSqlStatements();
       const recent = yield* store
@@ -2714,7 +2716,7 @@ it.effect("stopping a settled thread's idle provider session keeps its updatedAt
       status: "ready" as const,
       cwd: "/workspace",
       model: modelSelection.model,
-      capabilities: CodexProviderCapabilitiesV2,
+      capabilities: CodexProviderCapabilities,
       createdAt,
       updatedAt: createdAt,
       lastError: null,
@@ -3541,6 +3543,23 @@ it.effect("a new settlement of a worktree thread queues its settle script in the
     assert.deepEqual(yield* queued(), [
       { threadId: "thread:settle-script:worktree", settledAt: DateTime.formatIso(at(2)) },
     ]);
+
+    // Moving the settled thread drops its script with the move, so a restart cannot run it there.
+    const move = (worktreePath: string) =>
+      Effect.gen(function* () {
+        const thread = yield* store.getThread(ThreadId.make("thread:settle-script:worktree"));
+        yield* store.apply({
+          id: EventId.make(`event:settle-script:worktree:moved:${worktreePath}`),
+          type: "thread.metadata-updated",
+          threadId: thread.id,
+          occurredAt: now,
+          payload: { ...thread, worktreePath },
+        });
+      });
+    yield* move("/worktrees/a");
+    assert.lengthOf(yield* queued(), 1);
+    yield* move("/worktrees/x");
+    assert.deepEqual(yield* queued(), []);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -7973,7 +7992,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             status: "running",
             cwd: "/workspace",
             model: modelSelection.model,
-            capabilities: CodexProviderCapabilitiesV2,
+            capabilities: CodexProviderCapabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,
@@ -10075,7 +10094,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         status: "ready" as const,
         cwd: "/workspace",
         model: modelSelection.model,
-        capabilities: CodexProviderCapabilitiesV2,
+        capabilities: CodexProviderCapabilities,
         createdAt: now,
         updatedAt: now,
         lastError: null,
@@ -10194,7 +10213,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         status: "error" as const,
         cwd: "/workspace",
         model: modelSelection.model,
-        capabilities: CodexProviderCapabilitiesV2,
+        capabilities: CodexProviderCapabilities,
         createdAt: now,
         updatedAt: now,
         lastError: "provider process exited",

@@ -408,17 +408,14 @@ type AcpToolCallUpdate = Extract<
   { readonly sessionUpdate: "tool_call" | "tool_call_update" }
 >;
 
-type AcpSelectConfigOption = Extract<
-  EffectAcpSchema.SessionConfigOption,
-  { readonly type: "select" }
->;
-
 // ACP resolves options in the same category by array order.
-export function findModelConfigOption(
-  configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
-): AcpSelectConfigOption | undefined {
+export function findModelConfigOption<
+  Option extends Pick<EffectAcpSchema.SessionConfigOption, "category" | "id" | "type">,
+>(
+  configOptions: ReadonlyArray<Option> | null | undefined,
+): Extract<Option, { type: "select" }> | undefined {
   return configOptions?.find(
-    (option): option is AcpSelectConfigOption =>
+    (option): option is Extract<Option, { type: "select" }> =>
       option.category === "model" && option.type === "select" && option.id.trim().length > 0,
   );
 }

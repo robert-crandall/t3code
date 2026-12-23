@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "8a83968cde4b2d5c41ac88e5874e7dabefcade39",
+  "lastUpstreamMainSha": "4d12415794c4b6f6ae32a65bd3d21ea136c8eb80",
   "patches": [
     {
       "pr": 36617,
@@ -1768,6 +1768,55 @@
       "files": ["apps/mobile/app.config.ts"],
       "choice": "both",
       "reason": "Kept fork customScheme override; took upstream version 2.6.0."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "68e94006ff8 (#55591)",
+      "files": [
+        "apps/server/src/orchestration-v2/Adapters/*.fork.test.ts",
+        "packages/provider-acp/src/server/adapter.ts",
+        "packages/provider-acp-registry/src/server/adapter.ts",
+        "packages/provider-acp-registry/src/server/copilotAcp.ts",
+        "packages/provider-core/src/server/ProviderAdapter.ts"
+      ],
+      "choice": "upstream",
+      "reason": "Took the names without the V2 suffix and renamed fork code and companion tests to match. Fork Copilot runtime, HTTP MCP and steering behavior is unchanged."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "d74b36b35be (#55887)",
+      "files": ["packages/provider-acp/src/server/adapter.ts"],
+      "choice": "both",
+      "reason": "Kept the fork carryover block and applied the upstream filter there, so a waking turn lists only awaited commands that still run."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "14813f466ec (#55927)",
+      "files": [
+        "packages/provider-acp/src/server/runtimeModel.ts",
+        "packages/provider-acp/src/server/sessionConfig.ts",
+        "packages/provider-acp/src/server/sessionConfig.test.ts"
+      ],
+      "choice": "both",
+      "reason": "Kept fork #36213 later model selectors and took the upstream long-list handling. findModelConfigOption is now generic so both input types fit."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "4d12415794",
+      "files": [
+        "apps/web/src/components/Sidebar.tsx",
+        "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
+        "packages/contracts/src/settings.ts"
+      ],
+      "choice": "both",
+      "reason": "Kept fork side chats and wrapped titles and added the upstream group tint setting."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "4d12415794",
+      "files": ["apps/mobile/app.config.ts"],
+      "choice": "both",
+      "reason": "Kept the fork customScheme override and took upstream version 2.6.1."
     }
   ]
 }

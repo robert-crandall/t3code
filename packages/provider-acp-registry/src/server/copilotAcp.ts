@@ -11,9 +11,9 @@ import {
 } from "@t3tools/provider-acp/server/clientPolicy";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import type {
-  AcpAdapterV2ExtensionContext,
-  AcpAdapterV2Flavor,
-  AcpAdapterV2SubagentUpdate,
+  AcpAdapterExtensionContext,
+  AcpAdapterFlavor,
+  AcpAdapterSubagentUpdate,
 } from "@t3tools/provider-acp/server/adapter";
 
 // The opt-in raw feed identifies each chunk by the preceding assistant.*_delta task call id.
@@ -38,7 +38,7 @@ const decodeCopilotSteeringResult = Schema.decodeUnknownOption(
  * `_session/steering` content blocks while a turn is running; `promptRequired` declines so
  * orchestration falls back to a normal `session/prompt`.
  */
-export const copilotSteering: NonNullable<AcpAdapterV2Flavor["steering"]> = {
+export const copilotSteering: NonNullable<AcpAdapterFlavor["steering"]> = {
   supported: (initializeResult) =>
     Option.isSome(decodeCopilotSteeringCapability(initializeResult._meta)),
   send: (runtime, sessionId, text, images) => {
@@ -234,7 +234,7 @@ export function makeCopilotSubagentRouting() {
     }
   };
 
-  const registerExtensions = (context: AcpAdapterV2ExtensionContext) => {
+  const registerExtensions = (context: AcpAdapterExtensionContext) => {
     const runtimeSessions = new Map<string, CopilotSessionAttribution>();
     sessionsByRuntime.set(context.runtime, runtimeSessions);
     return context.runtime.handleExtNotification(
@@ -390,7 +390,7 @@ export function makeCopilotSubagentRouting() {
 
 export function extractCopilotSubagentUpdate(
   tool: AcpToolCallState,
-): AcpAdapterV2SubagentUpdate | undefined {
+): AcpAdapterSubagentUpdate | undefined {
   const input = record(tool.data.rawInput);
   if (typeof input?.agent_type !== "string" || typeof input.prompt !== "string") return undefined;
   const output = record(tool.data.rawOutput)?.content;

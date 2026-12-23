@@ -23,8 +23,8 @@ import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
-import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
+import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -41,13 +41,11 @@ const forkCases = (
   const driver = ProviderDriverKind.make(driverName);
   const instanceId = ProviderInstanceId.make(driver);
   const modelSelection = { instanceId, model: "test-model" };
-  const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
     instanceId,
     driver,
     getCapabilities: () =>
-      Effect.succeed(
-        driver === "codex" ? CodexProviderCapabilitiesV2 : ClaudeProviderCapabilitiesV2,
-      ),
+      Effect.succeed(driver === "codex" ? CodexProviderCapabilities : ClaudeProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: () => Effect.die("Execution is paused after dispatch for handoff inspection"),
   };
@@ -867,7 +865,7 @@ it.effect(
                 status: "running",
                 cwd: "/workspace",
                 model: "test-model",
-                capabilities: CodexProviderCapabilitiesV2,
+                capabilities: CodexProviderCapabilities,
                 createdAt: now,
                 updatedAt: now,
                 lastError: null,
@@ -1244,12 +1242,12 @@ const runForkWithFailingNativeSource = (forkFailures: number) => {
   const driver = ProviderDriverKind.make("claudeAgent");
   const instanceId = ProviderInstanceId.make("claudeAgent");
   const modelSelection = { instanceId, model: "test-model" };
-  const started = Deferred.makeUnsafe<ProviderAdapter.ProviderAdapterV2TurnInput>();
+  const started = Deferred.makeUnsafe<ProviderAdapter.ProviderAdapterTurnInput>();
   let forkCalls = 0;
-  const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
       Effect.gen(function* () {
@@ -1265,7 +1263,7 @@ const runForkWithFailingNativeSource = (forkFailures: number) => {
             status: "ready",
             cwd: "/tmp/fork-missing-native-source",
             model: modelSelection.model,
-            capabilities: ClaudeProviderCapabilitiesV2,
+            capabilities: ClaudeProviderCapabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,
@@ -1302,7 +1300,7 @@ const runForkWithFailingNativeSource = (forkFailures: number) => {
                   nativeThreadRef: { driver, nativeId: "native-forked", strength: "strong" },
                   updatedAt: now,
                 }),
-        } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+        } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
       }),
   };
   return Effect.gen(function* () {
@@ -1521,9 +1519,9 @@ it.effect(
               model: "test-model",
               // What the agent advertised at initialize: `session/fork`, no turn-level fork.
               capabilities: {
-                ...ClaudeProviderCapabilitiesV2,
+                ...ClaudeProviderCapabilities,
                 threads: {
-                  ...ClaudeProviderCapabilitiesV2.threads,
+                  ...ClaudeProviderCapabilities.threads,
                   canForkThread: true,
                   canForkFromTurn: false,
                 },
@@ -1619,9 +1617,9 @@ it.effect(
               // Before a session negotiates, an ACP adapter cannot know the agent forks.
               getCapabilities: () =>
                 Effect.succeed({
-                  ...ClaudeProviderCapabilitiesV2,
+                  ...ClaudeProviderCapabilities,
                   threads: {
-                    ...ClaudeProviderCapabilitiesV2.threads,
+                    ...ClaudeProviderCapabilities.threads,
                     canForkThread: false,
                     canForkFromTurn: false,
                   },
