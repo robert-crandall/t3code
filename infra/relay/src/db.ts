@@ -32,6 +32,8 @@ export class RelayTransactions extends Context.Service<
   );
 }
 
+// The Worker binding is named after the looked-up id or name; both come from Config, which Alchemy
+// binds into the Worker, so they resolve the same at runtime as at deploy.
 export const RelayHyperdrive = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
   const hyperdriveId = Option.getOrUndefined(
@@ -41,7 +43,7 @@ export const RelayHyperdrive = Effect.gen(function* () {
     ),
   );
   if (hyperdriveId) {
-    return Cloudflare.Hyperdrive.lookup("RelayHyperdrive", {
+    return Cloudflare.Hyperdrive.Connection.lookup({
       hyperdriveId: hyperdriveId.trim(),
     });
   }
@@ -49,5 +51,5 @@ export const RelayHyperdrive = Effect.gen(function* () {
   const name = (yield* Config.String("RELAY_HYPERDRIVE_NAME").pipe(
     Config.withDefault(defaultName),
   )).trim();
-  return Cloudflare.Hyperdrive.lookup("RelayHyperdrive", { name });
+  return Cloudflare.Hyperdrive.Connection.lookup({ name });
 });

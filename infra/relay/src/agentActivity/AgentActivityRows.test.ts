@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
-import { makePgliteRelayDb } from "../persistence/pgliteTestDb.ts";
+import { makePgliteRelayDb } from "../../testkit/PGliteRelayDb.ts";
 import { relayAgentActivityRows } from "../persistence/schema.ts";
 import * as AgentActivityRows from "./AgentActivityRows.ts";
 

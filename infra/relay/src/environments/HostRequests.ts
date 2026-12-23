@@ -325,7 +325,7 @@ export class AccountAddresses extends Context.Service<
   }
 >()("t3code-relay/environments/HostRequests/AccountAddresses") {}
 
-export const layerClerkAccountAddresses = Layer.succeed(
+export const layerAccountAddresses = Layer.succeed(
   AccountAddresses,
   AccountAddresses.of({
     verifiedDigests: Effect.fn("AccountAddresses.verifiedDigests")(() => Effect.succeed([])),

@@ -6,7 +6,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { PgDialect } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
-import { makePgliteRelayDb } from "../persistence/pgliteTestDb.ts";
+import { makePgliteRelayDb } from "../../testkit/PGliteRelayDb.ts";
 import { relayEnvironmentLinks, relayManagedEndpointAllocations } from "../persistence/schema.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 

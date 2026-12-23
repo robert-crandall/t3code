@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "7125f835829c55f99877c3b1d4d8c6a41fc69209",
+  "lastUpstreamMainSha": "8a3b2f748c7ef9b82c74f6acb8ae27efa74a1f8e",
   "patches": [
     {
       "pr": 36617,
@@ -1911,6 +1911,41 @@
       ],
       "choice": "Drop the unused useThreadShells hook and keep useSidebarSideChats, the custom mobile scheme and Copilot steering by interrupt and restart.",
       "reason": "Upstream removed the hook's last use. The other three are fork features."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "07c10c2f874 (pingdotgg/t3code#56590)",
+      "files": [
+        "infra/relay/src/runtime.ts",
+        "infra/relay/src/worker.ts",
+        "infra/relay/testkit/PGliteRelayDb.ts",
+        "infra/relay/src/**/*.test.ts"
+      ],
+      "choice": "Adopt upstream's relay runtime.ts split and PGlite testkit, wired for the fork's GitHub OAuth sessions, Hyperdrive and local crypto. Drop upstream's stories and memory testkit, and keep every fork relay unit test.",
+      "reason": "The stories exercise Clerk identities, account deletion and mobile telemetry, which the self-hosted relay does not have. Deleting the unit tests upstream replaced with them would lose fork auth coverage."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "e553b5b8aec (pingdotgg/t3code#56616)",
+      "files": [
+        ".github/workflows/deploy-relay.yml",
+        ".github/workflows/relay-preview.yml",
+        "infra/relay/package.json"
+      ],
+      "choice": "Keep the fork's relay deploy and preview workflows without the live E2E staging gate; take upstream's preview cleanup.",
+      "reason": "The gate runs Clerk-backed live stories against upstream's staging relay. The fork has neither."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "b51b43fd190 (pingdotgg/t3code#56694)",
+      "files": [
+        "infra/relay/src/db.ts",
+        "infra/relay/package.json",
+        "pnpm-workspace.yaml",
+        "pnpm-lock.yaml"
+      ],
+      "choice": "Take alchemy beta.88 and move the fork's Hyperdrive lookup to Hyperdrive.Connection.lookup.",
+      "reason": "beta.88 removes Hyperdrive.lookup and names the Worker binding after the looked-up id or name. Both come from Config that Alchemy binds into the Worker, so deploy and runtime agree."
     }
   ]
 }
