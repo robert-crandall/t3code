@@ -89,6 +89,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     accessToken: "cli-access-token",
     refreshToken: "cli-refresh-token",
     expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+    issuer: "https://relay.example.test",
   };
 
   function makeMemorySecretStore(initial: Iterable<readonly [string, string]> = []) {

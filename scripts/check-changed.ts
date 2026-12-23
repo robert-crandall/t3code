@@ -365,7 +365,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const changedFiles = gitPaths(root, "diff", ["--name-only", "--no-renames", base, "--"]);
   const untrackedFiles = gitPaths(root, "ls-files", ["--others", "--exclude-standard"]);
   const listChangedFiles = Effect.gen(function* () {
-    return [...new Set([...(yield* changedFiles), ...(yield* untrackedFiles)])].sort();
+    // No check reads the vendored repositories, and one resync lists enough paths to overflow argv.
+    return [...new Set([...(yield* changedFiles), ...(yield* untrackedFiles)])]
+      .filter((file) => !file.startsWith(".repos/"))
+      .sort();
   });
   let files = yield* listChangedFiles;
 
