@@ -5,11 +5,10 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { toastManager } from "../components/ui/toast";
-import { m } from "../i18n/messages";
 import { useRightPanelStore } from "../rightPanelStore";
 import { threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -20,6 +19,7 @@ export { canPromoteSideChatThread } from "./useThreadActions";
 export function usePromoteSideChat() {
   const navigate = useNavigate();
   const gt = useGT();
+  const m = useMessages();
   const promoteMutation = useAtomCommand(threadEnvironment.promoteSideChat, {
     reportFailure: false,
   });

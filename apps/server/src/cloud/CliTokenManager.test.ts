@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -125,11 +126,33 @@ const expiredStoredToken = new TextEncoder().encode(
   }),
 );
 
+const layerUnusedExternalLauncher = Layer.succeed(
+  ExternalLauncher.ExternalLauncher,
+  ExternalLauncher.ExternalLauncher.of({
+    resolveAvailableEditors: () => Effect.die("unused"),
+    resolveFileManagerRevealKind: () => Effect.die("unused"),
+    resolveSettledAvailableEditors: () => Effect.die("unused"),
+    resolveSettledFileManagerRevealKind: () => Effect.die("unused"),
+    launchBrowser: () => Effect.die("unused"),
+    launchEditor: () => Effect.die("unused"),
+  }),
+);
+
+const layerSeededSecretStore = ServerSecretStore.layer.pipe(
+  Layer.tap((context) =>
+    Context.get(context, ServerSecretStore.ServerSecretStore).set(
+      "cloud-cli-oauth-token",
+      expiredStoredToken,
+    ),
+  ),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-cli-token-manager-" })),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.orDie,
+);
+
 const provideRefreshManager = (
   httpClient: HttpClient.HttpClient,
-  secrets = Layer.mock(ServerSecretStore.ServerSecretStore)({
-    get: () => Effect.succeedSome(expiredStoredToken),
-  }),
+  secrets: Layer.Layer<ServerSecretStore.ServerSecretStore> = layerSeededSecretStore,
 ) =>
   Effect.provide(
     CliTokenManager.layer.pipe(
@@ -137,7 +160,7 @@ const provideRefreshManager = (
         Layer.mergeAll(
           Layer.succeed(HttpClient.HttpClient, httpClient),
           secrets,
-          Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+          layerUnusedExternalLauncher,
           NodeServices.layer,
           NodeCrypto.layer,
         ),
@@ -197,10 +220,16 @@ it.effect(
       const releaseRequest = yield* Deferred.make<void>();
       const persistStarted = yield* Deferred.make<void>();
       const releasePersist = yield* Deferred.make<void>();
-      let stored = expiredStoredToken;
       let reads = 0;
+      let tokenExchangeRequests = 0;
       const httpClient = HttpClient.make((request) =>
         Effect.gen(function* () {
+          if (request.url.endsWith("/v1/auth/token")) {
+            tokenExchangeRequests++;
+            if (tokenExchangeRequests > 1) {
+              return yield* Effect.die("unexpected second /v1/auth/token request");
+            }
+          }
           yield* Deferred.succeed(requestStarted, undefined);
           yield* Deferred.await(releaseRequest);
           return HttpClientResponse.fromWeb(
@@ -214,19 +243,25 @@ it.effect(
           );
         }),
       );
-      const secrets = Layer.mock(ServerSecretStore.ServerSecretStore)({
-        get: () =>
-          Effect.sync(() => {
-            reads++;
-            return Option.some(stored);
-          }),
-        set: (_name, value) =>
-          Effect.gen(function* () {
-            yield* Deferred.succeed(persistStarted, undefined);
-            yield* Deferred.await(releasePersist);
-            stored = new Uint8Array(value);
-          }),
-      });
+      const secrets = Layer.effect(
+        ServerSecretStore.ServerSecretStore,
+        Effect.gen(function* () {
+          const real = yield* ServerSecretStore.ServerSecretStore;
+          return ServerSecretStore.ServerSecretStore.of({
+            ...real,
+            get: (name) =>
+              Effect.sync(() => {
+                reads++;
+              }).pipe(Effect.andThen(real.get(name))),
+            set: (name, value) =>
+              Effect.gen(function* () {
+                yield* Deferred.succeed(persistStarted, undefined);
+                yield* Deferred.await(releasePersist);
+                yield* real.set(name, value);
+              }),
+          });
+        }),
+      ).pipe(Layer.provide(layerSeededSecretStore));
 
       yield* Effect.gen(function* () {
         const manager = yield* CliTokenManager.CloudCliTokenManager;
@@ -238,11 +273,17 @@ it.effect(
           ),
           "refresh failed before reaching the endpoint",
         );
+        // The refresh re-reads under the cross-process lock, so count from here.
+        const readsBeforeWaiters = reads;
         const waiter = yield* manager.getExisting.pipe(
           Effect.forkChild({ startImmediately: true }),
         );
         yield* Fiber.interrupt(waiter);
-        assert.equal(reads, 1, "queued caller must not read credentials during refresh");
+        assert.equal(
+          reads,
+          readsBeforeWaiters,
+          "queued caller must not read credentials during refresh",
+        );
         const interruption = yield* Fiber.interrupt(refresh).pipe(
           Effect.forkChild({ startImmediately: true }),
         );
@@ -255,12 +296,14 @@ it.effect(
         const reader = yield* manager.getExisting.pipe(
           Effect.forkChild({ startImmediately: true }),
         );
-        assert.equal(reads, 1, "credential lock must cover persistence");
+        assert.equal(reads, readsBeforeWaiters, "credential lock must cover persistence");
         yield* Deferred.succeed(releasePersist, undefined);
         yield* Fiber.join(interruption);
         const token = Option.getOrThrow(yield* Fiber.join(reader));
         assert.equal(token.refreshToken, "rotated-refresh");
         assert.equal(token.accessToken, "rotated-access");
+        assert.equal(tokenExchangeRequests, 1);
+        assert.equal(reads, readsBeforeWaiters + 1);
       }).pipe(
         Effect.ensuring(Deferred.succeed(releaseRequest, undefined)),
         Effect.ensuring(Deferred.succeed(releasePersist, undefined)),

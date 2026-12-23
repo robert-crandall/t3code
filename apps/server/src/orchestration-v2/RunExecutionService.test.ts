@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
@@ -67,7 +68,10 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 
-const runExecutionLayer = RunExecutionService.layer.pipe(Layer.provide(ThreadViewers.layer));
+const runExecutionLayer = RunExecutionService.layer.pipe(
+  Layer.provide(ThreadViewers.layer),
+  Layer.provide(NodeServices.layer),
+);
 
 // Fakes with subscribeEvents must report whether the session hosts several provider threads.
 const singleThreadProviderSession = {

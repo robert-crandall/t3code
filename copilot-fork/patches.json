@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "4d12415794c4b6f6ae32a65bd3d21ea136c8eb80",
+  "lastUpstreamMainSha": "608bee29b96f2f2061736f7abd82b826202e6d22",
   "patches": [
     {
       "pr": 36617,
@@ -1817,6 +1817,51 @@
       "files": ["apps/mobile/app.config.ts"],
       "choice": "both",
       "reason": "Kept the fork customScheme override and took upstream version 2.6.1."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "608bee29b9",
+      "files": ["apps/server/src/orchestration-v2/ProviderSessionManager.ts"],
+      "choice": "Take upstream idle-fiber identity and requestIdleRelease; keep the fork onlyIfRuntime, live-request keepIf, pinExpired and stale-fiber retry.",
+      "reason": "Upstream structure replaces idleGeneration, and the fork guards still protect live Copilot/ACP sessions."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "608bee29b9",
+      "files": [
+        "apps/server/src/relay/AgentAwarenessRelay.ts",
+        "apps/server/src/relay/AgentAwarenessRelay.test.ts",
+        "apps/server/src/relay/AgentAwarenessRelay.fork.test.ts"
+      ],
+      "choice": "Take upstream makeWithSource, environment identity and persisted pending removals; keep fork desktop suppression and silent settlement during the completion hold (no heldCompletions). Upstream's two alert-on-settle cases are replaced by the fork's silence cases.",
+      "reason": "Fork #36 made settled threads stay silent; restart-safe removals are compatible with it."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "608bee29b9",
+      "files": [
+        "apps/server/src/orchestration-v2/RunExecutionService.ts",
+        "apps/server/src/assets/MessageMediaSizes.ts"
+      ],
+      "choice": "Skip the detached media-size read for replies that embed no image.",
+      "reason": "The read yielded between a reply's two final snapshots, so a due idle flush could write stale streaming text after the final message."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "608bee29b9",
+      "files": [
+        "apps/server/src/**/*.fork.test.ts",
+        "oxlint-plugin-t3code/legacy-mock-soup-allowlist.json"
+      ],
+      "choice": "Upstream test files take the upstream version; fork-only cases live in *.fork.test.ts companions, allowlisted for the mock-soup lint where needed.",
+      "reason": "Upstream moved these suites to real layers; keeping both sets of assertions apart makes later merges smaller."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "608bee29b9",
+      "files": ["package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml", "infra/relay/src/db.ts"],
+      "choice": "Take upstream dependency updates; keep the fork minimumReleaseAge without excludes and the fork's Planetscale removal.",
+      "reason": "All changed locked versions are at least 7 days old."
     }
   ]
 }

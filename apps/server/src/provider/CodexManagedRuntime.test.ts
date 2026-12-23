@@ -6,7 +6,12 @@ import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { CodexSettings, EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  CodexSettings,
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -30,16 +35,11 @@ const decodeCommand = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.Array(Schema.String)])),
 );
 it.live.each([
-  ...(["managed", "local"] as const).flatMap((source) =>
-    (["primary", "additional"] as const).map((account) => ({ source, account, host: "Node" })),
-  ),
-  // The desktop runs the server on its Electron binary as Node; Codex's env has that mode removed.
-  ...(HostProcess.Platform.defaultValue() === "win32"
-    ? []
-    : [{ source: "managed", account: "primary", host: "Electron" } as const]),
+  { source: "managed", account: "primary" },
+  { source: "local", account: "additional" },
 ] as const)(
-  "$source Codex $account account on $host shares home state without routing owned tokens through ambient CLI overrides",
-  ({ source, account, host }) =>
+  "$source Codex $account account shares home state without routing owned tokens through ambient CLI overrides",
+  ({ source, account }) =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make(
         account === "primary" ? "codex" : "codex-personal",
@@ -47,42 +47,9 @@ it.live.each([
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const sharedHome = yield* fs.makeTempDirectoryScoped({ prefix: "codex-shared-home-" });
-      // Stands in for Electron: Node only when ELECTRON_RUN_AS_NODE is set, otherwise an app launch.
-      const electronPath = path.join(sharedHome, "fake-electron");
-      yield* fs.writeFileString(
-        electronPath,
-        `#!/bin/sh\n[ "$ELECTRON_RUN_AS_NODE" = 1 ] || { echo "started as an Electron app" >&2; exit 9; }\nexec ${JSON.stringify(process.execPath)} "$@"\n`,
-      );
-      yield* fs.chmod(electronPath, 0o755);
-      // Pinned, so a test run from inside the desktop app still covers a plain Node server.
-      const { ELECTRON_RUN_AS_NODE: _hostMode, ...nodeEnvironment } = process.env;
-      const electronHost = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        host === "Node"
-          ? effect.pipe(Effect.provideService(HostProcess.Environment, nodeEnvironment))
-          : effect.pipe(
-              Effect.provideService(HostProcess.ExecutablePath, electronPath),
-              Effect.provideService(HostProcess.Environment, {
-                ...nodeEnvironment,
-                ELECTRON_RUN_AS_NODE: "1",
-              }),
-            );
       yield* fs.writeFileString(path.join(sharedHome, "auth.json"), "native-auth-unchanged");
       yield* fs.writeFileString(path.join(sharedHome, "config.toml"), "# shared config\n");
-      const data = new Map<string, Uint8Array>();
       let renewals = 0;
-      const secrets = ServerSecretStore.ServerSecretStore.of({
-        get: (key) => Effect.sync(() => Option.fromUndefinedOr(data.get(key))),
-        set: (key, value) =>
-          Effect.sync(() => {
-            data.set(key, value);
-          }),
-        remove: (key) =>
-          Effect.sync(() => {
-            data.delete(key);
-          }),
-        create: () => Effect.die("unused"),
-        getOrCreateRandom: () => Effect.die("unused"),
-      });
       let leases = 0;
       const executable = {
         executablePath:
@@ -91,7 +58,14 @@ it.live.each([
         source,
         version: "0.156.1",
       };
-      const layerInstaller = Layer.mock(CodexInstallation.CodexInstallation)({
+      const unusedInstaller = (operation: string) =>
+        Effect.die(
+          new CodexInstallation.CodexInstallationError({
+            operation,
+            detail: "Unused in CodexManagedRuntime test.",
+          }),
+        );
+      const installer = CodexInstallation.CodexInstallation.of({
         managedDirectory: "/isolated/tools/codex",
         resolve: () => Effect.succeed(executable),
         acquire: () =>
@@ -104,6 +78,25 @@ it.live.each([
             );
             return executable;
           }),
+        compatibility: () => Effect.undefined,
+        start: unusedInstaller("start"),
+        cancel: () => unusedInstaller("cancel"),
+        state: Effect.succeed({
+          driver: ProviderDriverKind.make("codex"),
+          operationId: null,
+          phase: "idle",
+          downloadedBytes: 0,
+          totalBytes: null,
+          version: null,
+          installedVersion: null,
+          executablePath: null,
+          source: null,
+          canRemove: false,
+          message: null,
+        }),
+        changes: Stream.empty,
+        checkForUpdate: Effect.void,
+        remove: () => unusedInstaller("remove"),
       });
       yield* Effect.gen(function* () {
         const store = yield* ProviderCredentialStore.make("codex-chatgpt", instanceId);
@@ -134,7 +127,7 @@ it.live.each([
           enabled: true,
           config: decodeSettings({ setupMode: "managed", homePath: sharedHome }),
           environment: ambient,
-        }).pipe(electronHost);
+        });
         yield* Effect.gen(function* () {
           const effective = yield* runtime.resolve;
           assert.strictEqual(leases, 1);
@@ -207,12 +200,6 @@ it.live.each([
               stderr: "",
               code: 0,
             });
-            if (host === "Electron") {
-              // The launcher is replaced in place; nothing else accumulates beside it.
-              assert.deepEqual(yield* fs.readDirectory(path.dirname(command)), [
-                path.basename(command),
-              ]);
-            }
             const saved = Option.getOrThrow(yield* runtime.auth.read);
             // Inside the renewal margin (2 min left, outside the old 60 s window) so Codex
             // never caches a token that can expire before its next helper refresh.
@@ -261,13 +248,13 @@ it.live.each([
           process.execPath,
           NodeURL.fileURLToPath(new URL("../bin.ts", import.meta.url)),
         ]),
-        Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
+        Effect.provide(ServerSecretStore.layer),
         Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
           getEnvironmentId: Effect.succeed(
             EnvironmentId.make("00000000-0000-4000-8000-000000000001"),
           ),
         }),
-        Effect.provide(layerInstaller),
+        Effect.provideService(CodexInstallation.CodexInstallation, installer),
         Effect.provideService(
           HttpClient.HttpClient,
           HttpClient.make((request) =>

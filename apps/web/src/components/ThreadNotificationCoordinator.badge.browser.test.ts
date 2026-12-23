@@ -1,3 +1,4 @@
+import { getMessages } from "gt-react";
 import type { AnyRouter } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -292,6 +293,7 @@ it.each(["hasPendingApprovals"] as const)(
     await using app = setup();
     app.start();
     state.shells.set("one", shell({ [flag]: true }));
+    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
     expect(state.badge).toHaveBeenLastCalledWith(1);
     const notification = TestNotification.sent[0]!;
     notification.dispatchEvent(new Event("click"));
@@ -321,6 +323,7 @@ it.each(["hasPendingApprovals"] as const)(
     state.shells.set("one", waiting("turn-2", "request-1"));
     state.shells.set("one", waiting("turn-2", "request-2"));
     const title = flag === "hasPendingApprovals" ? "Approval needed" : "Input needed";
+    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
     expect(TestNotification.sent.map(({ title }) => title)).toEqual([title, title]);
   },
 );
@@ -359,6 +362,7 @@ it.each([false])(
       "one",
       watching("turn", "completed", "2026-09-13T07:00:01.000Z", false, monitor),
     );
+    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
     expect(titles()).toEqual(["Thread completed"]);
 
     state.shells.set("one", watching("wake", "running", null, true, monitor));
@@ -383,6 +387,7 @@ it.each([false])(
     state.shells.set("one", watching("final", "running", null, false, []));
     vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
     state.shells.set("one", watching("final", "completed", "2026-09-13T07:00:11.000Z", false, []));
+    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
     expect(titles()).toEqual(["Thread completed", "Thread completed"]);
     expect(state.sound).toHaveBeenCalledTimes(2);
   },
@@ -420,6 +425,7 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
     });
     state.shells.set("one", shell(completed, asking, offline, done));
 
+    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
     expect(TestNotification.sent.map(({ title }) => title)).toEqual([
       "Approval needed",
       "Thread completed",
@@ -454,6 +460,7 @@ it("closes a completion notification once the thread is read on another client",
     }),
   });
   state.shells.set("one", completed(null));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   const notification = TestNotification.sent[0]!;
   expect(notification.title).toBe("Thread completed");
   expect(state.badge).toHaveBeenLastCalledWith(1);
@@ -471,6 +478,7 @@ it("gives each Windows notification for a thread its own tag and closes the prev
     shell({ hasPendingApprovals: true, pendingRequestId });
   state.shells.set("one", waiting("request-1"));
   state.shells.set("one", waiting("request-2"));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
   const [first, second] = TestNotification.sent;
   expect(second!.tag).not.toBe(first!.tag);
   expect(first!.close).toHaveBeenCalled();
@@ -484,6 +492,8 @@ it("gives each Windows notification for a thread its own tag and closes the prev
 
 it("notifies side chat completion and failure without duplicating approvals, suppresses when open in right panel, and opens in parent panel on click", async () => {
   await using app = setup();
+  // Notifications wait for their messages, so an absence needs those settled first.
+  const settleMessages = () => getMessages();
   useRightPanelStore.setState(useRightPanelStore.getInitialState());
   const parent = { id: "parent", title: "Parent thread" };
   const sideChatRunning = { id: "side-1", title: "Side question", sideChatOf: "parent" };
@@ -506,7 +516,9 @@ it("notifies side chat completion and failure without duplicating approvals, sup
       },
     }),
   );
-  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Side chat completed"]);
+  await vi.waitFor(() =>
+    expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Side chat completed"]),
+  );
   TestNotification.sent[0]!.dispatchEvent(new Event("click"));
   expect(state.navigate).toHaveBeenCalledWith({
     to: "/$environmentId/$threadId",
@@ -534,6 +546,7 @@ it("notifies side chat completion and failure without duplicating approvals, sup
       },
     }),
   );
+  await settleMessages();
   expect(state.toast).not.toHaveBeenCalled();
 
   // Switching to another thread allows the failure toast, and opening the side chat closes it.
@@ -551,7 +564,7 @@ it("notifies side chat completion and failure without duplicating approvals, sup
       },
     }),
   );
-  expect(state.toast).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(1));
   expect(state.toast.mock.calls[0]?.[0]).toMatchObject({
     title: "Side chat failed",
     description: "Side question",
@@ -574,6 +587,7 @@ it("notifies side chat completion and failure without duplicating approvals, sup
       },
     }),
   );
+  await settleMessages();
   expect(TestNotification.sent).toHaveLength(1);
 });
 
@@ -639,6 +653,7 @@ it("follows this tab's project filter without replaying suppressed alerts", asyn
     shell({ latestTurn: { turnId: "next", state: "running", completedAt: null } }),
   );
   state.shells.set("one", completed("next", "2026-09-13T07:00:05.000Z"));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(titles()).toEqual(["Thread completed"]);
 
   useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
@@ -656,5 +671,6 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
       latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
     }),
   );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
 });
