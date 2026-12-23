@@ -126,18 +126,6 @@ const expiredStoredToken = new TextEncoder().encode(
   }),
 );
 
-const layerUnusedExternalLauncher = Layer.succeed(
-  ExternalLauncher.ExternalLauncher,
-  ExternalLauncher.ExternalLauncher.of({
-    resolveAvailableEditors: () => Effect.die("unused"),
-    resolveFileManagerRevealKind: () => Effect.die("unused"),
-    resolveSettledAvailableEditors: () => Effect.die("unused"),
-    resolveSettledFileManagerRevealKind: () => Effect.die("unused"),
-    launchBrowser: () => Effect.die("unused"),
-    launchEditor: () => Effect.die("unused"),
-  }),
-);
-
 const layerSeededSecretStore = ServerSecretStore.layer.pipe(
   Layer.tap((context) =>
     Context.get(context, ServerSecretStore.ServerSecretStore).set(
@@ -160,7 +148,7 @@ const provideRefreshManager = (
         Layer.mergeAll(
           Layer.succeed(HttpClient.HttpClient, httpClient),
           secrets,
-          layerUnusedExternalLauncher,
+          ExternalLauncher.layer.pipe(Layer.provide(NodeServices.layer)),
           NodeServices.layer,
           NodeCrypto.layer,
         ),

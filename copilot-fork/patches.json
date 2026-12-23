@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "608bee29b96f2f2061736f7abd82b826202e6d22",
+  "lastUpstreamMainSha": "7125f835829c55f99877c3b1d4d8c6a41fc69209",
   "patches": [
     {
       "pr": 36617,
@@ -1862,6 +1862,55 @@
       "files": ["package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml", "infra/relay/src/db.ts"],
       "choice": "Take upstream dependency updates; keep the fork minimumReleaseAge without excludes and the fork's Planetscale removal.",
       "reason": "All changed locked versions are at least 7 days old."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "7125f83582",
+      "files": [
+        "apps/server/src/auth/mcpOAuthHttp.ts",
+        "apps/server/src/auth/McpOAuth.test.ts",
+        "apps/server/src/peer/PeerLinks.testkit.ts"
+      ],
+      "choice": "Keep the fork's MCP approval on the environment's own page. Do not take layerWithLinkState.",
+      "reason": "Upstream added the link-state seam only for its hosted approval page, which the fork removed for self-hosted sign-in."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "7125f83582",
+      "files": ["apps/server/src/relay/AgentAwarenessRelay.ts"],
+      "choice": "Take upstream's per-child alert times and keep the fork's side-chat reparenting. A child entry is updated in place while its top-level parent is unchanged and replaced when it moves.",
+      "reason": "Both behaviors are compatible. An in-flight publish records its alert time on the entry, so replacing it would lose that time."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "7125f83582",
+      "files": [
+        "apps/server/src/orchestration-v2/ProviderTurnStartService.ts",
+        "apps/server/src/orchestration-v2/ProviderTurnStartService.test.ts"
+      ],
+      "choice": "Take upstream's re-delivered side chat handoffs and format them with the fork's side-chat context wrapper. The fork-retained test also mocks ProjectStore.",
+      "reason": "Keeps the fork's side-chat wording while a rebuilt native session gets its context again."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "7125f83582",
+      "files": [
+        "apps/server/src/orchestration-v2/EffectWorker.test.ts",
+        "apps/server/src/serverRuntimeStartup.test.ts"
+      ],
+      "choice": "Use upstream's real layers. The recording turn-control double stays only for the fork's restart-transition test, and the real relay layer gets the background policy it needs in the fork.",
+      "reason": "Keeps upstream's stronger tests and the fork's Copilot steering assertion."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "7125f83582",
+      "files": [
+        "apps/web/src/state/entities.ts",
+        "apps/mobile/app.config.ts",
+        "apps/server/src/orchestration-v2/Adapters/AcpRegistryAdapter.test.ts"
+      ],
+      "choice": "Drop the unused useThreadShells hook and keep useSidebarSideChats, the custom mobile scheme and Copilot steering by interrupt and restart.",
+      "reason": "Upstream removed the hook's last use. The other three are fork features."
     }
   ]
 }

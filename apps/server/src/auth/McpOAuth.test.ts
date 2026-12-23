@@ -3,7 +3,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthStandardClientScopes,
   type AuthCreatePairingCredentialInput,
-  type EnvironmentCloudLinkStateResult,
   EnvironmentHttpApi,
   MCP_PEER_LINK_SOFTWARE_ID,
 } from "@t3tools/contracts";
@@ -19,7 +18,6 @@ import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as Schema from "effect/Schema";
 
-import * as CloudLink from "../cloud/CloudLink.ts";
 import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -45,41 +43,7 @@ const layerEnvironmentAuth = EnvironmentAuth.layer.pipe(
   Layer.provideMerge(ServerEnvironment.layerIdentity),
   Layer.provide(layerConfig),
 );
-const notLinked: EnvironmentCloudLinkStateResult = {
-  linked: false,
-  cloudUserId: null,
-  relayUrl: null,
-  relayIssuer: null,
-  publishAgentActivity: false,
-};
-const layerCloudLinkState = (linkState: EnvironmentCloudLinkStateResult) => {
-  const unused = (method: string) =>
-    Effect.die(`CloudLink.${method} is not used in McpOAuth tests`);
-  return Layer.succeed(
-    CloudLink.CloudLink,
-    CloudLink.CloudLink.of({
-      linkProof: () => unused("linkProof"),
-      applyRelayConfig: () => unused("applyRelayConfig"),
-      linkState: () => Effect.succeed(linkState),
-      unlink: () => unused("unlink"),
-      updatePreferences: () => unused("updatePreferences"),
-      updateLiveActivityPreference: () => unused("updateLiveActivityPreference"),
-      answerHealthRequest: () => unused("answerHealthRequest"),
-      mintCredential: () => unused("mintCredential"),
-      reconcileDesiredLinkIfStillDesired: () => unused("reconcileDesiredLinkIfStillDesired"),
-      linkFromHostRequest: () => unused("linkFromHostRequest"),
-      registerManagedTunnelRecovery: () => unused("registerManagedTunnelRecovery"),
-      recoverManagedTunnel: () => unused("recoverManagedTunnel"),
-      startManagedTunnelIfOriginConfirmed: () => unused("startManagedTunnelIfOriginConfirmed"),
-      releaseManagedTunnelOnShutdown: () => unused("releaseManagedTunnelOnShutdown"),
-    }),
-  );
-};
-
-const makeLayerRoutes = (
-  capture: (auth: EnvironmentAuth.EnvironmentAuth["Service"]) => void,
-  linkState: EnvironmentCloudLinkStateResult,
-) =>
+const makeLayerRoutes = (capture: (auth: EnvironmentAuth.EnvironmentAuth["Service"]) => void) =>
   Layer.mergeAll(
     Layer.effectDiscard(
       EnvironmentAuth.EnvironmentAuth.pipe(Effect.tap((auth) => Effect.sync(() => capture(auth)))),
@@ -90,7 +54,6 @@ const makeLayerRoutes = (
         McpOAuthHttp.layer.pipe(
           Layer.provide(McpOAuth.layer),
           Layer.provide(ServerSettings.layerTest()),
-          Layer.provide(layerCloudLinkState(linkState)),
         ),
       ),
       Layer.provide(AuthHttp.layerAuthenticatedAuth),
@@ -128,14 +91,13 @@ type Handler = (request: Request) => Effect.Effect<Response>;
 
 const withRoutes = <A, E>(
   use: (handler: Handler, auth: EnvironmentAuth.EnvironmentAuth["Service"]) => Effect.Effect<A, E>,
-  linkState = notLinked,
 ) =>
   Effect.gen(function* () {
     const clock = yield* Clock.Clock;
     let routerAuth: EnvironmentAuth.EnvironmentAuth["Service"] | undefined;
     const layerRoutes = makeLayerRoutes((auth) => {
       routerAuth = auth;
-    }, linkState).pipe(Layer.provideMerge(Layer.succeed(Clock.Clock, clock)));
+    }).pipe(Layer.provideMerge(Layer.succeed(Clock.Clock, clock)));
     return yield* Effect.acquireUseRelease(
       Effect.sync(() => HttpRouter.toWebHandler(layerRoutes, { disableLogger: true })),
       (web) =>
@@ -751,37 +713,32 @@ it.effect("an app approval code approves only an app sign-in, at its own level",
 
 it.effect("sends app sign-ins and peer links to the environment's own approval page", () =>
   Effect.gen(function* () {
-    const handoff = (tunnelHostname: string, peerLink = false) =>
-      withRoutes(
-        (handler) =>
-          Effect.gen(function* () {
-            const registered = yield* handler(
-              at("/oauth/mcp/register", {
-                method: "POST",
-                headers: { "content-type": "application/json" },
-                body: encodeJson({
-                  client_name: "Agent",
-                  redirect_uris: [REDIRECT],
-                  token_endpoint_auth_method: "none",
-                  ...(peerLink ? { software_id: MCP_PEER_LINK_SOFTWARE_ID } : {}),
-                }),
+    const handoff = (peerLink: boolean) =>
+      withRoutes((handler) =>
+        Effect.gen(function* () {
+          const registered = yield* handler(
+            at("/oauth/mcp/register", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: encodeJson({
+                client_name: "Agent",
+                redirect_uris: [REDIRECT],
+                token_endpoint_auth_method: "none",
+                ...(peerLink ? { software_id: MCP_PEER_LINK_SOFTWARE_ID } : {}),
               }),
-            ).pipe(Effect.flatMap(json<{ client_id: string }>));
-            const query = new URLSearchParams(
-              authorizeParams(registered.client_id, "http://localhost:51234/callback"),
-            );
-            const response = yield* handler(at(`/oauth/mcp/authorize?${query}`));
-            return { location: response.headers.get("location")!, query: query.toString() };
-          }),
-        { ...notLinked, linked: true, cloudUserId: "user_1", tunnelHostname },
+            }),
+          ).pipe(Effect.flatMap(json<{ client_id: string }>));
+          const query = new URLSearchParams(
+            authorizeParams(registered.client_id, "http://localhost:51234/callback"),
+          );
+          const response = yield* handler(at(`/oauth/mcp/authorize?${query}`));
+          return { location: response.headers.get("location")!, query: query.toString() };
+        }),
       );
 
-    const onTunnel = yield* handoff("box.example.ts.net");
-    expect(onTunnel.location).toBe(`/connect-agent?${onTunnel.query}`);
-
-    const elsewhere = yield* handoff("other.t3coderelay.com");
-    expect(elsewhere.location).toBe(`/connect-agent?${elsewhere.query}`);
-    const peerLink = yield* handoff("box.example.ts.net", true);
+    const appSignIn = yield* handoff(false);
+    expect(appSignIn.location).toBe(`/connect-agent?${appSignIn.query}`);
+    const peerLink = yield* handoff(true);
     expect(peerLink.location).toBe(`/connect-agent?${peerLink.query}`);
   }),
 );
