@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "8a3b2f748c7ef9b82c74f6acb8ae27efa74a1f8e",
+  "lastUpstreamMainSha": "b9c4e77a4d2fcb628e478a38e0d9431b31f2df26",
   "patches": [
     {
       "pr": 36617,
@@ -1946,6 +1946,36 @@
       ],
       "choice": "Take alchemy beta.88 and move the fork's Hyperdrive lookup to Hyperdrive.Connection.lookup.",
       "reason": "beta.88 removes Hyperdrive.lookup and names the Worker binding after the looked-up id or name. Both come from Config that Alchemy binds into the Worker, so deploy and runtime agree."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "caccc68e721 (pingdotgg/t3code#56730)",
+      "files": [
+        "infra/relay/alchemy.run.ts",
+        "infra/relay/src/worker.ts",
+        "infra/relay/package.json"
+      ],
+      "choice": "Drop the Axiom deploy annotation and the Worker version span tags.",
+      "reason": "Both feed upstream's Axiom datasets. The self-hosted relay exports no spans to Axiom."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "d0309a9d55e (pingdotgg/t3code#56695)",
+      "files": ["infra/relay/src/worker.ts"],
+      "choice": "Take the prod removal protection for CloudMintKeyPair; skip the PlanetScale half.",
+      "reason": "Replacing the pair invalidates every token the fork relay signed. The fork has no PlanetScale resource."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "b9c4e77a4d2",
+      "files": [
+        "apps/server/src/orchestration-v2/ContextHandoffService.ts",
+        "apps/web/src/components/Sidebar.tsx",
+        "apps/web/src/components/settings/ScheduledTasksSettings.tsx",
+        "apps/server/src/scheduledTasks/ScheduledTaskService.test.ts"
+      ],
+      "choice": "Take upstream's paged side chat digest, draft file drops and live run status, and keep the fork's promoted side chat framing, sidebar side chats, Background badge and cancelled-run test case.",
+      "reason": "The behaviors are independent and both stay tested."
     }
   ]
 }

@@ -1,4 +1,5 @@
 import * as Alchemy from "alchemy";
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle/Postgres";
 import * as Config from "effect/Config";
@@ -34,7 +35,10 @@ import * as ManagedTunnelBinding from "./environments/ManagedTunnelBinding.ts";
 import * as HookInbox from "./hooks/HookInbox.ts";
 import * as HookInboxObject from "./hooks/HookInboxObject.ts";
 
-const CloudMintKeyPair = Alchemy.KeyPair("CloudMintKeyPair");
+// Replacing the pair invalidates every token it has signed, so prod refuses to plan it.
+const CloudMintKeyPair = Alchemy.KeyPair("CloudMintKeyPair").pipe(
+  RemovalPolicy.protect(Effect.map(Alchemy.Stack, ({ stage }) => stage === "prod")),
+);
 const ApnsDeliveryJobSigningSecret = Alchemy.makeRandom("ApnsDeliveryJobSigningSecret", {
   bytes: 32,
 });

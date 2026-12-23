@@ -288,7 +288,7 @@ export function resolveScratchProjectScopeKey(
     : key;
 }
 
-function isSubfolderOfRepositoryGroup(
+export function isSubfolderOfRepositoryGroup(
   groupKey: string,
   member: Pick<EnvironmentProject, "repositoryIdentity" | "workspaceRoot">,
 ): boolean {
