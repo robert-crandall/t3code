@@ -1,9 +1,9 @@
+import { makeForegroundWorkTracker } from "../orchestration-v2/foregroundWork.ts";
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
 import {
   isListedThreadLineage,
   type EnvironmentId,
   type OrchestrationV2DomainEvent,
-  type OrchestrationV2TurnItem,
   type Project,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -72,24 +72,11 @@ function eventThreadId(event: OrchestrationV2DomainEvent): ThreadId {
   return event.threadId;
 }
 
-function isTurnItemPayload(
-  payload: unknown,
-): payload is Pick<OrchestrationV2TurnItem, "type" | "status"> {
-  return (
-    typeof payload === "object" && payload !== null && "type" in payload && "status" in payload
-  );
-}
-
 function shouldPublishAgentAwarenessEvent(
-  event: Pick<OrchestrationV2DomainEvent, "type"> & { readonly payload?: unknown },
+  event: OrchestrationV2DomainEvent,
+  foreground: boolean,
 ): boolean {
-  if (
-    event.type === "thread.created" &&
-    typeof event.payload === "object" &&
-    event.payload !== null &&
-    "historyOrigin" in event.payload &&
-    event.payload.historyOrigin === "v1_import"
-  ) {
+  if (event.type === "thread.created" && event.payload.historyOrigin === "v1_import") {
     return false;
   }
   switch (event.type) {
@@ -136,11 +123,11 @@ function shouldPublishAgentAwarenessEvent(
     case "provider-session.updated":
     case "provider-session.detached":
     case "provider-turn.updated":
+      return false;
     case "turn-item.updated":
       return (
-        isTurnItemPayload(event.payload) &&
-        (turnItemUpdateCanEndBackgroundWork(event.payload) ||
-          turnItemCanChangeUserWait(event.payload))
+        turnItemCanChangeUserWait(event.payload) ||
+        (!foreground && turnItemUpdateCanEndBackgroundWork(event.payload))
       );
     case "message.updated":
     case "plan.updated":
@@ -173,17 +160,17 @@ export const makeAgentAwarenessPublishWorker = Effect.fnUntraced(function* <R>(
 
 function agentAwarenessPublishIdentity(
   state: RelayAgentActivityState | null,
-  subagentRequest: SubagentRequestAwareness | null = null,
+  waitRequestId: string | null = null,
+  latestRunId: AgentAwarenessThread["latestRunId"] = null,
 ): string {
   if (state === null) {
     return "null";
   }
   const { updatedAt: _updatedAt, ...meaningfulState } = state;
-  // A child's next request reads the same as its last one, but it is a new
-  // wait and must reach the phone.
-  return JSON.stringify(
-    subagentRequest === null ? meaningfulState : [meaningfulState, subagentRequest.requestId],
-  );
+  // A publish pause can hide the running phase between two results, just as
+  // a next request reads the same as the last one but is a new wait.
+  const id = state.phase === "completed" || state.phase === "failed" ? latestRunId : waitRequestId;
+  return JSON.stringify(id === null ? meaningfulState : [meaningfulState, id]);
 }
 
 const CLEARED_PUBLISH_IDENTITY = agentAwarenessPublishIdentity(null);
@@ -221,11 +208,8 @@ function isWaitingPhase(phase: RelayAgentActivityState["phase"] | undefined): bo
 }
 
 // The same wait reads the same apart from the project title, which a rename changes.
-function waitIdentity(
-  state: RelayAgentActivityState,
-  subagentRequest: SubagentRequestAwareness | null,
-): string {
-  return agentAwarenessPublishIdentity({ ...state, projectTitle: "" }, subagentRequest);
+function waitIdentity(state: RelayAgentActivityState, waitRequestId: string | null): string {
+  return agentAwarenessPublishIdentity({ ...state, projectTitle: "" }, waitRequestId);
 }
 
 const RELAY_AGENT_ACTIVITY_DETAIL_MAX_LENGTH = 160;
@@ -387,6 +371,8 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   /** The child request behind the state's wait, when the parent isn't waiting itself. */
   readonly subagentWait: SubagentRequestAwareness | null;
   readonly suppressedPrePromotion: boolean;
+  /** The request the state waits on, the thread's own or its child's. */
+  readonly waitRequestId: string | null;
   readonly reason: "snapshot" | "thread-not-found" | "project-not-found";
 } {
   if (Option.isNone(input.thread)) {
@@ -395,6 +381,7 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
       state: null,
       subagentWait: null,
       suppressedPrePromotion: false,
+      waitRequestId: null,
       reason: "thread-not-found",
     };
   }
@@ -404,6 +391,7 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
       state: null,
       subagentWait: null,
       suppressedPrePromotion: false,
+      waitRequestId: null,
       reason: "project-not-found",
     };
   }
@@ -420,13 +408,18 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
     input.pendingSubagentRequest !== null &&
     state?.phase !== projectThreadAwarenessV2(awarenessInput)?.phase;
   const suppressedPrePromotion = prePromotionTerminalResult(input.thread.value, state);
+  const ownRequest = input.thread.value.pendingRuntimeRequest;
+  const subagentWait = childDrivesWait ? input.pendingSubagentRequest : null;
   return {
     projectId: input.thread.value.projectId,
     state:
       suppressedPrePromotion || snoozedCompletion(input.thread.value, state)
         ? null
         : sanitizeRelayAgentActivityState(state),
-    subagentWait: childDrivesWait ? input.pendingSubagentRequest : null,
+    subagentWait,
+    waitRequestId:
+      subagentWait?.requestId ??
+      (ownRequest !== null && ownRequest.kind !== "auth_refresh" ? ownRequest.id : null),
     suppressedPrePromotion,
     reason: "snapshot",
   };
@@ -727,7 +720,11 @@ export const make = Effect.gen(function* () {
       project,
       pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
     });
-    const publishIdentity = agentAwarenessPublishIdentity(snapshot.state, snapshot.subagentWait);
+    const publishIdentity = agentAwarenessPublishIdentity(
+      snapshot.state,
+      snapshot.waitRequestId,
+      threadShell?.latestRunId,
+    );
     const terminalIdentity =
       snapshot.state !== null &&
       Option.isSome(thread) &&
@@ -878,7 +875,7 @@ export const make = Effect.gen(function* () {
         ? { ...snapshot.state, updatedAt: childAlert.updatedAt }
         : snapshot.state !== null &&
             publishedWait !== undefined &&
-            publishedWait.identity === waitIdentity(snapshot.state, snapshot.subagentWait)
+            publishedWait.identity === waitIdentity(snapshot.state, snapshot.waitRequestId)
           ? { ...snapshot.state, updatedAt: publishedWait.updatedAt }
           : snapshot.state;
     // A fresh time makes the relay push again, which renews the activity's stale date.
@@ -902,7 +899,7 @@ export const make = Effect.gen(function* () {
     }
     if (state !== null && isWaitingPhase(state.phase)) {
       publishedWaitByThread.set(threadId, {
-        identity: waitIdentity(state, snapshot.subagentWait),
+        identity: waitIdentity(state, snapshot.waitRequestId),
         updatedAt: state.updatedAt,
       });
     } else {
@@ -1280,10 +1277,11 @@ export const make = Effect.gen(function* () {
           ),
         ),
       );
+      const isForegroundItem = makeForegroundWorkTracker();
       yield* forkParked(
         Stream.runForEach(threads.streamDomainEvents, (event) => {
           const threadId = eventThreadId(event);
-          if (!shouldPublishAgentAwarenessEvent(event)) {
+          if (!shouldPublishAgentAwarenessEvent(event, isForegroundItem(event))) {
             return Effect.void;
           }
           return Effect.logDebug("agent activity publishing queued thread publish", {

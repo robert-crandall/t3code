@@ -216,6 +216,7 @@ export interface AcpRegistryAvailableCommands {
 }
 
 export interface AcpRegistryLiveConfiguration {
+  readonly supportsAudioInput?: boolean;
   readonly models: ReadonlyArray<AcpRegistryProbeModel>;
   readonly currentModelId: string | null;
   readonly configOptions: AcpRegistryProbeResult["configOptions"];
@@ -432,6 +433,7 @@ export interface AcpRegistryConfigurationProbeInput {
 type AcpRegistryManagementInput = AcpRegistryConfigurationProbeInput;
 
 export interface AcpRegistryConfigurationProbeResult {
+  readonly supportsAudioInput?: boolean;
   readonly probe: AcpRegistryProbeResult;
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
@@ -742,6 +744,8 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           },
           session.liveConfiguration,
         ),
+        supportsAudioInput:
+          session.started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true,
         modelsFromModelSelect: session.liveConfiguration.modelsFromModelSelect === true,
       };
       // Commands keep arriving during model discovery, so read the latest list for each publication.

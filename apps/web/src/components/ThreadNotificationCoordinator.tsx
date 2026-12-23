@@ -416,6 +416,7 @@ export function startThreadNotifications(
       const needsAttention = isSideChat
         ? status === "failed" || status === "limited"
         : status === "input" ||
+          status === "action" ||
           status === "request" ||
           status === "approval" ||
           status === "failed" ||
@@ -459,7 +460,9 @@ export function startThreadNotifications(
       entry.gate.observe(state.thread.id, prior, state, {
         archived: state.thread.archivedAt !== null || parentState?.thread.archivedAt != null,
         quiet:
-          state.raw.latestRunStopRequested === true || !inProjectScope(environmentId, state.thread),
+          state.raw.latestRunStopRequested === true ||
+          state.raw.latestRunQuiet === true ||
+          !inProjectScope(environmentId, state.thread),
         snoozed:
           isSnoozedForNotification(state.thread, state.completedAt, now) ||
           (parentState !== undefined &&

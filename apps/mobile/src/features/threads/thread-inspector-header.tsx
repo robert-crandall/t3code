@@ -1,6 +1,6 @@
 import { useGT } from "gt-react-native";
 
-import { AppBar } from "../../components/ui/AppBar";
+import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
 import type { AppBarAction } from "../../components/ui/AppBar.types";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 
@@ -15,9 +15,11 @@ export function ThreadInspectorHeader(
     readonly subtitle?: string;
     readonly onPromoteSideChat?: () => void;
     readonly promotingSideChat?: boolean;
+    readonly activityMenu?: AppBarMenu | null;
   },
 ) {
   const gt = useGT();
+  const menus = props.activityMenu ? [props.activityMenu] : [];
   const promoteActions: AppBarAction[] = props.onPromoteSideChat
     ? [
         {
@@ -35,6 +37,7 @@ export function ThreadInspectorHeader(
         title={props.title}
         subtitle={props.subtitle}
         onBack={props.onBack}
+        menus={menus}
         actions={[
           ...promoteActions,
           {
@@ -51,6 +54,7 @@ export function ThreadInspectorHeader(
       title={props.title}
       subtitle={props.subtitle}
       onClose={props.onClose}
+      menus={menus}
       accessibilityLabel={gt`Close thread`}
       actions={promoteActions.length > 0 ? promoteActions : undefined}
     />
