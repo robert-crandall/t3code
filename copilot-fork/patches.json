@@ -1976,6 +1976,20 @@
       ],
       "choice": "Take upstream's paged side chat digest, draft file drops and live run status, and keep the fork's promoted side chat framing, sidebar side chats, Background badge and cancelled-run test case.",
       "reason": "The behaviors are independent and both stay tested."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "8a3b2f748c7",
+      "files": ["scripts/check-changed.ts", "scripts/check-changed.test.ts"],
+      "choice": "check:changed skips paths under .repos/.",
+      "reason": "Upstream's .repos/alchemy resync put 51,000 paths on the formatter's command line, which Linux refuses to spawn. Formatting, lint and tests already ignore .repos."
+    },
+    {
+      "date": "2026-12-23",
+      "commitOrPr": "c555ad9bcea (pingdotgg/t3code#56221)",
+      "files": ["apps/server/src/cloud/CloudLink.lifecycle.test.ts"],
+      "choice": "Stamp the relay issuer on the token the new real-service harness stores.",
+      "reason": "The fork ignores a stored relay token without the matching issuer, so the unstamped upstream token read as signed out."
     }
   ]
 }

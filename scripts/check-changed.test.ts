@@ -290,6 +290,17 @@ it("checks changed source paths through the Windows launcher", () => {
   expect(result.stdout).toContain("fixture stderr: exec");
 });
 
+it("leaves vendored repositories out of the checks", () => {
+  using project = launcherFixture();
+  project.write(project.source, "export const value = 2;\n");
+  project.write(".repos/vendor/src/index.test.ts", "export const vendored = 1;\n");
+  const result = project.run();
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  const args = project.calls().flatMap((call) => call.args);
+  expect(args).toContain(project.source);
+  expect(args.filter((arg) => arg.includes(".repos/"))).toEqual([]);
+});
+
 it.each(["exec"])("reports a failing %s step with its output", (step) => {
   using project = launcherFixture();
   project.write(project.source, "export const value = 2;\n");
