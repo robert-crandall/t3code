@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
-import { AcpRegistryDriver } from "@t3tools/provider-acp-registry/server";
+import { AcpRegistryDriver } from "@t3tools/provider-acp-registry/server/driver";
 import {
   ACP_REGISTRY_PROVIDER,
   makeAcpRegistryAdapter,

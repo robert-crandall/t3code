@@ -2,6 +2,7 @@ import * as Alchemy from "alchemy";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle/Postgres";
+import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -19,6 +20,8 @@ import {
   RelayApnsDeliveryQueue,
   RelayFcmDeliveryQueue,
   RelayFcmDeliveryDeadLetterQueue,
+  RelayTunnelReleaseDeadLetterQueue,
+  RelayTunnelReleaseQueue,
 } from "./queues.ts";
 import * as RelayRuntime from "./runtime.ts";
 import * as FcmDeliveryQueueSender from "./agentActivity/FcmDeliveryQueueSender.ts";
@@ -30,6 +33,7 @@ import * as ApnsDeliveries from "./agentActivity/ApnsDeliveries.ts";
 import * as CloudflareApiPause from "./environments/CloudflareApiPause.ts";
 import * as HostRequests from "./environments/HostRequests.ts";
 import * as ManagedEndpointProvider from "./environments/ManagedEndpointProvider.ts";
+import * as ManagedEndpointReleaseQueue from "./environments/ManagedEndpointReleaseQueue.ts";
 import * as HookForwarder from "./hooks/HookForwarder.ts";
 import * as ManagedTunnelBinding from "./environments/ManagedTunnelBinding.ts";
 import * as HookInbox from "./hooks/HookInbox.ts";
@@ -64,6 +68,8 @@ export const layer = Api.make(
     const apnsDeliveryDeadLetterQueue = yield* RelayApnsDeliveryDeadLetterQueue;
     const fcmDeliveryQueue = yield* RelayFcmDeliveryQueue;
     const fcmDeliveryDeadLetterQueue = yield* RelayFcmDeliveryDeadLetterQueue;
+    const tunnelReleaseQueue = yield* RelayTunnelReleaseQueue;
+    const tunnelReleaseDeadLetterQueue = yield* RelayTunnelReleaseDeadLetterQueue;
     const cloudMintKeyPair = yield* CloudMintKeyPair;
     const relayApiZone = yield* RelayApiZone;
     const managedEndpointZone = yield* ManagedEndpointZone;
@@ -88,6 +94,7 @@ export const layer = Api.make(
     const apnsDeliveryJobSigningSecret = yield* randomApnsDeliveryJobSigningSecret;
     const apnsDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(apnsDeliveryQueue);
     const fcmDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(fcmDeliveryQueue);
+    const tunnelReleaseQueueSender = yield* Cloudflare.Queues.WriteQueue(tunnelReleaseQueue);
 
     const githubOAuthClientId = yield* Config.String("GITHUB_OAUTH_CLIENT_ID");
     const githubOAuthClientSecret = yield* Config.Redacted("GITHUB_OAUTH_CLIENT_SECRET");
@@ -237,6 +244,23 @@ export const layer = Api.make(
         ),
       }),
     );
+    const layerTunnelReleaseQueueSender = Layer.succeed(
+      ManagedEndpointReleaseQueue.ManagedEndpointReleaseQueueSender,
+      ManagedEndpointReleaseQueue.ManagedEndpointReleaseQueueSender.of({
+        sendBatch: Effect.fn("ManagedEndpointReleaseQueueSender.sendBatch")(
+          function* (jobs) {
+            // Cloudflare accepts at most 100 messages per sendBatch call.
+            yield* Effect.forEach(
+              Arr.chunksOf(jobs, 100),
+              (chunk) => tunnelReleaseQueueSender.sendBatch(chunk.map((body) => ({ body }))),
+              { discard: true },
+            );
+          },
+          Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext),
+        ),
+      }),
+    );
+
     const layerRuntime = RelayRuntime.layerRelayRuntime.pipe(
       Layer.provideMerge(
         layerCloudflareClients.pipe(
@@ -244,7 +268,14 @@ export const layer = Api.make(
           Layer.provide(RelayRuntime.layerWebcrypto),
         ),
       ),
-      Layer.provideMerge(Layer.mergeAll(layerHookInbox, layerApnsQueueSender, layerFcmQueueSender)),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          layerHookInbox,
+          layerApnsQueueSender,
+          layerFcmQueueSender,
+          layerTunnelReleaseQueueSender,
+        ),
+      ),
       Layer.provideMerge(layerDb),
       Layer.provideMerge(layerConfig),
     );
@@ -323,6 +354,22 @@ export const layer = Api.make(
         deadLetterQueue: fcmDeliveryDeadLetterQueue.queueName as unknown as string,
       },
       (stream) => FcmDeliveryQueueConsumer.processBatch(stream).pipe(Effect.provide(layerRuntime)),
+    );
+
+    yield* Cloudflare.Queues.consumeQueueMessages<unknown>(
+      tunnelReleaseQueue,
+      {
+        batchSize: 20,
+        // Each consumer deletes ~3 tunnels a second; three keep Cloudflare calls well under the
+        // account limit while one sweep's 500 jobs drain in about a minute.
+        maxConcurrency: 3,
+        maxRetries: 5,
+        maxWaitTime: "5 seconds",
+        retryDelay: "60 seconds",
+        deadLetterQueue: tunnelReleaseDeadLetterQueue,
+      },
+      (stream) =>
+        ManagedEndpointReleaseQueue.processBatch(stream).pipe(Effect.provide(layerRuntime)),
     );
 
     yield* Cloudflare.Workers.cron("*/5 * * * *", () =>

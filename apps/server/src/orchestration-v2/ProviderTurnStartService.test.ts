@@ -72,7 +72,7 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -83,6 +83,8 @@ import * as RunExecutionService from "./RunExecutionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 
 const layerIdAllocatorTest = IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom));
 
@@ -98,6 +100,10 @@ const normalize = (target: string) => {
   }
   return `/${parts.join("/")}`;
 };
+const layerDelegateLaunchesTest = DelegateLaunches.layer.pipe(
+  Layer.provide(ProviderInstanceRegistry.layerEmpty),
+);
+
 const layerWorktreeLocation = (worktreesDir = managedWorktreesDir) =>
   Layer.mergeAll(
     Path.layer,
@@ -179,6 +185,7 @@ function startWithMissingWorktree(
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        layerDelegateLaunchesTest,
         BackgroundCompactionService.layer,
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
           runForThread: () => Effect.succeed({ status: "no-script" }),
@@ -1574,6 +1581,7 @@ function makeLocalCommandHarness(input: {
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        layerDelegateLaunchesTest,
         BackgroundCompactionService.layer,
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({
           prepareProviderHandoff,
@@ -1645,6 +1653,13 @@ function makeLocalCommandHarness(input: {
           getInheritedBackgroundTurnItems,
           getThread,
           getRun,
+          getNodeErrorItems: (_threadId, errorRunId, nodeId) =>
+            Effect.succeed(
+              recoveryHistoryItems.filter(
+                (item): item is Extract<OrchestrationV2TurnItem, { type: "error" }> =>
+                  item.type === "error" && item.runId === errorRunId && item.nodeId === nodeId,
+              ),
+            ),
           getTurnStartHistory: () =>
             input.recoveryAfterRollback === true
               ? Effect.succeed(recoveryHistoryItems)

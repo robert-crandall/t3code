@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "b9c4e77a4d2fcb628e478a38e0d9431b31f2df26",
+  "lastUpstreamMainSha": "23628ab2c6b72a5a7a638ff24379ed902a06a072",
   "patches": [
     {
       "pr": 36617,
@@ -1990,6 +1990,76 @@
       "files": ["apps/server/src/cloud/CloudLink.lifecycle.test.ts"],
       "choice": "Stamp the relay issuer on the token the new real-service harness stores.",
       "reason": "The fork ignores a stored relay token without the matching issuer, so the unstamped upstream token read as signed out."
+    },
+    {
+      "date": "2026-12-24",
+      "commitOrPr": "23628ab2c6b72a5a7a638ff24379ed902a06a072",
+      "files": [
+        "packages/provider-acp-registry/src/server/driver.ts",
+        "packages/provider-acp-registry/src/server/adapter.ts",
+        "packages/provider-acp/src/server/runtimeModel.ts",
+        "packages/provider-acp/src/server/sessionConfig.ts"
+      ],
+      "choice": "Took upstream's lazy provider loading, and lazy-load the fork's Copilot text generation the same way. Kept the fork's plan client capability. findModelConfigOption now lives in sessionConfig and runtimeModel re-exports it.",
+      "reason": "Upstream defers provider runtimes to speed up startup. Copilot sessions and text generation behave as before, and only load on first use."
+    },
+    {
+      "date": "2026-12-24",
+      "commitOrPr": "23628ab2c6b72a5a7a638ff24379ed902a06a072",
+      "files": [
+        "packages/effect-acp/scripts/generate.ts",
+        "packages/effect-acp/src/_generated/schema.gen.ts",
+        "packages/effect-acp/src/_generated/schema-v1.gen.ts"
+      ],
+      "choice": "Added InitializeResponse and AuthMethodAgent to the generator's eager schemas and regenerated from the same pinned schema releases.",
+      "reason": "The fork's v1 initialize compatibility schema reads .fields from both, which upstream's new suspended schemas hide."
+    },
+    {
+      "date": "2026-12-24",
+      "commitOrPr": "23628ab2c6b72a5a7a638ff24379ed902a06a072",
+      "files": [
+        "infra/relay/src/worker.ts",
+        "infra/relay/src/db.ts",
+        "infra/relay/src/environments/ManagedEndpointReaper.test.ts",
+        "apps/server/src/cloud/hasCloudPublicConfig.ts",
+        "apps/server/src/cloud/publicConfig.ts",
+        "docs/operations/05_relay-observability.md"
+      ],
+      "choice": "Took upstream's tunnel release queue. Kept self-hosted GitHub OAuth and Hyperdrive, and left out Clerk, account emails and PlanetScale monitoring. Moved the fork's reaper tests onto the queue and covered its cleanup switch, rate limit backoff and unreadable messages.",
+      "reason": "Queued deletion is compatible with the self-hosted relay. Cloud config needs only the relay URL because the fork has no Clerk keys."
+    },
+    {
+      "date": "2026-12-24",
+      "commitOrPr": "23628ab2c6b72a5a7a638ff24379ed902a06a072",
+      "files": [
+        "packages/client-runtime/src/state/threadCommands.ts",
+        "packages/client-runtime/src/state/threadShellUpdates.ts"
+      ],
+      "choice": "Took upstream's per-thread commands and optimistic updates, and moved the fork's setTag and promoteSideChat onto them.",
+      "reason": "Tags now update optimistically like every other row action."
+    },
+    {
+      "date": "2026-12-24",
+      "commitOrPr": "23628ab2c6b72a5a7a638ff24379ed902a06a072",
+      "files": [
+        "apps/web/src/components/Sidebar.tsx",
+        "apps/web/src/components/Sidebar.browser.test.tsx",
+        "apps/mobile/src/features/threads/useThreadList.ts",
+        "apps/mobile/src/features/threads/ThreadArrangementSheet.tsx"
+      ],
+      "choice": "Kept the fork's working shelf, outline rows and wrapped titles on upstream's partition search order and snoozedUntil row prop. Kept both sets of tests.",
+      "reason": "Both behaviors are compatible."
+    },
+    {
+      "date": "2026-12-24",
+      "commitOrPr": "23628ab2c6b72a5a7a638ff24379ed902a06a072",
+      "files": [
+        "apps/mobile-nitro/src/features/settings/scheduledTaskForm.ts",
+        "apps/mobile/src/features/settings/scheduledTaskDraft.ts",
+        "apps/web/src/components/settings/scheduledTasksSettings.logic.test.ts"
+      ],
+      "choice": "Kept the fork's cron schedule mode with upstream's shared webhook dedupe draft. An untouched dedupe setting is now omitted from an update.",
+      "reason": "Upstream's omission stops an unrelated edit from resetting dedupe."
     }
   ]
 }

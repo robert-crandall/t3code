@@ -153,6 +153,7 @@ function layerTest(input?: {
           prepareDeprovision: input?.prepareDeprovision ?? (() => Effect.succeed(null)),
           deprovision: input?.deprovision ?? (() => Effect.succeed(true)),
           release: () => Effect.succeed(true),
+          releaseWithOutcome: () => Effect.die("unused releaseWithOutcome"),
           provision: () =>
             Effect.succeed({
               endpoint: {

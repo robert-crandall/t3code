@@ -45,7 +45,8 @@ import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRunti
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { decodeAcpReplayTranscript, makeAcpReplayRuntime } from "./AcpAdapter.testkit.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { AcpRegistryAdapterDriver, AcpRegistryDriver } from "@t3tools/provider-acp-registry/server";
+import { AcpRegistryAdapterDriver } from "@t3tools/provider-acp-registry/server";
+import { AcpRegistryDriver } from "@t3tools/provider-acp-registry/server/driver";
 import {
   ACP_REGISTRY_PROVIDER,
   makeAcpRegistryAdapter,

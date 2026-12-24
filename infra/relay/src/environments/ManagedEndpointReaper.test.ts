@@ -3,12 +3,14 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as RelayConfiguration from "../Config.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "./ManagedEndpointReaper.ts";
+import * as ManagedEndpointReleaseQueue from "./ManagedEndpointReleaseQueue.ts";
 
 const NOW = "2026-08-25T12:00:00.000Z";
 const NOW_MILLIS = DateTime.makeUnsafe(NOW).epochMilliseconds;
@@ -84,6 +86,7 @@ function harness(input?: {
   const releases: Array<
     Parameters<ManagedEndpointProvider.ManagedEndpointProvider["Service"]["release"]>[0]
   > = [];
+  const queued: ManagedEndpointReleaseQueue.ReleaseJob[] = [];
   const remaining = [...(input?.tunnels ?? [])];
   const recorded = (input?.allocations ?? []).map((entry) => {
     const matching = remaining.find((candidate) => candidate.id === entry.tunnelId);
@@ -195,14 +198,15 @@ function harness(input?: {
     reconcileOrigin: () => Effect.die("unused"),
     prepareDeprovision: () => Effect.die("unused"),
     deprovision: () => Effect.die("unused"),
-    release: (request) =>
+    release: () => Effect.die("unused"),
+    releaseWithOutcome: (request) =>
       Effect.gen(function* () {
         releases.push(request);
         if (input?.releaseDelayMs !== undefined) {
           yield* TestClock.adjust(input.releaseDelayMs);
         }
         if (request.expectedTunnelId === input?.skipTunnelId) {
-          return false;
+          return "kept" as const;
         }
         if (request.expectedTunnelId !== undefined) {
           yield* tunnelClient.delete(request.expectedTunnelId).pipe(
@@ -218,7 +222,7 @@ function harness(input?: {
             ),
           );
         }
-        return true;
+        return "deleted" as const;
       }),
   });
   const config = RelayConfiguration.RelayConfiguration.of({
@@ -251,18 +255,53 @@ function harness(input?: {
     listRequests,
     deleted,
     releases,
+    queued,
     layer: ManagedEndpointReaper.layer.pipe(
-      Layer.provide(
+      Layer.provideMerge(
         Layer.mergeAll(
           RelayConfiguration.layer(config),
           ManagedEndpointProvider.layerTunnelClient(tunnelClient),
           Layer.succeed(ManagedEndpointProvider.ManagedEndpointProvider, provider),
           Layer.succeed(ManagedEndpointAllocations.ManagedEndpointAllocations, allocationService),
+          Layer.succeed(ManagedEndpointReleaseQueue.ManagedEndpointReleaseQueueSender, {
+            sendBatch: (jobs) => Effect.sync(() => void queued.push(...jobs)),
+          }),
         ),
       ),
     ),
   };
 }
+
+type Decision = "ack" | { readonly retryDelaySeconds: number | undefined };
+
+// Cloudflare keeps the first decision made for a message.
+const processJobs = Effect.fnUntraced(function* (bodies: ReadonlyArray<unknown>) {
+  const decisions: Array<Decision | undefined> = bodies.map(() => undefined);
+  const result = yield* ManagedEndpointReleaseQueue.processBatch(
+    Stream.fromIterable(
+      bodies.map((body, index) => ({
+        id: `message-${index}`,
+        timestamp: DateTime.toDateUtc(DateTime.makeUnsafe(NOW)),
+        body,
+        attempts: 1,
+        ack: () => {
+          decisions[index] ??= "ack";
+        },
+        retry: (options?: { readonly delaySeconds?: number }) => {
+          decisions[index] ??= { retryDelaySeconds: options?.delaySeconds };
+        },
+      })),
+    ),
+  );
+  return { ...result, decisions };
+});
+
+/** One cron sweep, then the queue consumer working through what it enqueued. */
+const sweepAndRelease = Effect.fnUntraced(function* (state: ReturnType<typeof harness>) {
+  const reaper = yield* ManagedEndpointReaper.ManagedEndpointReaper;
+  const swept = yield* reaper.sweep;
+  return { ...swept, ...(yield* processJobs(state.queued.splice(0))) };
+});
 
 describe("ManagedEndpointReaper", () => {
   it.effect("removes expired down and inactive tunnels from recoverable environments", () => {
@@ -289,8 +328,7 @@ describe("ManagedEndpointReaper", () => {
 
     return Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MILLIS);
-      const reaper = yield* ManagedEndpointReaper.ManagedEndpointReaper;
-      expect(yield* reaper.sweep).toMatchObject({
+      expect(yield* sweepAndRelease(state)).toMatchObject({
         scanned: 2,
         deleted: 2,
         skippedLegacy: 0,
@@ -351,8 +389,7 @@ describe("ManagedEndpointReaper", () => {
 
     return Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MILLIS);
-      const reaper = yield* ManagedEndpointReaper.ManagedEndpointReaper;
-      expect(yield* reaper.sweep).toMatchObject({
+      expect(yield* sweepAndRelease(state)).toMatchObject({
         scanned: 0,
         deleted: 0,
         skippedLegacy: 0,
@@ -377,8 +414,7 @@ describe("ManagedEndpointReaper", () => {
 
     return Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MILLIS);
-      const reaper = yield* ManagedEndpointReaper.ManagedEndpointReaper;
-      expect(yield* reaper.sweep).toMatchObject({
+      expect(yield* sweepAndRelease(state)).toMatchObject({
         scanned: 1,
         deleted: 0,
         skippedLegacy: 1,
@@ -421,8 +457,7 @@ describe("ManagedEndpointReaper", () => {
       });
       return Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MILLIS);
-        const reaper = yield* ManagedEndpointReaper.ManagedEndpointReaper;
-        expect(yield* reaper.sweep).toMatchObject({
+        expect(yield* sweepAndRelease(state)).toMatchObject({
           wouldDeleteLegacy: 2,
           deletedLegacy: 2,
           deleted: 2,
@@ -459,7 +494,7 @@ describe("ManagedEndpointReaper", () => {
   });
 
   it.effect.each([["a structured Cloudflare rate limit error", undefined]] as const)(
-    "stops the sweep after %s",
+    "stops releasing and backs off after %s",
     ([, rateLimitCause]) => {
       const state = harness({
         tunnels: [
@@ -486,12 +521,12 @@ describe("ManagedEndpointReaper", () => {
 
       return Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MILLIS);
-        const reaper = yield* ManagedEndpointReaper.ManagedEndpointReaper;
-        expect(yield* reaper.sweep).toMatchObject({
-          attempted: 1,
+        expect(yield* sweepAndRelease(state)).toMatchObject({
+          enqueued: 2,
           deleted: 0,
           failed: 1,
-          truncated: true,
+          rateLimited: true,
+          decisions: [{ retryDelaySeconds: 120 }, { retryDelaySeconds: 120 }],
         });
         expect(state.deleted).toEqual([]);
       }).pipe(Effect.provide(state.layer));
@@ -516,8 +551,7 @@ describe("ManagedEndpointReaper", () => {
 
     return Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MILLIS);
-      const reaper = yield* ManagedEndpointReaper.ManagedEndpointReaper;
-      expect(yield* reaper.sweep).toMatchObject({
+      expect(yield* sweepAndRelease(state)).toMatchObject({
         scanned: 120,
         deleted: 70,
         skippedLegacy: 50,
@@ -543,11 +577,10 @@ describe("ManagedEndpointReaper", () => {
 
     return Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MILLIS);
-      const reaper = yield* ManagedEndpointReaper.ManagedEndpointReaper;
-      expect(yield* reaper.sweep).toMatchObject({
+      expect(yield* sweepAndRelease(state)).toMatchObject({
         mode: "dry-run",
         scanned: 1,
-        attempted: 0,
+        enqueued: 0,
         deleted: 0,
         wouldDelete: 1,
       });
@@ -571,18 +604,58 @@ describe("ManagedEndpointReaper", () => {
     const state = harness({ tunnels: entries, allocations: recoverableOwners(entries) });
 
     return Effect.gen(function* () {
-      const reaper = yield* ManagedEndpointReaper.ManagedEndpointReaper;
       yield* TestClock.setTime(NOW_MILLIS);
-      yield* reaper.sweep;
+      yield* sweepAndRelease(state);
       const firstStatus = state.deleted[0]!.split("-")[0];
       expect(state.deleted).toHaveLength(limit);
       expect(state.deleted.every((id) => id.startsWith(`${firstStatus}-`))).toBe(true);
 
       state.deleted.length = 0;
       yield* TestClock.setTime(NOW_MILLIS + 5 * 60 * 1_000);
-      yield* reaper.sweep;
+      yield* sweepAndRelease(state);
       expect(state.deleted).toHaveLength(limit);
       expect(state.deleted.every((id) => !id.startsWith(`${firstStatus}-`))).toBe(true);
     }).pipe(Effect.provide(state.layer));
   });
+
+  it.effect(
+    "drops queued deletions once cleanup is off and retries messages it cannot read",
+    () => {
+      const entries = [
+        tunnel({
+          id: "expired",
+          suffix: "aaaaaaaaaaaaaaaa",
+          status: "down",
+          timestamp: "2026-08-25T11:00:00.000Z",
+        }),
+      ];
+      const enabled = harness({ tunnels: entries, allocations: recoverableOwners(entries) });
+      const off = harness({
+        cleanupMode: "off",
+        tunnels: entries,
+        allocations: recoverableOwners(entries),
+      });
+
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MILLIS);
+        yield* Effect.gen(function* () {
+          const reaper = yield* ManagedEndpointReaper.ManagedEndpointReaper;
+          yield* reaper.sweep;
+        }).pipe(Effect.provide(enabled.layer));
+        expect(enabled.queued).toHaveLength(1);
+
+        expect(
+          yield* processJobs([...enabled.queued, { tunnelId: "expired" }]).pipe(
+            Effect.provide(off.layer),
+          ),
+        ).toMatchObject({
+          received: 2,
+          deleted: 0,
+          disabled: 1,
+          decisions: ["ack", { retryDelaySeconds: undefined }],
+        });
+        expect(off.releases).toEqual([]);
+      });
+    },
+  );
 });

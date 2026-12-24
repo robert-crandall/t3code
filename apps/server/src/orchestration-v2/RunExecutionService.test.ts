@@ -67,6 +67,8 @@ import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 
 const runExecutionLayer = RunExecutionService.layer.pipe(
   Layer.provide(ThreadViewers.layer),
@@ -102,9 +104,14 @@ const layerTurnItemPositionsTest = Layer.mock(TurnItemPositionStore.TurnItemPosi
   allocate: () => Effect.succeed(1),
 });
 
+const layerDelegateLaunchesTest = DelegateLaunches.layer.pipe(
+  Layer.provide(ProviderInstanceRegistry.layerEmpty),
+);
+
 const layerRunExecutionTest = runExecutionLayer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      layerDelegateLaunchesTest,
       McpAppModelContext.layerEmpty,
       PreviewAgentActivity.layer,
       Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
@@ -870,6 +877,7 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
       runExecutionLayer.pipe(
         Layer.provide(
           Layer.mergeAll(
+            layerDelegateLaunchesTest,
             PreviewAgentActivity.layer,
             Layer.mock(McpAppModelContext.McpAppModelContext)({
               forThread: () =>
@@ -1014,6 +1022,7 @@ it.effect("starts the provider when checkpoint baseline capture fails", () =>
     const layerTest = runExecutionLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
+          layerDelegateLaunchesTest,
           McpAppModelContext.layerEmpty,
           PreviewAgentActivity.layer,
           Layer.mock(CheckpointService.CheckpointServiceV2)({
@@ -1145,6 +1154,7 @@ it.effect("prompts the provider only after a forked baseline capture finishes", 
     const layerTest = runExecutionLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
+          layerDelegateLaunchesTest,
           McpAppModelContext.layerEmpty,
           PreviewAgentActivity.layer,
           Layer.mock(CheckpointService.CheckpointServiceV2)({
@@ -1246,6 +1256,7 @@ it.effect.each(["failure", "interruption", "stale-attempt", "start-guard"] as co
       const layerTest = runExecutionLayer.pipe(
         Layer.provide(
           Layer.mergeAll(
+            layerDelegateLaunchesTest,
             McpAppModelContext.layerEmpty,
             PreviewAgentActivity.layer,
             Layer.mock(CheckpointService.CheckpointServiceV2)({
@@ -1421,6 +1432,7 @@ it.effect("ingests new member threads of an owned child after the root turn term
     const layerTest = runExecutionLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
+          layerDelegateLaunchesTest,
           Layer.succeed(ProviderUsageAnalytics.ProviderTurnAnalytics, {
             runStarted: (input) =>
               Ref.update(requests, (current) => [...current, `started:${input.runId}`]),
@@ -1988,6 +2000,7 @@ it.effect(
       const layerTest = runExecutionLayer.pipe(
         Layer.provide(
           Layer.mergeAll(
+            layerDelegateLaunchesTest,
             McpAppModelContext.layerEmpty,
             PreviewAgentActivity.layer,
             Layer.mock(CheckpointService.CheckpointServiceV2)({
@@ -2427,6 +2440,7 @@ it.effect("settles native subagents when a workspace handoff completes the root 
     const layerTest = runExecutionLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
+          layerDelegateLaunchesTest,
           McpAppModelContext.layerEmpty,
           PreviewAgentActivity.layer,
           Layer.mock(CheckpointService.CheckpointServiceV2)({
@@ -3349,6 +3363,7 @@ function captureRootRunTermination(input: {
     const layerTest = runExecutionLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
+          layerDelegateLaunchesTest,
           Layer.mock(McpAppModelContext.McpAppModelContext)({
             forThread: () => input.appContext ?? Effect.succeed([]),
           }),
@@ -3933,6 +3948,7 @@ function runBackgroundItemScenario(
     const layerTest = runExecutionLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
+          layerDelegateLaunchesTest,
           McpAppModelContext.layerEmpty,
           Layer.succeed(PreviewAgentActivity.PreviewAgentActivity, previewActivity),
           Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
