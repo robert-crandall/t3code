@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "23628ab2c6b72a5a7a638ff24379ed902a06a072",
+  "lastUpstreamMainSha": "8d78c444e8959ffad028911f2920821f2f3d9259",
   "patches": [
     {
       "pr": 36617,
@@ -2067,6 +2067,20 @@
       "files": ["apps/web/src/components/files/fileSaveSessions.browser.test.tsx"],
       "choice": "Mock the connection runtime with a layer that never finishes building.",
       "reason": "Pre-existing failure, reproduced 5/5 on 86e728d95bf. Theme lookup booted the real runtime on import and its discovery poll kept vi.runAllTimersAsync from draining. Assertions are unchanged; 10/10 repeated runs pass."
+    },
+    {
+      "date": "2026-12-24",
+      "commitOrPr": "ee98fdcf3c1 (#56763)",
+      "files": [
+        "infra/relay/alchemy.run.ts",
+        "infra/relay/src/clientConfig.ts",
+        "infra/relay/package.json",
+        ".github/workflows/deploy-relay.yml",
+        ".github/workflows/relay-preview.yml",
+        ".github/workflows/relay-preview-cleanup.yml"
+      ],
+      "choice": "Kept the self-hosted relay stack, its Cloudflare state store and its deploy workflows. Took infra/state-key, the task-cache changes and the release.yml reader from upstream.",
+      "reason": "Upstream's KMS key and IAM roles live in its own AWS account. Requiring them would stop the self-hosted relay from deploying, and the AWS steps would add an id-token permission for a role this fork does not have. State protection stays as it was. The fork relay publishes no client tracing fields, so the release.yml tracing step fails with either reader; fork releases do not use it."
     }
   ]
 }
