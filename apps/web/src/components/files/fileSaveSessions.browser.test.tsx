@@ -14,8 +14,16 @@ vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
   ...(await original()),
   runAtomCommand: runAtomCommand as never,
 }));
-// The real session atom boots the connection runtime, whose endless discovery poll
-// would keep vi.runAllTimersAsync from ever draining once its timers are faked.
+// Theme lookup reads the primary environment on import, which boots the connection
+// runtime. Its endless discovery poll would keep vi.runAllTimersAsync from ever
+// draining once its timers are faked, so the runtime here never finishes building.
+vi.mock(import("~/connection/runtime"), async () => {
+  const [{ Atom }, { Effect, Layer }] = await Promise.all([
+    import("effect/reactivity"),
+    import("effect"),
+  ]);
+  return { connectionAtomRuntime: Atom.runtime(Layer.effectDiscard(Effect.never)) as never };
+});
 vi.mock(import("~/state/session"), async (original) => {
   const actual = await original();
   const reactivity = await import("effect/reactivity");

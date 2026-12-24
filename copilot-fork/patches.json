@@ -2060,6 +2060,13 @@
       ],
       "choice": "Kept the fork's cron schedule mode with upstream's shared webhook dedupe draft. An untouched dedupe setting is now omitted from an update.",
       "reason": "Upstream's omission stops an unrelated edit from resetting dedupe."
+    },
+    {
+      "date": "2026-12-24",
+      "commitOrPr": "23628ab2c6b72a5a7a638ff24379ed902a06a072",
+      "files": ["apps/web/src/components/files/fileSaveSessions.browser.test.tsx"],
+      "choice": "Mock the connection runtime with a layer that never finishes building.",
+      "reason": "Pre-existing failure, reproduced 5/5 on 86e728d95bf. Theme lookup booted the real runtime on import and its discovery poll kept vi.runAllTimersAsync from draining. Assertions are unchanged; 10/10 repeated runs pass."
     }
   ]
 }
