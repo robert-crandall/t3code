@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "8d78c444e8959ffad028911f2920821f2f3d9259",
+  "lastUpstreamMainSha": "821f41ed756c67728e5d374ddddb6c21bab76300",
   "patches": [
     {
       "pr": 36617,
@@ -2081,6 +2081,58 @@
       ],
       "choice": "Kept the self-hosted relay stack, its Cloudflare state store and its deploy workflows. Took infra/state-key, the task-cache changes and the release.yml reader from upstream.",
       "reason": "Upstream's KMS key and IAM roles live in its own AWS account. Requiring them would stop the self-hosted relay from deploying, and the AWS steps would add an id-token permission for a role this fork does not have. State protection stays as it was. The fork relay publishes no client tracing fields, so the release.yml tracing step fails with either reader; fork releases do not use it."
+    },
+    {
+      "date": "2026-12-25",
+      "commitOrPr": "821f41ed756c67728e5d374ddddb6c21bab76300",
+      "files": ["apps/desktop/src/main.ts"],
+      "choice": "Took upstream's Windows user PATH store for the CLI command layer and kept the fork's DesktopCloudAuth layer.",
+      "reason": "Both behaviors are compatible."
+    },
+    {
+      "date": "2026-12-25",
+      "commitOrPr": "821f41ed756c67728e5d374ddddb6c21bab76300",
+      "files": ["apps/server/src/provider/agentContextBudget.json"],
+      "choice": "Set mcpToolListJsonBytes to the measured 65560.",
+      "reason": "The merged tool list holds upstream's changes and the fork's MCP tools."
+    },
+    {
+      "date": "2026-12-25",
+      "commitOrPr": "821f41ed756c67728e5d374ddddb6c21bab76300",
+      "files": [
+        "apps/web/src/components/settings/LabsSettingsPanel.tsx",
+        "apps/web/src/components/settings/settingsSearch.ts"
+      ],
+      "choice": "Kept the fork's wrap thread titles setting beside upstream's new broadcast mode setting.",
+      "reason": "Independent settings added at the same place."
+    },
+    {
+      "date": "2026-12-25",
+      "commitOrPr": "07d005265ed (#58774)",
+      "files": ["apps/web/src/components/sidebar/SidebarThreadHeader.tsx"],
+      "choice": "Took upstream's inline recent searches in place of the history menu and kept the fork's background threads toggle.",
+      "reason": "The toggle does not depend on the removed menu."
+    },
+    {
+      "date": "2026-12-25",
+      "commitOrPr": "e495ae22d1a (#58453)",
+      "files": [
+        "infra/relay/src/worker.ts",
+        "infra/relay/src/environments/ManagedEndpointReaper.test.ts",
+        "docs/operations/05_relay-observability.md"
+      ],
+      "choice": "Took the one-minute tunnel sweep and the 2-day grace for hosts without tunnel recovery. Kept account deletion, PlanetScale sampling, Axiom monitors and Clerk stories out. Moved the fork reaper tests to the 2-day cutoff.",
+      "reason": "The sweep's paging and timeout assume a one-minute cron. Tunnel cleanup stays off unless the relay sets its cleanup modes."
+    },
+    {
+      "date": "2026-12-25",
+      "commitOrPr": "517e7e8b352 (#58818)",
+      "files": [
+        "packages/provider-acp-registry/src/server/AcpRegistrySupport.ts",
+        "packages/provider-acp-registry/src/server/AcpRegistrySupport.test.ts"
+      ],
+      "choice": "Took pruning of old npm installs with its session lease. A host Copilot CLI still launches first, without an install or a lease. Kept both test sets.",
+      "reason": "A host executable lives outside the managed tools directory, so pruning cannot remove it."
     }
   ]
 }

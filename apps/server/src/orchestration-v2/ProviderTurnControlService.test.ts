@@ -211,6 +211,8 @@ function layerProjectionStore(
       getThreadSnapshotWindow: () => Effect.die("unused getThreadSnapshotWindow"),
       getPullRequestSnapshot: () => Effect.die("unused getPullRequestSnapshot"),
       getTurnItemTail: () => Effect.die("unused getTurnItemTail"),
+      getHandoffItems: () => Effect.die("unused getHandoffItems"),
+      sumTurnStartHistory: () => Effect.die("unused sumTurnStartHistory"),
     }),
   );
 }

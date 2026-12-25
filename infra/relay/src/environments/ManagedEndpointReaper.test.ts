@@ -430,7 +430,7 @@ describe("ManagedEndpointReaper", () => {
         id: "legacy-recent",
         suffix: "1111111111111111",
         status: "down",
-        timestamp: "2026-08-20T12:00:00.000Z",
+        timestamp: "2026-08-24T12:00:00.000Z",
       }),
       tunnel({
         id: "legacy-old",
@@ -465,7 +465,7 @@ describe("ManagedEndpointReaper", () => {
         expect([...state.deleted].sort()).toEqual(["legacy-never", "legacy-old"]);
         expect(state.releases.every((release) => release.markReleased === true)).toBe(true);
         for (const release of state.releases) {
-          expect(release.expectedInactiveBefore).toBe("2026-08-18T12:00:00.000Z");
+          expect(release.expectedInactiveBefore).toBe("2026-08-23T12:00:00.000Z");
         }
       }).pipe(Effect.provide(state.layer));
     });
