@@ -566,12 +566,18 @@ export const layerWithOptions = (
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const agentScope = yield* AgentScope;
       const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
+      // A failed check counts as listening: closing the session could stop a running dev server.
       const hasListeningAgentServerFor = (threadIds: ReadonlySet<ThreadId>) =>
         Option.isNone(portDiscovery) || threadIds.size === 0
           ? Effect.succeed(false)
-          : portDiscovery.value
-              .hasAgentServerForThreads(threadIds)
-              .pipe(Effect.catchCause(() => Effect.succeed(false)));
+          : portDiscovery.value.hasAgentServerForThreads(threadIds).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("orchestration-v2.driver-session.agent-server-check-failed", {
+                  threadIds: [...threadIds],
+                  cause,
+                }).pipe(Effect.as(true)),
+              ),
+            );
       const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
       // Read live: Codex per turn (its shared session outlives a toggle), Claude per query.
       // Unreadable settings keep it off.

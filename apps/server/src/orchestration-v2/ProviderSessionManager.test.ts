@@ -2705,6 +2705,7 @@ it.effect(
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const listeningThreads = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
+      const checkFails = yield* Ref.make(false);
       const probes = yield* Queue.unbounded<boolean>();
       const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
       const portDiscoveryLayer = PortScanner.layerTestWith({
@@ -2712,6 +2713,15 @@ it.effect(
           Ref.get(listeningThreads).pipe(
             Effect.map((active) => [...threadIds].some((id) => active.has(id))),
             Effect.tap((found) => Queue.offer(probes, found)),
+            Effect.andThen((found) =>
+              Ref.get(checkFails).pipe(
+                Effect.andThen((fails) =>
+                  fails
+                    ? Effect.fail(new PortScanner.AgentServerScanError())
+                    : Effect.succeed(found),
+                ),
+              ),
+            ),
           ),
       });
 
@@ -2752,6 +2762,15 @@ it.effect(
         }
         assert.isTrue(yield* manager.isLive(providerSessionId));
         assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+        // A failed check says nothing about the dev server, so the session stays.
+        yield* Ref.set(checkFails, true);
+        for (let minute = 0; minute < 3; minute += 1) {
+          assert.equal(yield* nextIdleCheck, "probed");
+        }
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+        yield* Ref.set(checkFails, false);
 
         // Once the dev server stops, the next idle check releases the session.
         yield* Ref.set(listeningThreads, new Set());

@@ -1315,6 +1315,89 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
   },
 );
 
+const processTimeout: ProcessRunner.ProcessRunner["Service"]["run"] = (input) =>
+  Effect.fail(
+    new ProcessRunner.ProcessTimeoutError({
+      command: input.command,
+      argumentCount: input.args.length,
+      cwd: input.cwd,
+      timeoutMs: 5_000,
+    }),
+  );
+
+effectIt.effect.each([
+  { platform: "darwin", probe: "lsof" },
+  { platform: "darwin", probe: "ps" },
+  { platform: "win32", probe: "netstat.exe" },
+  { platform: "win32", probe: "powershell.exe" },
+] as const)(
+  "an agent server check on $platform fails while $probe does, and recovers",
+  ({ platform, probe }) => {
+    const thread = ThreadId.make("unknown-listener-thread");
+    let failing = true;
+    let listening = true;
+    const layer = layerScanner.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerNoProc,
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) => {
+              if (failing && input.command.endsWith(probe)) return processTimeout(input);
+              if (input.command === "netstat.exe") {
+                return Effect.succeed(
+                  processOutput(
+                    listening && !input.args.includes("tcpv6")
+                      ? "  TCP    127.0.0.1:43130  0.0.0.0:0  LISTENING  4242\r\n"
+                      : "",
+                  ),
+                );
+              }
+              if (input.command.endsWith("powershell.exe")) {
+                return Effect.succeed(processOutput(`4242\t1\t1\t${thread}\tnode dev.js\r\n`));
+              }
+              if (input.command === "lsof") {
+                return Effect.succeed(
+                  processOutput(listening ? "p4242\ncnode\nn127.0.0.1:43130\n" : ""),
+                );
+              }
+              return Effect.succeed(
+                processOutput(
+                  `4242 1 4242 node dev.js ${PortScanner.AGENT_THREAD_ENV}=${thread}\n`,
+                ),
+              );
+            },
+          }),
+          Layer.succeed(HostProcess.Platform, platform),
+          Layer.succeed(HostProcess.Environment, {}),
+          FetchHttpClient.layer,
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      const check = scanner.hasAgentServerForThreads(new Set([thread]));
+      expect(yield* Effect.flip(check)).toBeInstanceOf(PortScanner.AgentServerScanError);
+      failing = false;
+      expect(yield* check).toBe(true);
+      listening = false;
+      expect(yield* check).toBe(false);
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(WindowsProcessEnvironment.NativeBinding, null),
+      Effect.provideService(WindowsTcpListeners.NativeBinding, null),
+    );
+  },
+);
+
+effectIt.effect("a host without lsof or /proc reports no agent server", () =>
+  Effect.gen(function* () {
+    const scanner = yield* PortScanner.PortDiscovery;
+    const threads = new Set([ThreadId.make("no-probe-thread")]);
+    expect(yield* scanner.hasAgentServerForThreads(threads)).toBe(false);
+    expect(yield* scanner.hasAgentServerForThreads(threads)).toBe(false);
+  }).pipe(Effect.provide(layerProbeFailure(processProbeFailure))),
+);
+
 effectIt.effect("an lsof that survives SIGKILL does not hold agent server checks", () => {
   // macOS `U` state: the killed child never reports exit, so the spawner's release never ends.
   const spawner = ChildProcessSpawner.make(() =>

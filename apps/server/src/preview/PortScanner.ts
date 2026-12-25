@@ -21,6 +21,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import { FetchHttpClient, HttpClient } from "effect/http";
@@ -38,6 +39,15 @@ export const ProcessGroupSignaler = Context.Reference<
 >("t3/preview/PortScanner/ProcessGroupSignaler", {
   defaultValue: () => signalProcessGroup,
 });
+
+export class AgentServerScanError extends Schema.TaggedError<AgentServerScanError>()(
+  "AgentServerScanError",
+  {},
+) {
+  override get message(): string {
+    return "Could not check whether an agent's local server is still listening.";
+  }
+}
 
 export class PortDiscovery extends Context.Service<
   PortDiscovery,
@@ -81,8 +91,11 @@ export class PortDiscovery extends Context.Service<
     ) => Effect.Effect<void, PreviewStopLocalServerError>;
     /**
      * Whether any of `threadIds` owns a listening local server started by an agent (not a terminal).
+     * Fails when a probe failed without finding one, since a server can then be running unseen.
      */
-    readonly hasAgentServerForThreads: (threadIds: ReadonlySet<ThreadId>) => Effect.Effect<boolean>;
+    readonly hasAgentServerForThreads: (
+      threadIds: ReadonlySet<ThreadId>,
+    ) => Effect.Effect<boolean, AgentServerScanError>;
   }
 >()("t3/preview/PortScanner/PortDiscovery") {}
 
@@ -622,8 +635,10 @@ const serversEqual = (
 const isNoSuchProcess = (cause: unknown): boolean =>
   typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ESRCH";
 
-const isCommandNotFound = (error: ProcessRunner.ProcessSpawnError): boolean =>
-  PlatformError.isPlatformError(error.cause) && error.cause.reason._tag === "NotFound";
+const isCommandNotFound = (error: ProcessRunner.ProcessRunError): boolean =>
+  error._tag === "ProcessSpawnError" &&
+  PlatformError.isPlatformError(error.cause) &&
+  error.cause.reason._tag === "NotFound";
 
 /** @public */
 export const make = Effect.gen(function* PortDiscoveryMake() {
@@ -660,6 +675,13 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   // only requests made before its socket snapshot. An exit during a scan needs another.
   let requestedAgentScan = 1;
   let completedAgentScan = 0;
+  // Read and written under the scan permit, to tell a failed probe from one that found nothing.
+  let failedProbes = 0;
+  // A missing command can never answer, so waiting for it would keep a session forever.
+  const countProbeFailure = (error: ProcessRunner.ProcessRunError) =>
+    Effect.sync(() => {
+      if (!isCommandNotFound(error)) failedProbes += 1;
+    });
 
   const readAgentThreads = Effect.fn("PortDiscovery.readAgentThreads")(function* (
     pids: ReadonlyArray<number>,
@@ -817,13 +839,17 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     ).pipe(
       Effect.flatMap((processes) =>
         processes === null
-          ? Effect.succeed(null)
+          ? Effect.sync(() => {
+              failedProbes += 1;
+              return null;
+            })
           : readWindowsMcpServers(processes).pipe(
               Effect.map((mcpServers) =>
                 windowsAgentListeners(processes, mcpServers, process.pid, launcherPid),
               ),
             ),
       ),
+      Effect.tapError(countProbeFailure),
       Effect.orElseSucceed(() => null),
       Effect.map((listeners) => {
         if (listeners !== null) return listeners;
@@ -839,6 +865,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           : hostPlatform === "win32"
             ? yield* readWindowsListeners
             : yield* readPsListeners().pipe(
+                Effect.tapError(countProbeFailure),
                 Effect.orElseSucceed(() => {
                   requestedAgentScan += 1;
                   return new Map<number, AgentListener | null>();
@@ -1132,7 +1159,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         cause: error,
         probe,
         platform: hostPlatform,
-      }).pipe(Effect.as(null));
+      }).pipe(Effect.andThen(countProbeFailure(error)), Effect.as(null));
 
   const terminalOwnersOf = (state: ScannerState): ReadonlyMap<number, ServerOwner> => {
     const terminalOwners = new Map<number, ServerOwner>();
@@ -1254,6 +1281,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         const terminalOwners = terminalOwnersOf(state);
         // Re-read ownership even while retained: a PID reused between polls must not pin a session.
         yield* clearOwnerCaches;
+        const failedBefore = failedProbes;
         const request = requestedAgentScan;
         const resolveOwners = (pids: ReadonlyArray<number>) =>
           withAgentOwners(terminalOwners, pids, request);
@@ -1265,6 +1293,12 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                 processRunner,
                 "netstat.exe",
               ).pipe(
+                Effect.tap((listeners) =>
+                  Effect.sync(() => {
+                    if (listeners === null) failedProbes += 1;
+                  }),
+                ),
+                Effect.tapError(countProbeFailure),
                 Effect.orElseSucceed(() => null),
                 Effect.flatMap((listeners) =>
                   listeners === null
@@ -1275,10 +1309,12 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                 ),
               )
             : (yield* scanUnixListeners(resolveOwners)).owners;
-        return [...owners.values()].some(
+        const found = [...owners.values()].some(
           (owner) =>
             owner.terminal === null && owner.agent != null && threadIds.has(owner.agent.threadId),
         );
+        if (!found && failedProbes !== failedBefore) return yield* new AgentServerScanError();
+        return found;
       }).pipe(
         Effect.ensuring(
           Effect.gen(function* () {
