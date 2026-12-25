@@ -2133,6 +2133,16 @@
       ],
       "choice": "Took pruning of old npm installs with its session lease. A host Copilot CLI still launches first, without an install or a lease. Kept both test sets.",
       "reason": "A host executable lives outside the managed tools directory, so pruning cannot remove it."
+    },
+    {
+      "date": "2026-12-25",
+      "commitOrPr": "45b14b7014c (#59133)",
+      "files": [
+        "apps/server/src/orchestration-v2/ProviderTurnStartService.test.ts",
+        "apps/server/src/orchestration-v2/ProviderTurnControlService.test.ts"
+      ],
+      "choice": "Took the bounded handoff and history reads. Added getHandoffItems and sumTurnStartHistory to the fork's test stores, backed by their existing fixtures.",
+      "reason": "The fork's harnesses predate the new store methods. Production behavior is unchanged and no assertion was dropped."
     }
   ]
 }

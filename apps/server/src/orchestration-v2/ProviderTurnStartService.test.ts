@@ -1529,6 +1529,20 @@ function makeLocalCommandHarness(input: {
           updatedAt: handoff.createdAt,
         }),
   );
+  const readTurnStartHistory = (): Effect.Effect<
+    ReadonlyArray<OrchestrationV2TurnItem>,
+    ProjectionStore.ProjectionStoreReadError
+  > =>
+    input.recoveryAfterRollback === true
+      ? Effect.succeed(recoveryHistoryItems)
+      : input.sideChat !== undefined || input.previousTurn !== undefined
+        ? Effect.succeed([])
+        : Effect.fail(
+            new ProjectionStore.ProjectionStoreReadError({
+              threadId,
+              cause: input.historyReadFailureAfterFallback,
+            }),
+          );
   const getTurnStartContext = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getTurnStartContext"]>(
     (requestedThreadId, requestedRunId) =>
       Effect.succeed({
@@ -1660,17 +1674,17 @@ function makeLocalCommandHarness(input: {
                   item.type === "error" && item.runId === errorRunId && item.nodeId === nodeId,
               ),
             ),
-          getTurnStartHistory: () =>
-            input.recoveryAfterRollback === true
-              ? Effect.succeed(recoveryHistoryItems)
-              : input.sideChat !== undefined || input.previousTurn !== undefined
-                ? Effect.succeed([])
-                : Effect.fail(
-                    new ProjectionStore.ProjectionStoreReadError({
-                      threadId,
-                      cause: input.historyReadFailureAfterFallback,
-                    }),
-                  ),
+          getTurnStartHistory: readTurnStartHistory,
+          sumTurnStartHistory: (_threadId, cost) =>
+            readTurnStartHistory().pipe(
+              Effect.map((items) => items.reduce((sum, item) => sum + cost(item), 0)),
+            ),
+          getHandoffItems: (handoffThreadId, runIds) =>
+            getThreadRecords(
+              handoffThreadId,
+              ["turnItems"],
+              runIds === undefined ? undefined : { turnItemRunIds: runIds },
+            ).pipe(Effect.map(({ turnItems }) => turnItems)),
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
           open,
