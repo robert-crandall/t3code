@@ -5167,7 +5167,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 text: closed.text + textAfterBufferedWhitespace,
                 pendingWhitespace: "",
               };
-            } else {
+            } else if (text === undefined) {
+              // An open message still starts with this whitespace, which the result already has.
               subagent.closedUnnamedMessages.pendingWhitespace = "";
             }
           }
