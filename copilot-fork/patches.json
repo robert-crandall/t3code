@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "821f41ed756c67728e5d374ddddb6c21bab76300",
+  "lastUpstreamMainSha": "29fd5c7892f8c268ff016396c035216652230806",
   "patches": [
     {
       "pr": 36617,
@@ -2278,6 +2278,90 @@
       ],
       "choice": "A failed port scan keeps an idle session open. A missing probe command still counts as no server.",
       "reason": "Closing the session can stop a running dev server. While scans keep failing, idle sessions stay open and use memory, which is the smaller cost."
+    },
+    {
+      "date": "2026-12-26",
+      "commitOrPr": "4ead2c4d04a (#58520)",
+      "files": [
+        "packages/provider-acp/src/server/adapter.ts",
+        "apps/server/src/orchestration-v2/Adapters/AcpRegistryAdapter.fork.test.ts"
+      ],
+      "choice": "Took upstream's split of foreground and background prompts. The fork's Copilot session work flag no longer counts while the open turn's foreground runs. It still holds once the foreground is idle and attached work remains.",
+      "reason": "The flag would have kept blocking an in-turn worktree handoff for Copilot. A new assertion fails without the change."
+    },
+    {
+      "date": "2026-12-26",
+      "commitOrPr": "41b0bcbbe1f (#21583)",
+      "files": ["packages/provider-acp/src/server/adapter.ts"],
+      "choice": "Kept the fork's running agent tracking around the process and took upstream's session MCP context, which selects the repository's GitHub account.",
+      "reason": "Both behaviors are compatible."
+    },
+    {
+      "date": "2026-12-26",
+      "commitOrPr": "d8e07759c18 (#59424)",
+      "files": ["apps/desktop/src/app/DesktopHostBootstrap.test.ts"],
+      "choice": "Ported upstream's late launch test from DesktopClerk to the fork's DesktopHostBootstrap and provided DesktopState to it.",
+      "reason": "The fork has no Clerk bridge, but the reopen behavior applies to it."
+    },
+    {
+      "date": "2026-12-26",
+      "commitOrPr": "c94c82dfe67 (#59963)",
+      "files": ["apps/server/src/orchestration-v2/ProviderTurnControlService.test.ts"],
+      "choice": "Added isRunShownByLiveFork to the fork's test store.",
+      "reason": "The fork kept this suite after upstream removed it. The method is unused there."
+    },
+    {
+      "date": "2026-12-26",
+      "commitOrPr": "07d7df3806d (#59472)",
+      "files": ["apps/server/src/orchestration-v2/Orchestrator.ts"],
+      "choice": "Took the review pull request seed for new threads beside the fork's initial tags.",
+      "reason": "Independent fields added at the same place."
+    },
+    {
+      "date": "2026-12-26",
+      "commitOrPr": "2d1321925b9 (#59616)",
+      "files": ["apps/web/src/components/chat/SideThreadPane.tsx"],
+      "choice": "Took the provider atom that ignores check times and kept the fork's promote button.",
+      "reason": "Both behaviors are compatible."
+    },
+    {
+      "date": "2026-12-26",
+      "commitOrPr": "da1c492a3c9 (#58484)",
+      "files": ["apps/web/src/main.tsx"],
+      "choice": "Took the keyboard layout import from the shared package and kept ManagedRelayAuthProvider.",
+      "reason": "The fork signs in through its self-hosted relay, not Clerk."
+    },
+    {
+      "date": "2026-12-26",
+      "commitOrPr": "3d0b48f773a (#59951)",
+      "files": ["apps/mobile/src/App.tsx"],
+      "choice": "Took the moved draft handling and left out Clerk's useAuth.",
+      "reason": "The fork signs in through its self-hosted relay, not Clerk."
+    },
+    {
+      "date": "2026-12-26",
+      "commitOrPr": "16397d2fb2a (#25069), 16abd434201 (#59996), 0caf772d42c (#58505)",
+      "files": [
+        "apps/web/src/environmentGrouping.test.ts",
+        "docs/user/thread-sidebar.md",
+        "packages/provider-core/src/server/orchestrationInstructions.test.ts"
+      ],
+      "choice": "Kept the fork's and upstream's tests and docs together.",
+      "reason": "Additions at the same place. No assertion was dropped."
+    },
+    {
+      "date": "2026-12-26",
+      "commitOrPr": "29fd5c7892f8c268ff016396c035216652230806",
+      "files": ["apps/server/src/provider/agentContextBudget.json"],
+      "choice": "Set the budget to the measured 6972, 8763 and 65560 bytes.",
+      "reason": "The merged instructions and tool list hold upstream's changes and the fork's MCP tools."
+    },
+    {
+      "date": "2026-12-26",
+      "commitOrPr": "e193d2c873a (#59275)",
+      "files": ["apps/server/src/preview/PortScanner.test.ts"],
+      "choice": "Took the shell wrapper for lsof and matched it in the fork's failed scan tests. The missing lsof test now uses exit code 127.",
+      "reason": "Upstream runs lsof through /bin/sh. A failed scan still keeps the session open, and a missing lsof still counts as no server."
     }
   ]
 }

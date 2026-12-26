@@ -1937,6 +1937,7 @@ describe("AcpRegistryAdapter", () => {
     "clears Copilot pending work if the runtime terminates after assistant.idle before session.idle",
     () =>
       Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["foreground-running"]);
         const sessionId = "copilot-session";
         const sessionEvent = (type: string, data: Record<string, unknown> = {}) => ({
           type: "emit_inbound" as const,
@@ -1980,15 +1981,22 @@ describe("AcpRegistryAdapter", () => {
               frame: { kind: "request", method: "session/prompt", params: "<any>" },
             },
             sessionEvent("assistant.turn_start"),
-            sessionEvent("assistant.idle"),
+            update({ sessionUpdate: "session_info_update", title: "foreground running" }),
+            { ...sessionEvent("assistant.idle"), label: "foreground-running" },
             update({ sessionUpdate: "session_info_update", title: "after foreground idle" }),
           ],
-          undefined,
+          gate,
           true,
           "github-copilot-cli",
         );
 
         yield* session.runtime.startTurn(session.turnInput(1));
+        yield* session.throughMarker("foreground running");
+        assert.isFalse(
+          yield* session.runtime.hasPendingBackgroundWork!,
+          "the open turn's own work must not block an in-turn worktree handoff",
+        );
+        gate.release("foreground-running");
         const turn1Events = yield* session.throughMarker("after foreground idle");
         const heldUpdate = turn1Events.findLast(
           (

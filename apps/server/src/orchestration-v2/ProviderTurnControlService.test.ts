@@ -213,6 +213,7 @@ function layerProjectionStore(
       getTurnItemTail: () => Effect.die("unused getTurnItemTail"),
       getHandoffItems: () => Effect.die("unused getHandoffItems"),
       sumTurnStartHistory: () => Effect.die("unused sumTurnStartHistory"),
+      isRunShownByLiveFork: () => Effect.die("unused isRunShownByLiveFork"),
     }),
   );
 }

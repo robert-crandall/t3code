@@ -57,6 +57,20 @@ const processProbeFailure: ProcessRunner.ProcessRunner["Service"]["run"] = (inpu
     }),
   );
 
+const isLsofProbe = (input: ProcessRunner.ProcessRunInput): boolean =>
+  input.command === "/bin/sh" && input.args[2] === "lsof";
+
+const lsofNotInstalled = Effect.succeed<ProcessRunner.ProcessRunOutput>({
+  stdout: "",
+  stderr: "sh: exec: lsof: not found\n",
+  code: ChildProcessSpawner.ExitCode(127),
+  timedOut: false,
+  stdoutTruncated: false,
+  stderrTruncated: false,
+  stdoutInvalidUtf8: false,
+  stderrInvalidUtf8: false,
+});
+
 const layerNoProc = FileSystem.layerNoop({});
 
 const layerForeground = makeBackgroundPolicy(Effect.succeed(true));
@@ -490,9 +504,9 @@ effectIt.effect.each([
                 : missing.readLink(path),
         }),
         Layer.succeed(ProcessRunner.ProcessRunner, {
-          run: (input) => {
+          run: () => {
             lsofSpawns += 1;
-            if (mode === "fd-budget-no-lsof") return processProbeFailure(input);
+            if (mode === "fd-budget-no-lsof") return lsofNotInstalled;
             return Effect.succeed(processOutput(`p1234\ncnode\nn*:${LSOF_TEST_PORT}\n`));
           },
         }),
@@ -627,8 +641,8 @@ effectIt.effect("rechecks the socket owner before stopping a Linux server withou
   const missing = FileSystem.makeNoop({});
   const layer = layerProbeFailure(
     (input) =>
-      input.command === "lsof"
-        ? processProbeFailure(input)
+      isLsofProbe(input)
+        ? lsofNotInstalled
         : Effect.succeed(processOutput("4242 1 4300\n5000 1 5300\n")),
     () => Promise.resolve(new Response("app", { headers: { "content-type": "text/html" } })),
     FileSystem.layerNoop({
@@ -712,7 +726,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
           }),
           Layer.succeed(ProcessRunner.ProcessRunner, {
             run: (input) => {
-              if (input.command === "lsof") {
+              if (isLsofProbe(input)) {
                 lsofCalls += 1;
                 exitDuringLsof?.();
                 return lsofFails
@@ -845,7 +859,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
             run: (input) =>
               Effect.succeed(
                 processOutput(
-                  input.command === "lsof"
+                  isLsofProbe(input)
                     ? "p4500\ncpython3\nn[::1]:52749\nn127.0.0.1:52750\n" +
                         "p4600\ncpython\nn[::1]:52756\nn127.0.0.1:52757\n"
                     : input.args.includes("-E")
@@ -961,7 +975,7 @@ effectIt.effect.each(
                   ),
                 );
               }
-              if (input.command === "lsof") {
+              if (isLsofProbe(input)) {
                 return Effect.succeed(
                   processOutput(
                     listeners.map((pid) => `p${pid}\ncnode\nn127.0.0.1:${pid}\n`).join(""),
@@ -1092,7 +1106,7 @@ effectIt.effect(
           layerNoProc,
           Layer.succeed(ProcessRunner.ProcessRunner, {
             run: (input) => {
-              if (input.command === "lsof") {
+              if (isLsofProbe(input)) {
                 return Effect.succeed(processOutput(`p4242\ncnode\nn127.0.0.1:${port}\n`));
               }
               if (input.args[0] === "-A") {
@@ -1256,7 +1270,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
                   ),
                 );
               }
-              if (input.command === "lsof") {
+              if (isLsofProbe(input)) {
                 return Effect.succeed(
                   processOutput(
                     "p4242\ncnode\nn127.0.0.1:43130\n" +
@@ -1342,7 +1356,8 @@ effectIt.effect.each([
           layerNoProc,
           Layer.succeed(ProcessRunner.ProcessRunner, {
             run: (input) => {
-              if (failing && input.command.endsWith(probe)) return processTimeout(input);
+              const command = isLsofProbe(input) ? "lsof" : input.command;
+              if (failing && command.endsWith(probe)) return processTimeout(input);
               if (input.command === "netstat.exe") {
                 return Effect.succeed(
                   processOutput(
@@ -1355,7 +1370,7 @@ effectIt.effect.each([
               if (input.command.endsWith("powershell.exe")) {
                 return Effect.succeed(processOutput(`4242\t1\t1\t${thread}\tnode dev.js\r\n`));
               }
-              if (input.command === "lsof") {
+              if (command === "lsof") {
                 return Effect.succeed(
                   processOutput(listening ? "p4242\ncnode\nn127.0.0.1:43130\n" : ""),
                 );
@@ -1395,7 +1410,13 @@ effectIt.effect("a host without lsof or /proc reports no agent server", () =>
     const threads = new Set([ThreadId.make("no-probe-thread")]);
     expect(yield* scanner.hasAgentServerForThreads(threads)).toBe(false);
     expect(yield* scanner.hasAgentServerForThreads(threads)).toBe(false);
-  }).pipe(Effect.provide(layerProbeFailure(processProbeFailure))),
+  }).pipe(
+    Effect.provide(
+      layerProbeFailure((input) =>
+        isLsofProbe(input) ? lsofNotInstalled : processProbeFailure(input),
+      ),
+    ),
+  ),
 );
 
 effectIt.effect("an lsof that survives SIGKILL does not hold agent server checks", () => {
