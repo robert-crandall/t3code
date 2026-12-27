@@ -514,6 +514,7 @@ describe("AcpRegistryAdapter", () => {
     }) {
       const configurations: Array<AcpRegistryLiveConfiguration | undefined> = [];
       let controller: FakeAcpRuntimeController | undefined;
+      let modelChanges: ReadonlyArray<unknown> = [];
       yield* Effect.gen(function* () {
         const reg = yield* openRegistryHarness({
           settings: {
@@ -559,6 +560,9 @@ describe("AcpRegistryAdapter", () => {
           configurations.push(reg.latestPublished());
           current = target;
         }
+        modelChanges = reg.harness
+          .eventsOf("thread_model_selection.updated")
+          .flatMap((e) => (e.modelChange === undefined ? [] : [e.modelChange]));
       }).pipe(
         Effect.match({
           onFailure: (error) => {
@@ -572,7 +576,7 @@ describe("AcpRegistryAdapter", () => {
         }),
         Effect.scoped,
       );
-      return { configurations, controller: controller! };
+      return { configurations, controller: controller!, modelChanges };
     });
 
     it.effect.each([
@@ -803,7 +807,7 @@ describe("AcpRegistryAdapter", () => {
     it.effect("keeps unadvertised default and auto selections agent-controlled", () =>
       Effect.gen(function* () {
         let turn = 0;
-        const { configurations, controller } = yield* openPicks({
+        const { configurations, controller, modelChanges } = yield* openPicks({
           runtime: {
             models: {
               currentModelId: "hermes",
@@ -832,6 +836,7 @@ describe("AcpRegistryAdapter", () => {
           configurations.map((c) => c?.currentModelId),
           ["hermes", "hermes", "hermes", "other", "other", "other", "other", "other"],
         );
+        assert.deepEqual(modelChanges, []);
       }).pipe(Effect.provide(layerTest)),
     );
   });
