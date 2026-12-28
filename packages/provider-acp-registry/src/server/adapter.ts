@@ -273,13 +273,6 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
       options.settings.source,
       /^(?:factory-)?droid(\.exe|\.cmd)?$/i,
     );
-  const isGlm =
-    registryAgentId === "glm-acp-agent" ||
-    matchesLocalAgentCommand(
-      options.settings.commandPath,
-      options.settings.source,
-      /^glm(?:-acp-agent)?(\.exe|\.cmd)?$/i,
-    );
   const isVibe =
     registryAgentId === "mistral-vibe" ||
     matchesLocalAgentCommand(
@@ -309,6 +302,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
     // Claude Code has native ToolSearch; Copilot uses dynamic tools/list_changed; other ACP agents defer via tool_search/tool_call.
     ...(isClaude ? {} : { deferMcpTools: "proxy" as const }),
     ...(isAntigravityCli ? { wakeOnDetachedRequest: true, replyEndsWithUsageUpdate: true } : {}),
+    ...(isCopilot ? { cumulativePromptUsage: true } : {}),
     promptFailure: (cause) =>
       acpRegistryPromptFailure(isVibe ? "mistral-vibe" : registryAgentId, cause),
     ...(isDroid
@@ -318,8 +312,6 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
         : isOpenCode
           ? { extractElicitationForm: extractOpenCodeElicitationForm }
           : {}),
-    // glm-acp-agent is the one agent whose per-turn usage a live probe has verified.
-    ...(isGlm ? { reportsPerTurnPromptUsage: true } : {}),
     ...(watchKimiPromptOutcome === undefined
       ? {}
       : {

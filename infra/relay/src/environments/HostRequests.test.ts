@@ -4,6 +4,7 @@ import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import { hostKeyThumbprint } from "@t3tools/shared/hostRequest";
 import { RELAY_HOST_REQUEST_TYP, RELAY_LINK_PROOF_TYP } from "@t3tools/shared/relayJwt";
+import { eq } from "drizzle-orm";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -15,6 +16,8 @@ import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as RelayConfiguration from "../Config.ts";
+import { makePgliteRelayDb } from "../../testkit/PGliteRelayDb.ts";
+import { relayHostRequests } from "../persistence/schema.ts";
 import * as EnvironmentLinker from "./EnvironmentLinker.ts";
 import * as HostRequests from "./HostRequests.ts";
 
@@ -31,6 +34,7 @@ const RELAY = "https://relay.example.test";
 const ENV = "env-host-1";
 const OWNER = "user_owner";
 const STRANGER = "user_stranger";
+const IP = "203.0.113.70";
 const START = Date.parse("2026-12-01T12:00:00.000Z");
 const THUMBPRINT = hostKeyThumbprint(hostKeys.publicKey)!;
 
@@ -89,6 +93,11 @@ const createProof = (options: { readonly keys?: Keys; readonly address?: string 
 const actionProof = (requestId: string, action: "poll" | "cancel", keys = hostKeys) =>
   signed(keys, RELAY_HOST_REQUEST_TYP, { action, requestId });
 
+const ownedDigests = (userId: string) =>
+  Effect.succeed(
+    userId === OWNER ? [HostRequests.hostRequestAddressDigest("theo@example.com")] : [],
+  );
+
 const linkProof = (challenge: string, keys = hostKeys) =>
   signed(keys, RELAY_LINK_PROOF_TYP, {
     challenge,
@@ -108,73 +117,11 @@ const linkProof = (challenge: string, keys = hostKeys) =>
     scopes: ["agent_activity_notifications", "managed_tunnels"],
   });
 
-const isActive = (row: HostRequests.HostRequestRow) =>
-  row.status === "pending" || row.status === "approved";
-
-/** In-memory store with the same conditional-update semantics as the SQL one. */
-function makeHarness() {
-  const rows = new Map<string, HostRequests.HostRequestRow>();
+const makeHarness = Effect.gen(function* () {
+  const { db, layer: relayDbLayer } = yield* makePgliteRelayDb;
   const spentJtis = new Set<string>();
   const linkCalls: Array<string> = [];
   let failLink = false;
-
-  const store = HostRequests.HostRequestStore.of({
-    create: ({ row, now, maxPendingPerAddress }) =>
-      Effect.sync(() => {
-        const sameKey = (r: HostRequests.HostRequestRow) =>
-          r.environmentId === row.environmentId && r.hostKeyThumbprint === row.hostKeyThumbprint;
-        for (const r of rows.values()) {
-          if (sameKey(r) && isActive(r) && r.expiresAt <= now) {
-            rows.set(r.requestId, { ...r, status: "expired" });
-          }
-        }
-        const current = [...rows.values()].find((r) => sameKey(r) && isActive(r));
-        if (
-          current?.addressDigest === row.addressDigest &&
-          current.managedTunnelsEnabled === row.managedTunnelsEnabled
-        ) {
-          const reused = { ...current, lastSeenAt: now };
-          rows.set(reused.requestId, reused);
-          return { _tag: "reused" as const, row: reused };
-        }
-        const pending = [...rows.values()].filter(
-          (r) =>
-            r.addressDigest === row.addressDigest &&
-            r.status === "pending" &&
-            r.expiresAt > now &&
-            !sameKey(r),
-        ).length;
-        if (pending >= maxPendingPerAddress) return { _tag: "rate_limited" as const };
-        if (current) rows.set(current.requestId, { ...current, status: "cancelled" });
-        rows.set(row.requestId, row);
-        return { _tag: "created" as const, row };
-      }),
-    get: (id) => Effect.sync(() => rows.get(id) ?? null),
-    listActive: (digests, now) =>
-      Effect.sync(() =>
-        [...rows.values()].filter(
-          (r) => digests.includes(r.addressDigest) && isActive(r) && r.expiresAt > now,
-        ),
-      ),
-    transition: (input) =>
-      Effect.sync(() => {
-        const row = rows.get(input.requestId);
-        const match = input.match ?? {};
-        if (
-          !row ||
-          !input.from.includes(row.status) ||
-          row.expiresAt <= input.now ||
-          Object.entries(match).some(([key, value]) => row[key as keyof typeof match] !== value)
-        ) {
-          return null;
-        }
-        const next = { ...row, ...input.set, status: input.to };
-        rows.set(row.requestId, next);
-        return next;
-      }),
-    touch: () => Effect.void,
-    deleteExpiredBefore: () => Effect.succeed(0),
-  });
 
   const tokensLayer = RelayTokens.layer.pipe(Layer.provide(CloudMintSigner.layer));
 
@@ -224,12 +171,10 @@ function makeHarness() {
     Layer.provideMerge(tokensLayer),
     Layer.provide(
       Layer.mergeAll(
-        Layer.succeed(HostRequests.HostRequestStore, store),
+        HostRequests.layerStore.pipe(Layer.provide(relayDbLayer)),
         Layer.succeed(HostRequests.AccountAddresses, {
-          verifiedDigests: (userId) =>
-            Effect.succeed(
-              userId === OWNER ? [HostRequests.hostRequestAddressDigest("theo@example.com")] : [],
-            ),
+          verifiedDigests: ownedDigests,
+          listDigests: ownedDigests,
         }),
         Layer.succeed(DpopProofs.DpopProofReplay, {
           verifyAndConsume: () => Effect.die("unused"),
@@ -250,14 +195,23 @@ function makeHarness() {
   );
 
   return {
-    rows,
+    rows: Effect.promise(() => db.select().from(relayHostRequests)),
+    status: (requestId: string) =>
+      Effect.promise(() =>
+        db.select().from(relayHostRequests).where(eq(relayHostRequests.requestId, requestId)),
+      ).pipe(Effect.map((rows) => rows[0]?.status)),
     linkCalls,
     setFailLink: (value: boolean) => {
       failLink = value;
     },
     layer,
   };
-}
+});
+type Harness = Effect.Success<typeof makeHarness>;
+
+const withHarness = <A, E>(
+  body: (harness: Harness) => Effect.Effect<A, E, Layer.Success<Harness["layer"]>>,
+) => Effect.flatMap(makeHarness, (harness) => body(harness).pipe(Effect.provide(harness.layer)));
 
 const service = HostRequests.HostRequests;
 
@@ -273,229 +227,311 @@ const approveAndPoll = (requestId: string) =>
   });
 
 describe("HostRequests", () => {
-  it.effect("links once after a delayed approval, then never hands out another challenge", () => {
-    const harness = makeHarness();
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(START);
-      const requests = yield* service;
-      const created = yield* requests.create({ proof: yield* createProof(), observed: null });
-      expect(created).toMatchObject({ status: "pending", challenge: null });
-
-      yield* TestClock.adjust("6 days");
-      const listed = yield* requests.list(OWNER);
-      expect(listed.map((r) => r.requestId)).toEqual([created.requestId]);
-      expect(listed[0]!.hostKeyThumbprint).toBe(THUMBPRINT);
-
-      const polled = yield* approveAndPoll(created.requestId);
-      // The approval gets its own lifetime, so it outlives the original deadline.
-      yield* TestClock.adjust("2 days");
-      const fresh = yield* requests.poll({
-        requestId: created.requestId,
-        proof: yield* actionProof(created.requestId, "poll"),
-        observed: null,
-      });
-      expect(polled.challenge).not.toBeNull();
-      const linked = yield* requests.link({
-        requestId: created.requestId,
-        proof: yield* linkProof(fresh.challenge!),
-      });
-      expect(linked.cloudUserId).toBe(OWNER);
-      expect(harness.linkCalls).toEqual([OWNER]);
-
-      const after = yield* requests.poll({
-        requestId: created.requestId,
-        proof: yield* actionProof(created.requestId, "poll"),
-        observed: null,
-      });
-      expect(after).toMatchObject({ status: "linked", challenge: null });
-      const relink = yield* Effect.flip(
-        requests.link({ requestId: created.requestId, proof: yield* linkProof(fresh.challenge!) }),
-      );
-      expect(relink).toMatchObject({ _tag: "HostRequestConflict", status: "linked" });
-      expect(harness.linkCalls).toEqual([OWNER]);
-      expect(yield* requests.list(OWNER)).toEqual([]);
-    }).pipe(Effect.provide(harness.layer));
-  });
-
-  it.effect("spends the approval even when the link fails, so a new request is needed", () => {
-    const harness = makeHarness();
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(START);
-      const requests = yield* service;
-      const created = yield* requests.create({ proof: yield* createProof(), observed: null });
-      const polled = yield* approveAndPoll(created.requestId);
-      harness.setFailLink(true);
-      const failed = yield* Effect.flip(
-        requests.link({ requestId: created.requestId, proof: yield* linkProof(polled.challenge!) }),
-      );
-      expect(failed._tag).toBe("EnvironmentLinkProofInvalid");
-      expect(harness.rows.get(created.requestId)!.status).toBe("linked");
-
-      harness.setFailLink(false);
-      const retry = yield* Effect.flip(
-        requests.link({ requestId: created.requestId, proof: yield* linkProof(polled.challenge!) }),
-      );
-      expect(retry).toMatchObject({ _tag: "HostRequestConflict", status: "linked" });
-
-      const again = yield* requests.create({ proof: yield* createProof(), observed: null });
-      expect(again).toMatchObject({ status: "pending" });
-      expect(again.requestId).not.toBe(created.requestId);
-    }).pipe(Effect.provide(harness.layer));
-  });
-
-  it.effect("hides requests from accounts that do not own the address", () => {
-    const harness = makeHarness();
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(START);
-      const requests = yield* service;
-      const created = yield* requests.create({ proof: yield* createProof(), observed: null });
-      expect(yield* requests.list(STRANGER)).toEqual([]);
-      for (const attempt of [
-        requests.approve({
-          userId: STRANGER,
-          requestId: created.requestId,
-          hostKeyThumbprint: THUMBPRINT,
-        }),
-        requests.reject({ userId: STRANGER, requestId: created.requestId }),
-      ]) {
-        expect((yield* Effect.flip(attempt))._tag).toBe("HostRequestNotFound");
-      }
-    }).pipe(Effect.provide(harness.layer));
-  });
-
-  it.effect("refuses key substitution and replay without burning the approval", () => {
-    const harness = makeHarness();
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(START);
-      const requests = yield* service;
-      const created = yield* requests.create({ proof: yield* createProof(), observed: null });
-
-      const wrongKey = yield* Effect.flip(
-        requests.approve({
-          userId: OWNER,
-          requestId: created.requestId,
-          hostKeyThumbprint: hostKeyThumbprint(attackerKeys.publicKey)!,
-        }),
-      );
-      expect(wrongKey).toMatchObject({ _tag: "HostRequestInvalid", reason: "key_mismatch" });
-
-      const forged = yield* Effect.flip(
-        requests.poll({
-          requestId: created.requestId,
-          proof: yield* actionProof(created.requestId, "poll", attackerKeys),
-          observed: null,
-        }),
-      );
-      expect(forged).toMatchObject({ _tag: "HostRequestInvalid", reason: "invalid_proof" });
-      const proof = yield* actionProof(created.requestId, "poll");
-      yield* requests.poll({ requestId: created.requestId, proof, observed: null });
-      const replayed = yield* Effect.flip(
-        requests.poll({ requestId: created.requestId, proof, observed: null }),
-      );
-      expect(replayed).toMatchObject({ _tag: "HostRequestInvalid", reason: "invalid_proof" });
-
-      const polled = yield* approveAndPoll(created.requestId);
-      const swapped = yield* Effect.flip(
-        requests.link({
-          requestId: created.requestId,
-          proof: yield* linkProof(polled.challenge!, attackerKeys),
-        }),
-      );
-      expect(swapped).toMatchObject({ _tag: "HostRequestInvalid", reason: "key_mismatch" });
-      const badChallenge = yield* Effect.flip(
-        requests.link({ requestId: created.requestId, proof: yield* linkProof("not-a-challenge") }),
-      );
-      expect(badChallenge).toMatchObject({ _tag: "HostRequestInvalid", reason: "invalid_proof" });
-      expect(harness.rows.get(created.requestId)!.status).toBe("approved");
-      expect(harness.linkCalls).toEqual([]);
-    }).pipe(Effect.provide(harness.layer));
-  });
-
-  it.effect("ends with cancel, reject or expiry, and none can be revived", () => {
-    const harness = makeHarness();
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(START);
-      const requests = yield* service;
-      const cancelled = yield* requests.create({ proof: yield* createProof(), observed: null });
-      const view = yield* requests.cancel({
-        requestId: cancelled.requestId,
-        proof: yield* actionProof(cancelled.requestId, "cancel"),
-      });
-      expect(view.status).toBe("cancelled");
-      const late = yield* Effect.flip(
-        requests.approve({
-          userId: OWNER,
-          requestId: cancelled.requestId,
-          hostKeyThumbprint: THUMBPRINT,
-        }),
-      );
-      expect(late).toMatchObject({ _tag: "HostRequestConflict", status: "cancelled" });
-
-      // Two approvals race; one wins. A reject then takes the unclaimed approval back.
-      const rejected = yield* requests.create({ proof: yield* createProof(), observed: null });
-      const approve = Effect.result(
-        requests.approve({
-          userId: OWNER,
-          requestId: rejected.requestId,
-          hostKeyThumbprint: THUMBPRINT,
-        }),
-      );
-      const results = yield* Effect.all([approve, approve], { concurrency: "unbounded" });
-      expect(results.filter((result) => result._tag === "Success")).toHaveLength(1);
-      yield* requests.reject({ userId: OWNER, requestId: rejected.requestId });
-      const polled = yield* requests.poll({
-        requestId: rejected.requestId,
-        proof: yield* actionProof(rejected.requestId, "poll"),
-        observed: null,
-      });
-      expect(polled).toMatchObject({ status: "rejected", challenge: null });
-
-      const expiring = yield* requests.create({ proof: yield* createProof(), observed: null });
-      yield* TestClock.adjust("8 days");
-      expect(yield* requests.list(OWNER)).toEqual([]);
-      const tooLate = yield* Effect.flip(
-        requests.approve({
-          userId: OWNER,
-          requestId: expiring.requestId,
-          hostKeyThumbprint: THUMBPRINT,
-        }),
-      );
-      expect(tooLate).toMatchObject({ _tag: "HostRequestConflict", status: "expired" });
-      expect(harness.linkCalls).toEqual([]);
-    }).pipe(Effect.provide(harness.layer));
-  });
-
-  it.effect(
-    "reuses identical retries, replaces a changed request, and caps pending per address",
-    () => {
-      const harness = makeHarness();
-      return Effect.gen(function* () {
+  it.effect("links once after a delayed approval, then never hands out another challenge", () =>
+    withHarness((harness) =>
+      Effect.gen(function* () {
         yield* TestClock.setTime(START);
         const requests = yield* service;
-        const first = yield* requests.create({ proof: yield* createProof(), observed: null });
-        const retry = yield* requests.create({ proof: yield* createProof(), observed: null });
-        expect(retry.requestId).toBe(first.requestId);
-
-        const changed = yield* requests.create({
-          proof: yield* createProof({ address: "other@example.com" }),
+        const created = yield* requests.create({
+          clientIp: IP,
+          proof: yield* createProof(),
           observed: null,
         });
-        expect(changed.requestId).not.toBe(first.requestId);
-        expect(harness.rows.get(first.requestId)!.status).toBe("cancelled");
+        expect(created).toMatchObject({ status: "pending", challenge: null });
 
-        for (let index = 0; index < 10; index += 1) {
-          yield* requests.create({
-            proof: yield* createProof({ keys: keyPair() }),
-            observed: null,
-          });
-        }
-        const limited = yield* Effect.flip(
-          requests.create({ proof: yield* createProof(), observed: null }),
+        yield* TestClock.adjust("6 days");
+        const listed = yield* requests.list(OWNER);
+        expect(listed.map((r) => r.requestId)).toEqual([created.requestId]);
+        expect(listed[0]!.hostKeyThumbprint).toBe(THUMBPRINT);
+
+        const polled = yield* approveAndPoll(created.requestId);
+        // The approval gets its own lifetime, so it outlives the original deadline.
+        yield* TestClock.adjust("2 days");
+        const fresh = yield* requests.poll({
+          requestId: created.requestId,
+          proof: yield* actionProof(created.requestId, "poll"),
+          observed: null,
+        });
+        expect(polled.challenge).not.toBeNull();
+        const linked = yield* requests.link({
+          requestId: created.requestId,
+          proof: yield* linkProof(fresh.challenge!),
+        });
+        expect(linked.cloudUserId).toBe(OWNER);
+        expect(harness.linkCalls).toEqual([OWNER]);
+
+        const after = yield* requests.poll({
+          requestId: created.requestId,
+          proof: yield* actionProof(created.requestId, "poll"),
+          observed: null,
+        });
+        expect(after).toMatchObject({ status: "linked", challenge: null });
+        const relink = yield* Effect.flip(
+          requests.link({
+            requestId: created.requestId,
+            proof: yield* linkProof(fresh.challenge!),
+          }),
         );
-        expect(limited._tag).toBe("HostRequestRateLimited");
+        expect(relink).toMatchObject({ _tag: "HostRequestConflict", status: "linked" });
+        expect(harness.linkCalls).toEqual([OWNER]);
+        expect(yield* requests.list(OWNER)).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("spends the approval even when the link fails, so a new request is needed", () =>
+    withHarness((harness) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(START);
+        const requests = yield* service;
+        const created = yield* requests.create({
+          clientIp: IP,
+          proof: yield* createProof(),
+          observed: null,
+        });
+        const polled = yield* approveAndPoll(created.requestId);
+        harness.setFailLink(true);
+        const failed = yield* Effect.flip(
+          requests.link({
+            requestId: created.requestId,
+            proof: yield* linkProof(polled.challenge!),
+          }),
+        );
+        expect(failed._tag).toBe("EnvironmentLinkProofInvalid");
+        expect(yield* harness.status(created.requestId)).toBe("linked");
+
+        harness.setFailLink(false);
+        const retry = yield* Effect.flip(
+          requests.link({
+            requestId: created.requestId,
+            proof: yield* linkProof(polled.challenge!),
+          }),
+        );
+        expect(retry).toMatchObject({ _tag: "HostRequestConflict", status: "linked" });
+
+        const again = yield* requests.create({
+          clientIp: IP,
+          proof: yield* createProof(),
+          observed: null,
+        });
+        expect(again).toMatchObject({ status: "pending" });
+        expect(again.requestId).not.toBe(created.requestId);
+      }),
+    ),
+  );
+
+  it.effect("hides requests from accounts that do not own the address", () =>
+    withHarness(() =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(START);
+        const requests = yield* service;
+        const created = yield* requests.create({
+          clientIp: IP,
+          proof: yield* createProof(),
+          observed: null,
+        });
+        expect(yield* requests.list(STRANGER)).toEqual([]);
+        for (const attempt of [
+          requests.approve({
+            userId: STRANGER,
+            requestId: created.requestId,
+            hostKeyThumbprint: THUMBPRINT,
+          }),
+          requests.reject({ userId: STRANGER, requestId: created.requestId }),
+        ]) {
+          expect((yield* Effect.flip(attempt))._tag).toBe("HostRequestNotFound");
+        }
+      }),
+    ),
+  );
+
+  it.effect("refuses key substitution and replay without burning the approval", () =>
+    withHarness((harness) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(START);
+        const requests = yield* service;
+        const created = yield* requests.create({
+          clientIp: IP,
+          proof: yield* createProof(),
+          observed: null,
+        });
+
+        const wrongKey = yield* Effect.flip(
+          requests.approve({
+            userId: OWNER,
+            requestId: created.requestId,
+            hostKeyThumbprint: hostKeyThumbprint(attackerKeys.publicKey)!,
+          }),
+        );
+        expect(wrongKey).toMatchObject({ _tag: "HostRequestInvalid", reason: "key_mismatch" });
+
+        const forged = yield* Effect.flip(
+          requests.poll({
+            requestId: created.requestId,
+            proof: yield* actionProof(created.requestId, "poll", attackerKeys),
+            observed: null,
+          }),
+        );
+        expect(forged).toMatchObject({ _tag: "HostRequestInvalid", reason: "invalid_proof" });
+        const proof = yield* actionProof(created.requestId, "poll");
+        yield* requests.poll({ requestId: created.requestId, proof, observed: null });
+        const replayed = yield* Effect.flip(
+          requests.poll({ requestId: created.requestId, proof, observed: null }),
+        );
+        expect(replayed).toMatchObject({ _tag: "HostRequestInvalid", reason: "invalid_proof" });
+
+        const polled = yield* approveAndPoll(created.requestId);
+        const swapped = yield* Effect.flip(
+          requests.link({
+            requestId: created.requestId,
+            proof: yield* linkProof(polled.challenge!, attackerKeys),
+          }),
+        );
+        expect(swapped).toMatchObject({ _tag: "HostRequestInvalid", reason: "key_mismatch" });
+        const badChallenge = yield* Effect.flip(
+          requests.link({
+            requestId: created.requestId,
+            proof: yield* linkProof("not-a-challenge"),
+          }),
+        );
+        expect(badChallenge).toMatchObject({ _tag: "HostRequestInvalid", reason: "invalid_proof" });
+        expect(yield* harness.status(created.requestId)).toBe("approved");
+        expect(harness.linkCalls).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("ends with cancel, reject or expiry, and none can be revived", () =>
+    withHarness((harness) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(START);
+        const requests = yield* service;
+        const cancelled = yield* requests.create({
+          clientIp: IP,
+          proof: yield* createProof(),
+          observed: null,
+        });
+        const view = yield* requests.cancel({
+          requestId: cancelled.requestId,
+          proof: yield* actionProof(cancelled.requestId, "cancel"),
+        });
+        expect(view.status).toBe("cancelled");
+        const late = yield* Effect.flip(
+          requests.approve({
+            userId: OWNER,
+            requestId: cancelled.requestId,
+            hostKeyThumbprint: THUMBPRINT,
+          }),
+        );
+        expect(late).toMatchObject({ _tag: "HostRequestConflict", status: "cancelled" });
+
+        // Two approvals race; one wins. A reject then takes the unclaimed approval back.
+        const rejected = yield* requests.create({
+          clientIp: IP,
+          proof: yield* createProof(),
+          observed: null,
+        });
+        const approve = Effect.result(
+          requests.approve({
+            userId: OWNER,
+            requestId: rejected.requestId,
+            hostKeyThumbprint: THUMBPRINT,
+          }),
+        );
+        const results = yield* Effect.all([approve, approve], { concurrency: "unbounded" });
+        expect(results.filter((result) => result._tag === "Success")).toHaveLength(1);
+        yield* requests.reject({ userId: OWNER, requestId: rejected.requestId });
+        const polled = yield* requests.poll({
+          requestId: rejected.requestId,
+          proof: yield* actionProof(rejected.requestId, "poll"),
+          observed: null,
+        });
+        expect(polled).toMatchObject({ status: "rejected", challenge: null });
+
+        const expiring = yield* requests.create({
+          clientIp: IP,
+          proof: yield* createProof(),
+          observed: null,
+        });
+        yield* TestClock.adjust("8 days");
+        expect(yield* requests.list(OWNER)).toEqual([]);
+        const tooLate = yield* Effect.flip(
+          requests.approve({
+            userId: OWNER,
+            requestId: expiring.requestId,
+            hostKeyThumbprint: THUMBPRINT,
+          }),
+        );
+        expect(tooLate).toMatchObject({ _tag: "HostRequestConflict", status: "expired" });
+        expect(harness.linkCalls).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("reuses retries, replaces a changed request, and bounds one network for 24 hours", () =>
+    withHarness((harness) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(START);
+        const requests = yield* service;
+        const create = (options: Parameters<typeof createProof>[0] = {}, clientIp = IP) =>
+          Effect.flatMap(createProof(options), (proof) =>
+            requests.create({ clientIp, proof, observed: null }),
+          );
+        const first = yield* create();
+        expect((yield* create()).requestId).toBe(first.requestId);
+
+        const changed = yield* create({ address: "other@example.com" });
+        expect(changed.requestId).not.toBe(first.requestId);
+        expect(yield* harness.status(first.requestId)).toBe("cancelled");
+
+        // The replaced request still counts, so four more reach the limit of five.
+        for (let index = 0; index < 4; index += 1) yield* create({ keys: keyPair() });
+        for (const ip of [IP, `::ffff:${IP}`]) {
+          expect((yield* Effect.flip(create({}, ip)))._tag).toBe("HostRequestRateLimited");
+        }
         // A refused replacement leaves the host's existing request alone.
-        expect(harness.rows.get(changed.requestId)!.status).toBe("pending");
-      }).pipe(Effect.provide(harness.layer));
-    },
+        expect(yield* harness.status(changed.requestId)).toBe("pending");
+        yield* create({ keys: keyPair() }, "198.51.100.1");
+
+        const rows = yield* harness.rows;
+        // One network has unrelated digests for two recipients.
+        expect(new Set(rows.map((row) => row.networkDigest)).size).toBe(3);
+        expect(JSON.stringify(rows)).not.toContain(IP);
+
+        yield* TestClock.adjust("24 hours");
+        expect(yield* create()).toMatchObject({ status: "pending" });
+      }),
+    ),
+  );
+
+  it.effect("displaces the oldest request of the largest network once an address is full", () =>
+    withHarness((harness) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(START);
+        const requests = yield* service;
+        const create = (clientIp: string) =>
+          Effect.gen(function* () {
+            yield* TestClock.adjust("1 second");
+            const proof = yield* createProof({ keys: keyPair() });
+            return (yield* requests.create({ clientIp, proof, observed: null })).requestId;
+          });
+        const small = yield* create("192.0.2.1");
+        const flood: Array<string> = [];
+        // Addresses in one IPv6 /64 are one network.
+        for (let index = 0; index < 5; index += 1) flood.push(yield* create(`2001:db8::${index}`));
+        const second: Array<string> = [];
+        for (let index = 0; index < 4; index += 1) second.push(yield* create("192.0.2.2"));
+
+        const owner = yield* create("192.0.2.3");
+        expect(yield* harness.status(flood[0]!)).toBe("expired");
+        for (const id of [small, flood[1]!, ...second, owner]) {
+          expect(yield* harness.status(id)).toBe("pending");
+        }
+        // A tie goes against the sender.
+        yield* create("192.0.2.2");
+        expect(yield* harness.status(second[0]!)).toBe("expired");
+        expect(yield* harness.status(flood[1]!)).toBe("pending");
+      }),
+    ),
   );
 });

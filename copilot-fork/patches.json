@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "7a8c9769b6a87673479416f132cff03956553441",
+  "lastUpstreamMainSha": "fd46a5b5e356e32854e5e9e2affa10b0f0351f5f",
   "patches": [
     {
       "pr": 36617,
@@ -2428,6 +2428,67 @@
       "files": ["apps/server/src/orchestration-v2/ProviderTurnStartService.test.ts"],
       "choice": "Added omittedCompletedRuns, trackedFolders and repositoryRoot to the fork's mocks. The policy replacement test now uses the project's own root. No assertion changed.",
       "reason": "Upstream reads these on every shared checkout start and retries when the policy path is outside the project, which hid the race the test covers."
+    },
+    {
+      "date": "2026-12-28",
+      "commitOrPr": "e2325009846 (#61253)",
+      "files": [
+        "packages/provider-acp/src/server/adapter.ts",
+        "packages/provider-acp-registry/src/server/adapter.ts",
+        "apps/server/src/orchestration-v2/Adapters/AcpRegistryAdapter.test.ts",
+        "docs/user/providers-acp.md"
+      ],
+      "choice": "Took per-turn prompt usage for every ACP agent except Copilot. A cumulativePromptUsage flavor keeps Copilot turns unavailable, as before.",
+      "reason": "Copilot CLI 1.0.129 returned 25,610, 51,264 and 76,975 input tokens for three prompts in one session, so its response usage is a session total. Upstream would count earlier prompts again. This also answers the open question in the #46926 skip."
+    },
+    {
+      "date": "2026-12-28",
+      "commitOrPr": "08808dccee6 (#60931), 1fefa5afea2 (#61232), 62976d31bd5 (#61705)",
+      "files": [
+        "apps/server/src/checkpointing/CheckpointDiffQuery.ts",
+        "apps/server/src/checkpointing/CheckpointDiffQuery.test.ts"
+      ],
+      "choice": "Took upstream's query and retired the fork's existingScopeBaselineRef patch. Kept the fork's promoted side chat tests, with the derived ref that production stores for missing checkpoints.",
+      "reason": "Upstream now falls back to a missing checkpoint's ref when it exists, which covers promoted side chats."
+    },
+    {
+      "date": "2026-12-28",
+      "commitOrPr": "8295a8a2392 (#61647)",
+      "files": [
+        "infra/relay/src/environments/HostRequests.ts",
+        "infra/relay/src/environments/HostRequests.test.ts",
+        "infra/relay/src/accounts/AccountDeletion.ts",
+        "infra/relay/stories",
+        "infra/relay/testkit/story"
+      ],
+      "choice": "Took the per-network host request limits and the additive migration. listDigests returns no addresses, like verifiedDigests. Kept the Clerk stories and account deletion removed, and moved the limit cases to the fork service test on PGlite.",
+      "reason": "The self-hosted relay uses GitHub OAuth and has no email directory. Its host request endpoint still needs the limits."
+    },
+    {
+      "date": "2026-12-28",
+      "commitOrPr": "0b3711d08d3 (#61425)",
+      "files": [
+        "packages/client-runtime/src/scheduledTaskModel.test.ts",
+        "apps/mobile/src/features/settings/scheduledTaskDraft.test.ts",
+        "apps/mobile/src/features/settings/SettingsScheduledTasksRouteScreen.tsx",
+        "apps/web/src/components/settings/scheduledTasksSettings.logic.test.ts"
+      ],
+      "choice": "Took the shared default model helper. Moved the fork's default model assertions from mobile and web into its test.",
+      "reason": "The behavior is the same and now lives in one place."
+    },
+    {
+      "date": "2026-12-28",
+      "commitOrPr": "391dbd0ed5a (#58684)",
+      "files": ["apps/mobile/app.config.ts"],
+      "choice": "Took upstream's keychain access group and removed the fork's keychainAccessBundleId.",
+      "reason": "Both give the custom iOS identity its own group. Upstream also fixes Personal Team builds."
+    },
+    {
+      "date": "2026-12-28",
+      "commitOrPr": "13df8580d6c (#61466)",
+      "files": ["apps/web/src/components/ThreadNotificationCoordinator.tsx"],
+      "choice": "Kept the fork's side chat suppression with upstream's notification mode.",
+      "reason": "Both behaviors are compatible."
     }
   ]
 }

@@ -228,6 +228,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     assertProviderInstanceEnabled: unused,
     isProviderInstanceEnabledForProject: unused,
     hasReceipt: unused,
+    hasAcceptedReceipt: unused,
     waitForThread: unused,
     settleAfterRun: unused,
     settleThread: unused,
@@ -244,6 +245,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     streamStoredEventsFrom: () => Stream.empty,
     streamDomainEvents: options.domainEvents ?? Stream.empty,
     streamDomainEventsFrom: () => Stream.empty,
+    streamReactorEvents: () => options.domainEvents ?? Stream.empty,
   });
   const publications: Array<{
     readonly url: string;

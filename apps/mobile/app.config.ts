@@ -173,9 +173,6 @@ const isCustomIosIdentity = Boolean(
   (customIosBundleIdentifier && customIosBundleIdentifier !== variant.iosBundleIdentifier) ||
   (customIosTeamId && customIosTeamId !== UPSTREAM_APPLE_TEAM_ID),
 );
-const keychainAccessBundleId = isCustomIosIdentity
-  ? iosBundleIdentifier
-  : variant.iosBundleIdentifier;
 
 const hostedAppHost = isCustomIosIdentity ? undefined : HOSTED_APP_HOST;
 const relyingParty = customRelyingParty;
@@ -338,7 +335,7 @@ const config: ExpoConfig = {
     appleTeamId,
     ...(associatedDomains.length > 0 ? { associatedDomains } : {}),
     entitlements: {
-      "keychain-access-groups": [`$(AppIdentifierPrefix)${keychainAccessBundleId}`],
+      "keychain-access-groups": [`$(AppIdentifierPrefix)${iosBundleIdentifier}`],
     },
     infoPlist: {
       UISupportedInterfaceOrientations: [
