@@ -249,3 +249,6 @@ it("moves the unsent review note with the draft to the other machine", async () 
     stop();
   }
 });
+
+// Load this while the file is collected, so a cold transform does not count toward a test's timeout.
+await import("./threadRun.ts");

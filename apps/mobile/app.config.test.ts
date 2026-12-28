@@ -153,7 +153,7 @@ it("preserves upstream defaults for upstream personal-team builds while omitting
   expect(config.ios?.bundleIdentifier).toBe("com.dev.t3code.personal");
   expect(config.ios?.associatedDomains).toBeUndefined();
   expect(config.ios?.entitlements?.["keychain-access-groups"]).toEqual([
-    "$(AppIdentifierPrefix)com.t3tools.t3code.dev",
+    "$(AppIdentifierPrefix)com.dev.t3code.personal",
   ]);
   expect(config.owner).toBe("pingdotgg");
   expect(config.extra?.eas?.projectId).toBe("d763fcb8-d37c-41ea-a773-b54a0ab4a454");

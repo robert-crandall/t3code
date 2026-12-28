@@ -2479,8 +2479,8 @@
     {
       "date": "2026-12-28",
       "commitOrPr": "391dbd0ed5a (#58684)",
-      "files": ["apps/mobile/app.config.ts"],
-      "choice": "Took upstream's keychain access group and removed the fork's keychainAccessBundleId.",
+      "files": ["apps/mobile/app.config.ts", "apps/mobile/app.config.test.ts"],
+      "choice": "Took upstream's keychain access group and removed the fork's keychainAccessBundleId. The personal team test now expects its own group instead of the upstream one.",
       "reason": "Both give the custom iOS identity its own group. Upstream also fixes Personal Team builds."
     },
     {
@@ -2489,6 +2489,13 @@
       "files": ["apps/web/src/components/ThreadNotificationCoordinator.tsx"],
       "choice": "Kept the fork's side chat suppression with upstream's notification mode.",
       "reason": "Both behaviors are compatible."
+    },
+    {
+      "date": "2026-12-28",
+      "commitOrPr": "local flake fix",
+      "files": ["apps/mobile-nitro/src/state/composerDrafts.test.ts"],
+      "choice": "Load threadRun.ts while the test file is collected. No assertion or timeout changed.",
+      "reason": "The queued mention test imported it cold inside its body and hit the 5 second timeout once under full-suite load. The last green integration has the same test."
     }
   ]
 }
