@@ -1320,8 +1320,8 @@
       "url": "https://github.com/pingdotgg/t3code/pull/58040",
       "title": "fix(provider-acp): permission requests racing turn finalization no longer fail with no active turn",
       "status": "skipped",
-      "reviewedHeadSha": "785fcaf7180532723434ce90e9a98360a3e409f2",
-      "skipReason": "Permission/user-input admission race refactor in provider-acp adapter (+559/-313), CONFLICTING and needs-rebase with an unresolved test-wait finding; too invasive to cherry-pick, revisit when rebased or merged."
+      "reviewedHeadSha": "86a1efc18b3c7da2caeb379a8691969270389bf1",
+      "skipReason": "Re-reviewed 86a1efc18b: rebased, but still a permission and user-input admission rewrite (+550/-288) aimed at Antigravity. Too invasive to cherry-pick over the fork's #43347 and #50426 changes; take it through upstream if merged."
     },
     {
       "pr": 57537,
@@ -1369,8 +1369,8 @@
       "url": "https://github.com/pingdotgg/t3code/pull/65574",
       "title": "fix(acp): restore replayed prompts with attachments",
       "status": "skipped",
-      "reviewedHeadSha": "f54943d82416834f156c2dbac770e833e892962c",
-      "skipReason": "Opened 2026-12-25 and unreviewed. Needs unwrapLoadedUserText from upstream #60470, which the fork does not have yet. Revisit once the upstream sync includes #60470."
+      "reviewedHeadSha": "62b4c2c3ac0a533f6ffba4d35e56c18def31f140",
+      "skipReason": "Merged upstream 2026-12-26 (48bc56b2353), not yet in integration; it arrives with the aged upstream merge. Only affects text shown when an imported session replays a prompt with an attachment, and one review finding is open, so not picked early."
     },
     {
       "pr": 65023,
@@ -1385,8 +1385,8 @@
       "url": "https://github.com/pingdotgg/t3code/pull/65555",
       "title": "fix(acp-registry): status checks and sign-in no longer scan the home folder",
       "status": "skipped",
-      "reviewedHeadSha": "f62796bb338fd872a13e9ef4638089e05f21e687",
-      "skipReason": "Moves status probes out of $HOME, which breaks relative script arguments. Little benefit for Copilot."
+      "reviewedHeadSha": "35521cd1ab38e1430bc108ef641910146e7bc46f",
+      "skipReason": "Re-reviewed 35521cd1ab: still runs status checks and sign-in in a cache folder, which breaks relative script arguments (now documented). Open finding on the sign-in relaunch folder. Little benefit for Copilot."
     },
     {
       "pr": 64911,
@@ -1433,8 +1433,8 @@
       "url": "https://github.com/pingdotgg/t3code/pull/63309",
       "title": "feat(usage): show tokens and cost for ACP agents",
       "status": "skipped",
-      "reviewedHeadSha": "f482e3454b1d73c437d6d5fe62ae7bb3557e8056",
-      "skipReason": "Usage feature, not a fix. Conflicts and has a failing check."
+      "reviewedHeadSha": "0c91c8a565af5fbddc5d623a471ae2141c226878",
+      "skipReason": "Re-reviewed 0c91c8a565: usage and cost feature (+1359/-627), not a fix."
     },
     {
       "pr": 53585,
@@ -1457,11 +1457,141 @@
       "url": "https://github.com/pingdotgg/t3code/pull/64962",
       "title": "fix(acp): Supervised says when an agent edits without asking",
       "status": "skipped",
-      "reviewedHeadSha": "e41094d9b1afe590a068ee1ee5aac3d7636111b0",
-      "skipReason": "Supervised-mode notice feature, not a fix."
+      "reviewedHeadSha": "a973dc5c7f6dc8177692ea9166ac280703b3f0ce",
+      "skipReason": "Re-reviewed a973dc5c7f: Supervised-mode notice feature (+582), not a fix."
+    },
+    {
+      "pr": 68513,
+      "url": "https://github.com/pingdotgg/t3code/pull/68513",
+      "title": "fix(acp): match terminal commands to their session",
+      "status": "integrated",
+      "reviewedHeadSha": "f8e166e98cf6e4a879c95479ce92e84e94138aed",
+      "notes": "Terminal command lookup checks the owning session, as output lookup already did, so one session cannot label another session's tool call. Taken before 7 days: 15 lines, tested, reproduced by a maintainer.",
+      "forkCommits": ["8f1b9566c87"]
+    },
+    {
+      "pr": 66384,
+      "url": "https://github.com/pingdotgg/t3code/pull/66384",
+      "title": "fix(acp): release command output held by the unread notification stream",
+      "status": "integrated",
+      "reviewedHeadSha": "8fb56bad83ead920ddf97652f2ed4553a66723cd",
+      "notes": "ACP sessions no longer keep up to 32 unread raw notifications (16Mi characters) that nothing in the server reads. Taken before 7 days: small, tested, and Copilot runs through this runtime. The upstream pipeline could not show the retention in its own heap capture; the author measured it in memory.",
+      "forkCommits": ["bfe32160ad4"]
+    },
+    {
+      "pr": 68352,
+      "url": "https://github.com/pingdotgg/t3code/pull/68352",
+      "title": "fix(acp): match terminal commands to their session",
+      "status": "skipped",
+      "reviewedHeadSha": "2d511e290bfc3bcd9e7dc0920b6b1f84054ec69c",
+      "skipReason": "Superseded by #68513, which is integrated with the same change."
+    },
+    {
+      "pr": 66315,
+      "url": "https://github.com/pingdotgg/t3code/pull/66315",
+      "title": "fix(copilot): start chats and generate titles on older CLIs",
+      "status": "skipped",
+      "reviewedHeadSha": "cb1c083c5d12e994fe9b97aedb84d9b4894a2592",
+      "skipReason": "Changes packages/provider-copilot (native provider, upstream #64534, merged 2026-12-24), which integration does not have yet. Revisit once it does."
+    },
+    {
+      "pr": 66685,
+      "url": "https://github.com/pingdotgg/t3code/pull/66685",
+      "title": "fix(copilot): your own models show their reasoning levels",
+      "status": "skipped",
+      "reviewedHeadSha": "c4aa1e607f8f7cd78086472554872bff0e0f273b",
+      "skipReason": "Changes packages/provider-copilot, which integration does not have yet. Upstream #66716 already fixed the same issue; this PR conflicts with main."
+    },
+    {
+      "pr": 67162,
+      "url": "https://github.com/pingdotgg/t3code/pull/67162",
+      "title": "fix(copilot): Copilot Free accounts no longer show as Pro",
+      "status": "skipped",
+      "reviewedHeadSha": "b4d0cf17351cc7533411d02e5e95fa15d882333f",
+      "skipReason": "Changes packages/provider-copilot, which integration does not have yet. Only corrects the Copilot Free plan label."
+    },
+    {
+      "pr": 67873,
+      "url": "https://github.com/pingdotgg/t3code/pull/67873",
+      "title": "fix(provider-acp): ACP v2 continuation wakes no longer drop after resumeThread",
+      "status": "skipped",
+      "reviewedHeadSha": "1fe85b2bb5b611dbf9335a56c0c74408c4eb6b91",
+      "skipReason": "Only affects ACP protocol v2 agents with followAgentWorkState. The upstream pipeline stopped because nobody can prove it against a real v2 agent."
+    },
+    {
+      "pr": 65717,
+      "url": "https://github.com/pingdotgg/t3code/pull/65717",
+      "title": "fix(server): show an ACP agent's fallback model while the turn is running",
+      "status": "skipped",
+      "reviewedHeadSha": "511d7480bb0a96db5488cfa30956cd7f6e8aa30b",
+      "skipReason": "The model is already corrected when the turn ends; this only makes it show sooner. Two review findings are open, one about threads on an unadvertised model such as auto."
+    },
+    {
+      "pr": 67785,
+      "url": "https://github.com/pingdotgg/t3code/pull/67785",
+      "title": "fix(provider-acp): coalesce concurrent subagent follower reconciles",
+      "status": "skipped",
+      "reviewedHeadSha": "9c59be858d46aaa9a4db7a976246b4b114ed190f",
+      "skipReason": "Only affects the Antigravity subagent transcript follower."
+    },
+    {
+      "pr": 67025,
+      "url": "https://github.com/pingdotgg/t3code/pull/67025",
+      "title": "fix(acp): pass Windows SystemRoot to stdio MCP bridges",
+      "status": "skipped",
+      "reviewedHeadSha": "fe16c1b8c0917d3126557a4c5106cbd0fdaf8785",
+      "skipReason": "Windows only; the fork runs on Linux and macOS."
+    },
+    {
+      "pr": 67828,
+      "url": "https://github.com/pingdotgg/t3code/pull/67828",
+      "title": "fix(clients): label local ACP commands that share a name with another provider",
+      "status": "skipped",
+      "reviewedHeadSha": "ab791decc3851ffae4feb411a5b68f85639900c5",
+      "skipReason": "Settings label for local ACP commands with duplicate names; cosmetic."
+    },
+    {
+      "pr": 68357,
+      "url": "https://github.com/pingdotgg/t3code/pull/68357",
+      "title": "perf(acp): share ACP child processes across sessions",
+      "status": "skipped",
+      "reviewedHeadSha": "06d396d3cb47709b6718339ce3696f47483a201f",
+      "skipReason": "Shares one ACP process between sessions (+3136 lines). Open High findings on reused sign-in, dropped subagent updates, MCP routing and Stop. Unsafe."
+    },
+    {
+      "pr": 68519,
+      "url": "https://github.com/pingdotgg/t3code/pull/68519",
+      "title": "fix(server): Linux background service terminals and agent shells inherit graphical display env",
+      "status": "skipped",
+      "reviewedHeadSha": "31e6c73c0d03d861f9a9639569b5c407494fced1",
+      "skipReason": "Passes desktop display variables to agent shells on Linux. No Copilot need, touches every provider, does not apply to integration, and was opened today with checks still pending."
+    },
+    {
+      "pr": 68471,
+      "url": "https://github.com/pingdotgg/t3code/pull/68471",
+      "title": "fix(server): link Antigravity MCP OAuth tokens for runtimes >= 1.5.28",
+      "status": "skipped",
+      "reviewedHeadSha": "8014b66a78139cd800ea0401ec6285f424fffafd",
+      "skipReason": "Antigravity only."
+    },
+    {
+      "pr": 65596,
+      "url": "https://github.com/pingdotgg/t3code/pull/65596",
+      "title": "fix(claude): a replaced Claude session no longer takes turns after a provider switch",
+      "status": "skipped",
+      "reviewedHeadSha": "7bda960a7a84e646e8308a324636e5742ce7b5f1",
+      "skipReason": "Claude provider only."
+    },
+    {
+      "pr": 67174,
+      "url": "https://github.com/pingdotgg/t3code/pull/67174",
+      "title": "fix(fx): enable Compact on fx threads",
+      "status": "skipped",
+      "reviewedHeadSha": "e714e291fb36456b08d6f8a8899b3e3b3be43f1e",
+      "skipReason": "fx provider only."
     }
   ],
-  "lastAuditedAt": "2026-12-25T11:08:00Z",
+  "lastAuditedAt": "2026-12-29T11:15:00Z",
   "decisions": [
     {
       "date": "2026-12-22",
@@ -2593,6 +2723,13 @@
       "files": ["apps/server/src/mcp/OrchestratorMcpService.fork.test.ts"],
       "choice": "Keep upstream's reused clientRequestId check and give the linked-sender test mock the required dispatch result.",
       "reason": "The real send result always has dispatch; only the fork test's partial mock omitted it. All assertions are unchanged."
+    },
+    {
+      "date": "2026-12-29",
+      "commitOrPr": "https://github.com/pingdotgg/t3code/pull/66384",
+      "files": ["packages/effect-acp/src/client.test.ts"],
+      "choice": "Keep the fork's env_var sign-in tests (#40017) and take the PR's rewritten late-handler test beside them.",
+      "reason": "The two edits only touched neighbouring lines; no assertion was dropped."
     }
   ]
 }
