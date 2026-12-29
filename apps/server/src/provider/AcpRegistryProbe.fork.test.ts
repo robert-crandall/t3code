@@ -74,7 +74,7 @@ describe("ACP Registry probe", () => {
   });
 
   it.each(["config option", "session model state"] as const)(
-    "retains the current model beyond the catalog cap from %s",
+    "keeps a current model that a large catalog lists last from %s",
     (source) => {
       const models = Array.from({ length: 257 }, (_, index) => ({
         modelId: `model-${index}`,
@@ -103,7 +103,7 @@ describe("ACP Registry probe", () => {
         modelConfigId: source === "config option" ? "model" : undefined,
       } satisfies AcpSessionRuntime.AcpSessionRuntimeStartResult);
 
-      expect(result.models).toHaveLength(256);
+      expect(result.models).toHaveLength(257);
       expect(result.models[0]?.id).toBe("model-0");
       expect(result.models.at(-1)?.id).toBe("model-256");
       expect(result.currentModelId).toBe("model-256");

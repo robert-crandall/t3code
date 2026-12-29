@@ -81,6 +81,7 @@ const config = {
   apnsDeliveryJobSigningSecret: Redacted.make("unused"),
   cloudMintPrivateKey: Redacted.make("unused"),
   cloudMintPublicKey: "unused",
+  managedEndpointConnectorTokenKey: Redacted.make("connector-token-key"),
   managedEndpointBaseDomain: undefined,
   managedEndpointNamespace: undefined,
 } satisfies RelayConfiguration.RelayConfiguration["Service"];

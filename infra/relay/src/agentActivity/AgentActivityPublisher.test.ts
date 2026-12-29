@@ -436,6 +436,7 @@ describe("AgentActivityPublisher", () => {
           },
           cloudMintPrivateKey: Redacted.make("cloud-private-key"),
           cloudMintPublicKey: "cloud-public-key",
+          managedEndpointConnectorTokenKey: Redacted.make("connector-token-key"),
           managedEndpointBaseDomain: undefined,
           managedEndpointNamespace: undefined,
         }),

@@ -42,6 +42,7 @@ const config = RelayConfiguration.RelayConfiguration.of({
   },
   cloudMintPrivateKey: Redacted.make(keyPair.privateKey),
   cloudMintPublicKey: keyPair.publicKey,
+  managedEndpointConnectorTokenKey: Redacted.make("connector-token-key"),
   managedEndpointBaseDomain: undefined,
   managedEndpointNamespace: undefined,
 });

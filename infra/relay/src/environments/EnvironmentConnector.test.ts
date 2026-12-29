@@ -75,6 +75,7 @@ const settings = RelayConfiguration.RelayConfiguration.of({
   },
   cloudMintPrivateKey: Redacted.make(cloudKeyPair.privateKey),
   cloudMintPublicKey: cloudKeyPair.publicKey,
+  managedEndpointConnectorTokenKey: Redacted.make("connector-token-key"),
   managedEndpointBaseDomain: "example.test",
   managedEndpointNamespace: undefined,
 });
@@ -192,6 +193,7 @@ function makeAllocations(
     updatedAt: "2026-05-25T00:00:00.000Z",
     generation: 1,
     tunnelReleasedAt: null,
+    connectorToken: null,
   },
 ): ManagedEndpointAllocations.ManagedEndpointAllocations["Service"] {
   return {
@@ -201,6 +203,7 @@ function makeAllocations(
     recordTunnel: () => Effect.die("unused"),
     recordDns: () => Effect.die("unused"),
     markReady: () => Effect.die("unused"),
+    recordConnectorToken: () => Effect.die("unused recordConnectorToken"),
     enableRecovery: () => Effect.die("unused"),
     listByTunnelNames: () => Effect.die("unused"),
     claimRelease: () => Effect.die("unused"),
@@ -405,6 +408,7 @@ describe("EnvironmentConnector", () => {
       updatedAt: "2026-05-25T00:00:00.000Z",
       generation: 2,
       tunnelReleasedAt: "2026-05-26T00:00:00.000Z",
+      connectorToken: null,
     });
 
     return Effect.gen(function* () {

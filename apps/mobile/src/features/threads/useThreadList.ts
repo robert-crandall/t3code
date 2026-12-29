@@ -29,6 +29,7 @@ import {
   resolveThreadListSnoozePresetsByEnvironment,
   threadListInboxReturns,
   threadListLayoutTime,
+  threadListMinute,
   type ThreadListItem,
 } from "./threadList";
 import { computeThreadMoveAvailability } from "./threadOrder";
@@ -56,11 +57,7 @@ export function useThreadListSnoozePresets(
     () => resolveThreadListSnoozePresetsByEnvironment(settings, minute, resolve, locale),
     [settings, minute, resolve, locale],
   );
-  return { locale, presetsByEnvironment };
-}
-
-function threadListMinute(now: string) {
-  return `${now.slice(0, 16)}:00.000Z`;
+  return { locale, minute, presetsByEnvironment };
 }
 
 type LayoutInput = Parameters<typeof buildThreadListItems>[0];
@@ -178,7 +175,6 @@ export function useThreadList(input: {
   readonly projectTitleByKey?: LayoutInput["projectTitleByKey"];
   readonly environmentLabelById?: LayoutInput["environmentLabelById"];
   readonly settlementEnvironmentIds: ReadonlySet<EnvironmentId>;
-  readonly snoozeEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly pinReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly activeReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys: ReadonlySet<string>;
@@ -425,7 +421,6 @@ export function useThreadList(input: {
       settledShelfExpanded: input.settledShelfExpanded,
       settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
       snoozeLabelNow: threadListMinute(input.now),
-      snoozeEnvironmentIds: input.snoozeEnvironmentIds,
       pinReorderEnvironmentIds: visibleReorderEnvironmentIds.pinReorderEnvironmentIds,
       activeReorderEnvironmentIds: visibleReorderEnvironmentIds.activeReorderEnvironmentIds,
       workingShelfEnabled: activeReorderDisabled,
@@ -442,7 +437,6 @@ export function useThreadList(input: {
     input.snoozedShelfExpanded,
     input.settledShelfExpanded,
     input.now,
-    input.snoozeEnvironmentIds,
     visibleReorderMask,
     activeReorderDisabled,
     input.queuedThreadKeys,

@@ -179,6 +179,7 @@ export const setupPgliteOAuthTest = Effect.fn("setupPgliteOAuthTest")(function* 
       },
       cloudMintPrivateKey: Redacted.make(spkiPair.privateKey),
       cloudMintPublicKey: spkiPair.publicKey,
+      managedEndpointConnectorTokenKey: Redacted.make("connector-token-key"),
       managedEndpointBaseDomain: undefined,
       managedEndpointNamespace: undefined,
     });

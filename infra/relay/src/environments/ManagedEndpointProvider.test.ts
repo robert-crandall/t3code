@@ -4,10 +4,12 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 
 import * as RelayConfiguration from "../Config.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
+import * as ManagedEndpointConnectorTokens from "./ManagedEndpointConnectorTokens.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
 import * as ManagedTunnelLimits from "./ManagedTunnelLimits.ts";
 
@@ -28,6 +30,7 @@ const config = RelayConfiguration.RelayConfiguration.of({
   },
   cloudMintPrivateKey: Redacted.make("cloud-private-key"),
   cloudMintPublicKey: "cloud-public-key",
+  managedEndpointConnectorTokenKey: Redacted.make("connector-token-key"),
   managedEndpointBaseDomain: "t3code.test",
   managedEndpointNamespace: "dev_julius",
 });
@@ -63,6 +66,7 @@ interface AllocationCall {
     | "get"
     | "reserve"
     | "recordTunnel"
+    | "recordConnectorToken"
     | "recordDns"
     | "markReady"
     | "claimRelease"
@@ -259,6 +263,7 @@ function makeAllocations(calls: AllocationCall[] = []) {
           updatedAt: `generation-${++generation}`,
           generation: 0,
           tunnelReleasedAt: null,
+          connectorToken: null,
         };
         allocations.set(allocationKey(input), allocation);
         return allocation;
@@ -275,6 +280,7 @@ function makeAllocations(calls: AllocationCall[] = []) {
           tunnelId: input.tunnelId,
           tunnelReleasedAt: null,
           readyAt: allocation.tunnelId === input.tunnelId ? allocation.readyAt : null,
+          connectorToken: allocation.tunnelId === input.tunnelId ? allocation.connectorToken : null,
         }));
         return allocations.get(allocationKey(input))?.generation ?? null;
       }),
@@ -302,8 +308,25 @@ function makeAllocations(calls: AllocationCall[] = []) {
           ...allocation,
           readyAt: "2026-06-02T00:00:00.000Z",
           origin: input.origin,
+          connectorToken:
+            input.connectorToken === undefined ? allocation.connectorToken : input.connectorToken,
         }));
         return true;
+      }),
+    recordConnectorToken: (input) =>
+      Effect.sync(() => {
+        calls.push({ operation: "recordConnectorToken", input });
+        const current = allocations.get(allocationKey(input));
+        if (
+          current?.tunnelId === input.tunnelId &&
+          current.generation === input.generation &&
+          current.tunnelReleasedAt === null
+        ) {
+          allocations.set(allocationKey(input), {
+            ...current,
+            connectorToken: input.connectorToken,
+          });
+        }
       }),
     enableRecovery: (input) =>
       Effect.sync(() => {
@@ -336,6 +359,7 @@ function makeAllocations(calls: AllocationCall[] = []) {
         }
         mutate(allocationKey(input), (current) => ({
           ...current,
+          connectorToken: null,
           ...(input.markReleased === true ? { tunnelReleasedAt: "2026-06-02T00:00:00.000Z" } : {}),
         }));
         return allocations.get(allocationKey(input))?.generation ?? null;
@@ -361,7 +385,7 @@ function makeAllocations(calls: AllocationCall[] = []) {
         if (allocation === undefined || allocation.generation !== input.generation) {
           return null;
         }
-        mutate(allocationKey(input), (current) => current);
+        mutate(allocationKey(input), (current) => ({ ...current, connectorToken: null }));
         return allocations.get(allocationKey(input))?.generation ?? null;
       }),
     removeClaimed: (input) =>
@@ -401,6 +425,7 @@ function layerProvider(
   tunnelLimits = makeTunnelLimits(),
 ) {
   return ManagedEndpointProvider.layer.pipe(
+    Layer.provide(ManagedEndpointConnectorTokens.layer),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Layer.provide(RelayConfiguration.layer(config)),
     Layer.provide(ManagedEndpointProvider.layerTunnelClient(tunnelClient)),
@@ -647,10 +672,76 @@ describe("ManagedEndpointProvider", () => {
       const recovered = yield* provider.provision({ ...request, reuseReadyTunnel: true });
 
       expect(recovered).toEqual(provisioned);
-      expect(tunnelCalls.map((call) => call.operation)).toEqual(["get", "getToken"]);
+      expect(tunnelCalls.map((call) => call.operation)).toEqual(["get"]);
       expect(dnsCalls).toEqual([]);
       expect(allocationCalls.map((call) => call.operation)).toEqual(["reserve"]);
     }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("fetches and re-caches the connector token when the cached one does not open", () => {
+    const tunnelCalls: TunnelCall[] = [];
+    const allocations = makeAllocations();
+    const layer = layerProvider(
+      makePersistentTunnelClient(tunnelCalls),
+      makeDnsClient(),
+      allocations,
+    );
+
+    return Effect.gen(function* () {
+      const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+      const key = { userId: "user_ABC", environmentId: "env_ABC" } as const;
+      const request = {
+        ...key,
+        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+        reuseReadyTunnel: true,
+      } as const;
+      const provisioned = yield* provider.provision(request);
+      const allocation = yield* allocations.get(key);
+      yield* allocations.recordConnectorToken({
+        ...key,
+        tunnelId: allocation!.tunnelId!,
+        generation: allocation!.generation,
+        connectorToken: "sealed-under-another-key",
+      });
+
+      tunnelCalls.length = 0;
+      expect(yield* provider.provision(request)).toEqual(provisioned);
+      expect(tunnelCalls.map((call) => call.operation)).toEqual(["get", "getToken"]);
+      expect((yield* allocations.get(key))?.generation).toBe(allocation!.generation);
+
+      tunnelCalls.length = 0;
+      expect(yield* provider.provision(request)).toEqual(provisioned);
+      expect(tunnelCalls.map((call) => call.operation)).toEqual(["get"]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("stores the connector token sealed and bound to its tunnel", () => {
+    const allocations = makeAllocations();
+    return Effect.gen(function* () {
+      const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+      const tokens = yield* ManagedEndpointConnectorTokens.ManagedEndpointConnectorTokens;
+      const key = { userId: "user_ABC", environmentId: "env_ABC" } as const;
+      const { runtime } = yield* provider.provision({
+        ...key,
+        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+      });
+      const { tunnelId, connectorToken: sealed } = (yield* allocations.get(key))!;
+
+      expect(sealed).not.toBeNull();
+      expect(sealed).not.toContain(runtime.connectorToken);
+      expect(yield* tokens.open(tunnelId!, sealed)).toEqual(Option.some(runtime.connectorToken));
+      expect(yield* tokens.open("another-tunnel", sealed)).toEqual(Option.none());
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          layerProvider(makePersistentTunnelClient([]), makeDnsClient(), allocations),
+          ManagedEndpointConnectorTokens.layer.pipe(
+            Layer.provide(RelayConfiguration.layer(config)),
+            Layer.provide(NodeCrypto.layer),
+          ),
+        ),
+      ),
+    );
   });
 
   it.effect("fully provisions a recovery when the ready tunnel cannot be reused", () => {

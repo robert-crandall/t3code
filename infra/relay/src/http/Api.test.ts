@@ -31,7 +31,11 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { EnvironmentId } from "@t3tools/contracts";
-import { RelayEnvironmentAuth, RelayApi } from "@t3tools/contracts/relay";
+import {
+  RELAY_CLOUD_MINT_KEYS_PATH,
+  RelayEnvironmentAuth,
+  RelayApi,
+} from "@t3tools/contracts/relay";
 import { RELAY_MANAGED_TUNNEL_RECOVERY_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
 
 import {
@@ -71,6 +75,7 @@ const relaySettings: RelayConfiguration.RelayConfiguration["Service"] = {
   apnsDeliveryJobSigningSecret: Redacted.make("apns-delivery-secret"),
   cloudMintPrivateKey: Redacted.make("cloud-mint-private-key"),
   cloudMintPublicKey: "cloud-mint-public-key",
+  managedEndpointConnectorTokenKey: Redacted.make("connector-token-key"),
   managedEndpointBaseDomain: undefined,
   managedEndpointNamespace: undefined,
 };
@@ -880,6 +885,7 @@ describe("relay environment unlink", () => {
                   dnsRecordId: "dns-1",
                   readyAt: "2026-07-28T00:00:00.000Z",
                   tunnelReleasedAt: null,
+                  connectorToken: null,
                   origin: null,
                   updatedAt: "2026-07-28T00:00:00.000Z",
                   generation: 1,
@@ -935,6 +941,7 @@ describe("relay environment unlink", () => {
       updatedAt: "generation-before-unlink",
       generation: 1,
       tunnelReleasedAt: null,
+      connectorToken: null,
     } satisfies ManagedEndpointProvider.ManagedEndpointDeprovisionTarget;
 
     return Effect.gen(function* () {
@@ -988,6 +995,40 @@ describe("relay environment unlink", () => {
         }),
       ),
     );
+  });
+});
+
+describe("cloud mint key manifests", () => {
+  it.effect("lists none before a rotation and forbids caching", () => {
+    const layerHandlers = RelayHttpApi.layerMetadataApi.pipe(
+      Layer.provide(CloudMintSigner.layer),
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(RelayConfiguration.RelayConfiguration, relaySettings),
+          NodeCryptoLayer.layer,
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const app = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          HttpRouter.toWebHandler(
+            HttpApiBuilder.layer(HttpApi.make("RelayApi").add(RelayApi.groups.metadata)).pipe(
+              Layer.provide(layerHandlers),
+              Layer.provide(HttpServer.layerServices),
+            ),
+            { disableLogger: true },
+          ),
+        ),
+        (app) => Effect.promise(() => app.dispose()),
+      );
+      const response = yield* Effect.promise(() =>
+        app.handler(new Request(`https://relay.example.test${RELAY_CLOUD_MINT_KEYS_PATH}`)),
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toContain("no-store");
+      expect(yield* Effect.promise(() => response.json())).toEqual({ manifests: [] });
+    }).pipe(Effect.scoped);
   });
 });
 

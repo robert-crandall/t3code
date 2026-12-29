@@ -57,6 +57,7 @@ function allocation(input: {
     updatedAt: "2026-08-25T11:00:00.000Z",
     generation: 1,
     tunnelReleasedAt: null,
+    connectorToken: null,
     recoveryEnabled: input.recoveryEnabled,
   };
 }
@@ -185,6 +186,7 @@ function harness(input?: {
     recordTunnel: () => Effect.die("unused"),
     recordDns: () => Effect.die("unused"),
     markReady: () => Effect.die("unused"),
+    recordConnectorToken: () => Effect.die("unused recordConnectorToken"),
     enableRecovery: () => Effect.die("unused"),
     listByTunnelNames: (tunnelNames) =>
       Effect.succeed(recorded.filter((entry) => tunnelNames.includes(entry.tunnelName))),
@@ -242,6 +244,7 @@ function harness(input?: {
     },
     cloudMintPrivateKey: Redacted.make("cloud-private-key"),
     cloudMintPublicKey: "cloud-public-key",
+    managedEndpointConnectorTokenKey: Redacted.make("connector-token-key"),
     managedEndpointBaseDomain: "example.test",
     managedEndpointNamespace: input?.namespace ?? "prod",
     managedEndpointCleanupMode: input?.cleanupMode ?? "enabled",

@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "fd46a5b5e356e32854e5e9e2affa10b0f0351f5f",
+  "lastUpstreamMainSha": "8e08b98af9bcba7118725e8874b7a624221f5dc8",
   "patches": [
     {
       "pr": 36617,
@@ -18,9 +18,9 @@
       "pr": 34853,
       "url": "https://github.com/pingdotgg/t3code/pull/34853",
       "title": "fix(acp-registry): npx and uvx agents stay listed when npm or uv is missing",
-      "status": "integrated",
+      "status": "merged_upstream",
       "reviewedHeadSha": "5734c77409aaeac9f2a3bedd7b3fe4dee077ecfd",
-      "notes": "Keeps npx/uvx registry agents listed when npm/uv is absent on PATH. Closed unmerged upstream on 2026-12-07; retained cleanly in fork."
+      "notes": "Keeps npx/uvx registry agents listed when npm/uv is absent on PATH. Closed unmerged upstream on 2026-12-07; retained cleanly in fork. Superseded 2026-12-29 by upstream #62643 (19fcd0ed0be), which lists registry agents without probing npm or uv."
     },
     {
       "pr": 32976,
@@ -2496,6 +2496,103 @@
       "files": ["apps/mobile-nitro/src/state/composerDrafts.test.ts"],
       "choice": "Load threadRun.ts while the test file is collected. No assertion or timeout changed.",
       "reason": "The queued mention test imported it cold inside its body and hit the 5 second timeout once under full-suite load. The last green integration has the same test."
+    },
+    {
+      "date": "2026-12-29",
+      "commitOrPr": "#58464 (8e08b98af9b) and #62936 (6c029358c35)",
+      "files": [
+        "infra/relay/src/auth/CloudMintKeyPair.ts",
+        "infra/relay/src/auth/CloudMintSigner.ts",
+        "infra/relay/src/environments/ManagedEndpointConnectorTokens.ts",
+        "infra/relay/src/environments/ManagedEndpointAllocations.ts",
+        "infra/relay/src/hooks/deliveryProof.ts",
+        "infra/relay/src/worker.ts"
+      ],
+      "choice": "Took the mint key pair module, the key manifest endpoint, re-signed held hook proofs and the sealed connector token cache with its additive column. Kept GitHub OAuth and left out Clerk, Axiom, telemetry and T3 Chat config. The relay stories stay deleted; their new coverage lives in the relay unit tests.",
+      "reason": "The new code does not depend on the auth provider and does not weaken authentication. The fork runs its own relay."
+    },
+    {
+      "date": "2026-12-29",
+      "commitOrPr": "#62607 (58bc331d9de)",
+      "files": [
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts",
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts"
+      ],
+      "choice": "Took the listening-server check before a Claude process is replaced. A failed port scan counts as listening.",
+      "reason": "The fork's scan reports failure instead of an empty result. Replacing the process could stop a running dev server. ProviderSessionManager has the same rule."
+    },
+    {
+      "date": "2026-12-29",
+      "commitOrPr": "#62643 (19fcd0ed0be)",
+      "files": [
+        "packages/provider-acp-registry/src/server/AcpRegistrySupport.ts",
+        "packages/provider-acp-registry/src/server/AcpRegistrySupport.test.ts"
+      ],
+      "choice": "Took upstream registry search and its test. Retired the fork patch #34853.",
+      "reason": "Upstream now lists agents without probing npm or uv, which is what the patch did."
+    },
+    {
+      "date": "2026-12-29",
+      "commitOrPr": "#62712 (46cddef095f)",
+      "files": ["apps/server/src/assets/MessageMediaSizes.ts"],
+      "choice": "Kept the fork's exported mayEmbedImage beside upstream's readHostImageSize and readViewedImageSize.",
+      "reason": "Both are used."
+    },
+    {
+      "date": "2026-12-29",
+      "commitOrPr": "#62775 (05b5721bc28)",
+      "files": ["apps/server/src/orchestration-v2/EffectWorker.test.ts"],
+      "choice": "Kept the fork's recorded-events layer and used upstream's steer override when no events are given.",
+      "reason": "Both test sets need their own layer."
+    },
+    {
+      "date": "2026-12-29",
+      "commitOrPr": "#62732 (c44c3cf16a2)",
+      "files": [
+        "apps/mobile/src/features/home/HomeRouteScreen.tsx",
+        "apps/web/src/components/Sidebar.tsx"
+      ],
+      "choice": "Kept the fork's background tag settings with upstream's new-thread project lookup.",
+      "reason": "Both behaviors are compatible."
+    },
+    {
+      "date": "2026-12-29",
+      "commitOrPr": "#62385 (55dc824a5a1)",
+      "files": [
+        "apps/web/src/components/chat/SideThreadPane.tsx",
+        "packages/client-runtime/src/state/threadShellUpdates.ts",
+        "packages/client-runtime/src/state/threadCommands.test.ts"
+      ],
+      "choice": "Kept side chat promotion and thread tags with upstream's error messages and thread groups. Kept both test sets.",
+      "reason": "Both behaviors are compatible."
+    },
+    {
+      "date": "2026-12-29",
+      "commitOrPr": "#62217 (e6bedfe69d8)",
+      "files": ["apps/mobile/src/features/threads/useThreadList.test.tsx"],
+      "choice": "Dropped the removed snoozeEnvironmentIds input from the fork's test.",
+      "reason": "Upstream no longer takes it. No assertion changed."
+    },
+    {
+      "date": "2026-12-29",
+      "commitOrPr": "#60243 (617ba54eb42)",
+      "files": ["apps/server/src/provider/AcpRegistryProbe.fork.test.ts"],
+      "choice": "The large catalog test now expects all 257 models, with the current one last.",
+      "reason": "Upstream removed the 256 model cap in an earlier batch. The test already failed on the last green integration."
+    },
+    {
+      "date": "2026-12-29",
+      "commitOrPr": "dependencies",
+      "files": ["package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml"],
+      "choice": "Took the upstream versions without Clerk or electron-store. Kept the 7 day minimum release age and upstream exclusions out.",
+      "reason": "Every changed locked version is at least 7 days old."
+    },
+    {
+      "date": "2026-12-29",
+      "commitOrPr": "https://github.com/pingdotgg/t3code/pull/62198",
+      "files": ["apps/server/src/mcp/OrchestratorMcpService.fork.test.ts"],
+      "choice": "Keep upstream's reused clientRequestId check and give the linked-sender test mock the required dispatch result.",
+      "reason": "The real send result always has dispatch; only the fork test's partial mock omitted it. All assertions are unchanged."
     }
   ]
 }

@@ -12,6 +12,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Tracer from "effect/Tracer";
+import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -31,7 +32,14 @@ import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllo
 import { RELAY_HTTP_ROUTER_CONFIG, traceRelayHttpRequestWith } from "../http/Api.ts";
 import * as RelayHttpApi from "../http/Api.ts";
 import * as HookForwarder from "./HookForwarder.ts";
-import { RELAY_HOOK_DELIVERY_TYP, verifyRelayJwt } from "@t3tools/shared/relayJwt";
+import {
+  readRelayJwtKeyId,
+  RELAY_HOOK_DELIVERY_HEADER,
+  RELAY_HOOK_DELIVERY_TYP,
+  relayKeyId,
+  verifyRelayJwt,
+} from "@t3tools/shared/relayJwt";
+import { refreshDeliveryProof, signDeliveryProof } from "./deliveryProof.ts";
 import * as HeldHooks from "./HeldHooks.ts";
 import * as HookInbox from "./HookInbox.ts";
 import type { HeldHook } from "./HookInboxStore.ts";
@@ -52,6 +60,7 @@ const settings: RelayConfiguration.RelayConfiguration["Service"] = {
   apnsDeliveryJobSigningSecret: Redacted.make("apns-delivery-secret"),
   cloudMintPrivateKey: Redacted.make(mintKeys.privateKey),
   cloudMintPublicKey: mintKeys.publicKey,
+  managedEndpointConnectorTokenKey: Redacted.make("connector-token-key"),
   managedEndpointBaseDomain: "example.test",
   managedEndpointNamespace: "dev",
 };
@@ -67,6 +76,7 @@ const readyAllocation: ManagedEndpointAllocations.ManagedEndpointAllocation = {
   dnsRecordId: "dns-record-id",
   readyAt: "2026-05-25T00:00:00.000Z",
   tunnelReleasedAt: null,
+  connectorToken: null,
   origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
   updatedAt: "2026-05-25T00:00:00.000Z",
   generation: 1,
@@ -275,7 +285,72 @@ describe("HookForwarder", () => {
         receivedAt: sent.headers["x-t3-relay-received-at"],
       });
       expect(sent.headers["x-t3-relay-delivery-id"]).not.toBe("forged");
+      expect(yield* readRelayJwtKeyId(sent.headers["x-t3-relay-delivery"]!)).toBe(
+        yield* relayKeyId(mintKeys.publicKey).pipe(Effect.provide(EffectNodeCrypto.layer)),
+      );
     }),
+  );
+
+  it.effect("re-signs a held delivery with the current key, keeping its identity", () =>
+    Effect.gen(function* () {
+      const currentKeys = NodeCrypto.generateKeyPairSync("ed25519", {
+        privateKeyEncoding: { format: "pem", type: "pkcs8" },
+        publicKeyEncoding: { format: "pem", type: "spki" },
+      });
+      const makeMint = (privateKey: string, publicKey: string) =>
+        CloudMintSigner.make({
+          cloudMintPrivateKey: Redacted.make(privateKey),
+          cloudMintPublicKey: publicKey,
+        });
+      const oldMint = yield* makeMint(mintKeys.privateKey, mintKeys.publicKey);
+      const currentMint = yield* makeMint(currentKeys.privateKey, currentKeys.publicKey);
+      const brokenMint = yield* makeMint("not a key", currentKeys.publicKey);
+      const verify = (mint: typeof oldMint, token: string) =>
+        mint.verify(RelayHookDeliveryProofPayload, {
+          token,
+          typ: RELAY_HOOK_DELIVERY_TYP,
+          issuer: settings.relayIssuer,
+          audience: `t3-env:${environmentId}`,
+        });
+
+      const proof = yield* signDeliveryProof(oldMint, {
+        issuer: settings.relayIssuer,
+        environmentId,
+        deliveryId: "delivery-1",
+        receivedAt: "2026-05-25T00:00:00.000Z",
+        hookId: "hook-1",
+        jti: "jti-1",
+      });
+      const hook: HeldHook = {
+        id: "delivery-1",
+        receivedAt: "2026-05-25T00:00:00.000Z",
+        method: "POST",
+        rawHookId: "hook-1",
+        rawToken: "tok",
+        hookKey: "hook-1",
+        query: "",
+        headers: { "content-type": "text/plain", [RELAY_HOOK_DELIVERY_HEADER]: proof },
+        body: new Uint8Array([1]),
+      };
+      const stored = yield* verify(oldMint, proof);
+
+      yield* TestClock.adjust("1 hour");
+      const fresh = yield* refreshDeliveryProof(currentMint, hook);
+      const freshProof = fresh.headers[RELAY_HOOK_DELIVERY_HEADER]!;
+      expect((yield* Effect.exit(verify(oldMint, freshProof)))._tag).toBe("Failure");
+      const { iat, exp, ...claims } = yield* verify(currentMint, freshProof);
+      const { iat: storedIat, exp: _storedExp, ...storedClaims } = stored;
+      expect(claims).toEqual(storedClaims);
+      expect(iat).toBe(storedIat + 60 * 60);
+      // A short expiry would drop the delivery id on hosts whose clock runs fast.
+      expect(exp - iat).toBe(25 * 60 * 60);
+      expect(fresh).toEqual({
+        ...hook,
+        headers: { ...hook.headers, [RELAY_HOOK_DELIVERY_HEADER]: freshProof },
+      });
+
+      expect(yield* refreshDeliveryProof(brokenMint, hook)).toEqual(hook);
+    }).pipe(Effect.provide(EffectNodeCrypto.layer)),
   );
 
   it.effect("passes upstream status, body and content-type through", () =>

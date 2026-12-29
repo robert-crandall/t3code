@@ -55,6 +55,7 @@ const config = RelayConfiguration.RelayConfiguration.of({
   },
   cloudMintPrivateKey: Redacted.make(relayKeys.privateKey),
   cloudMintPublicKey: relayKeys.publicKey,
+  managedEndpointConnectorTokenKey: Redacted.make("connector-token-key"),
   managedEndpointBaseDomain: undefined,
   managedEndpointNamespace: undefined,
 });
@@ -190,7 +191,7 @@ const makeHarness = Effect.gen(function* () {
       ),
     ),
     Layer.provideMerge(RelayConfiguration.layer(config)),
-    Layer.provideMerge(EffectNodeCrypto.layerSignature),
+    Layer.provideMerge(EffectNodeCrypto.layer),
     Layer.provideMerge(SecureRandom.layerWebCrypto),
   );
 

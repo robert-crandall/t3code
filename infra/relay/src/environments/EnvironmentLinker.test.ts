@@ -49,6 +49,7 @@ const config = RelayConfiguration.RelayConfiguration.of({
   },
   cloudMintPrivateKey: Redacted.make(relayKeyPair.privateKey),
   cloudMintPublicKey: relayKeyPair.publicKey,
+  managedEndpointConnectorTokenKey: Redacted.make("connector-token-key"),
   managedEndpointBaseDomain: undefined,
   managedEndpointNamespace: undefined,
 });
@@ -166,7 +167,7 @@ function layerTest(input?: {
         }),
       ),
     ),
-    Layer.provideMerge(EffectNodeCrypto.layerSignature),
+    Layer.provideMerge(EffectNodeCrypto.layer),
   );
 }
 
@@ -375,6 +376,7 @@ describe("EnvironmentLinker", () => {
                 updatedAt: "2026-01-01T00:00:00.000Z",
                 generation: 1,
                 tunnelReleasedAt: null,
+                connectorToken: null,
               }),
             deprovision: (input) =>
               Effect.sync(

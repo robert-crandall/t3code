@@ -43,6 +43,7 @@ const config = {
     allowedOrgs: ["robert-crandall-org"],
   },
   apnsDeliveryJobSigningSecret: Redacted.make("unused"),
+  managedEndpointConnectorTokenKey: Redacted.make("unused"),
   cloudMintPrivateKey: Redacted.make("unused"),
   cloudMintPublicKey: "unused",
   managedEndpointBaseDomain: undefined,
