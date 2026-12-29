@@ -493,7 +493,7 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("replays buffered notifications to handlers registered after they arrive", () =>
+  it.effect("replays notifications to late handlers even with the raw stream disabled", () =>
     Effect.gen(function* () {
       const updates = yield* Ref.make<Array<unknown>>([]);
       const elicitationCompletions = yield* Ref.make<Array<unknown>>([]);
@@ -501,7 +501,7 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
       const typedNotifications = yield* Ref.make<Array<unknown>>([]);
       const handle = yield* makeHandle();
       const scope = yield* Scope.make();
-      const layerAcp = AcpClient.layerChildProcess(handle);
+      const layerAcp = AcpClient.layerChildProcess(handle, { rawNotifications: false });
       const context = yield* Layer.buildWithScope(layerAcp, scope);
 
       yield* Effect.gen(function* () {
@@ -572,6 +572,7 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
 
         assert.equal((yield* Ref.get(updates)).length, 2);
         assert.equal((yield* Ref.get(elicitationCompletions)).length, 1);
+        assert.isEmpty(yield* acp.raw.notifications.pipe(Stream.take(1), Stream.runCollect));
         assert.deepEqual(yield* Ref.get(typedRequests), [{ message: "hello from typed request" }]);
         assert.deepEqual(yield* Ref.get(typedNotifications), [{ count: 2 }]);
       }).pipe(Effect.provide(context), Effect.ensuring(Scope.close(scope, Exit.void)));
