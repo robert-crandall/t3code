@@ -1,5 +1,5 @@
 import * as AgentActivityAlerts from "./agentActivityAlerts.ts";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   RelayAgentActivityAggregateState,
   RelayAgentActivityState,
@@ -172,8 +172,7 @@ function layerFor(input: {
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(AgentActivityRows.AgentActivityRows, {
-          upsert: () => Effect.void,
-          remove: () => Effect.void,
+          write: () => Effect.succeed(true),
           prune: Effect.void,
           listForUser: () =>
             input.activityStates !== undefined
@@ -1104,8 +1103,7 @@ describe("fast completion delivery", () => {
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(AgentActivityRows.AgentActivityRows, {
-              upsert: () => Effect.void,
-              remove: () => Effect.void,
+              write: () => Effect.succeed(true),
               prune: Effect.void,
               listForUser: () => Effect.sync(() => [...currentStates]),
               getForUserThread: () => Effect.succeed(null),

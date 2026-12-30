@@ -51,4 +51,53 @@ describe("AgentActivityRows", () => {
       ]);
     }),
   );
+
+  it.effect("refuses a proof the thread already applied, per environment key", () =>
+    Effect.gen(function* () {
+      const start = Date.parse("2026-06-01T00:00:00.000Z");
+      yield* TestClock.setTime(start);
+      const { db, layer } = yield* makePgliteRelayDb;
+      const rows = yield* Effect.service(AgentActivityRows.AgentActivityRows).pipe(
+        Effect.provide(AgentActivityRows.layer.pipe(Layer.provide(layer))),
+      );
+      const running: RelayAgentActivityState = {
+        environmentId: "env-1" as RelayAgentActivityState["environmentId"],
+        threadId: "thread-1" as RelayAgentActivityState["threadId"],
+        projectTitle: "Project",
+        threadTitle: "Thread",
+        modelTitle: "gpt-5.4",
+        phase: "running",
+        headline: "Running",
+        updatedAt: "2026-06-01T00:00:00.000Z",
+        deepLink: "/threads/env-1/thread-1",
+      };
+      const write = (
+        proofJti: string,
+        state: RelayAgentActivityState | null,
+        environmentPublicKey = "key-1",
+      ) =>
+        rows.write({
+          environmentId: "env-1",
+          environmentPublicKey,
+          threadId: "thread-1",
+          state,
+          proofJti,
+        });
+
+      expect(yield* write("proof-1", running)).toBe(true);
+      expect(yield* write("proof-2", null)).toBe(true);
+      expect(yield* write("proof-1", running)).toBe(false);
+      const stored = yield* Effect.promise(() => db.select().from(relayAgentActivityRows));
+      expect(stored.map((row) => row.stateJson)).toEqual([null]);
+
+      expect(yield* write("proof-1", running, "key-2")).toBe(true);
+
+      // A proof stays valid for up to seven minutes, so one from the last window must still fail.
+      yield* TestClock.setTime(start + 9 * 60_000);
+      expect(yield* write("proof-3", running)).toBe(true);
+      yield* TestClock.setTime(start + 11 * 60_000);
+      expect(yield* write("proof-4", running)).toBe(true);
+      expect(yield* write("proof-3", null)).toBe(false);
+    }),
+  );
 });

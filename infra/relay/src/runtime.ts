@@ -12,7 +12,6 @@ import * as Etag from "effect/http/Etag";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
-import * as HttpApiScalar from "effect/http-api/HttpApiScalar";
 
 import { RelayApi } from "@t3tools/contracts/relay";
 
@@ -50,6 +49,7 @@ import * as ManagedTunnelLimits from "./environments/ManagedTunnelLimits.ts";
 import * as HeldHooks from "./hooks/HeldHooks.ts";
 import * as HookForwarder from "./hooks/HookForwarder.ts";
 import * as RelayHttpApi from "./http/Api.ts";
+import * as DocsPage from "./http/docsPage.ts";
 import * as Observability from "./observability.ts";
 import * as T3ChatAccounts from "./t3chat/T3ChatAccounts.ts";
 import * as WebCrypto from "./WebCrypto.ts";
@@ -166,7 +166,7 @@ export const makeRelayRoutes = <E, R, E2, R2>(
         Layer.provide(layerApp),
       ),
       GitHubOAuth.layerRoutes.pipe(Layer.provide(layerRuntime)),
-      HttpApiScalar.layer(RelayApi, { path: "/docs" }),
+      DocsPage.layer,
       RelayHttpApi.layerDocsRedirectRoute,
     ).pipe(Layer.provide([Etag.layerWeak, layerHttpPlatformNotSupported, RelayHttpApi.layerCors])),
     RelayHttpApi.layerNotFoundRoute,

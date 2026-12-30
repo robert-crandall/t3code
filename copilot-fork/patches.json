@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "8e08b98af9bcba7118725e8874b7a624221f5dc8",
+  "lastUpstreamMainSha": "1d3926b46ead40e053dc3d323e844958cddad3a0",
   "patches": [
     {
       "pr": 36617,
@@ -1223,8 +1223,8 @@
       "title": "fix(acp-registry): keep command updates received during model discovery",
       "reviewedHeadSha": "028ff2cf6e2b5a00fb027f70765c073e8632ac79",
       "forkCommits": ["8645233520"],
-      "status": "integrated",
-      "notes": "Probe reads the latest available_commands_update list before each model-discovery publication and once more after discovery, so Copilot commands/skills that arrive after the 5s grace are not lost. Hand-ported onto the fork probe (normalizeAcpRegistryCommands with Copilot knownSkills on every read). Upstream added no test; verified with a throwaway probe test (commands delayed 5.5s, onProbed sleeps) that fails before and passes after. Merged upstream on 2026-12-23 in 2bbc7032c5, not included yet; the fork port stays until the 7-day upstream sync takes it."
+      "status": "merged_upstream",
+      "notes": "Probe reads the latest available_commands_update list before each model-discovery publication and once more after discovery, so Copilot commands/skills that arrive after the 5s grace are not lost. Hand-ported onto the fork probe (normalizeAcpRegistryCommands with Copilot knownSkills on every read). Upstream added no test; verified with a throwaway probe test (commands delayed 5.5s, onProbed sleeps) that fails before and passes after. Merged upstream on 2026-12-23 in 2bbc7032c5; the tree now contains it through the upstream sync to 1d3926b46e, with the fork's knownSkills normalization on top."
     },
     {
       "pr": 60115,
@@ -2730,6 +2730,76 @@
       "files": ["packages/effect-acp/src/client.test.ts"],
       "choice": "Keep the fork's env_var sign-in tests (#40017) and take the PR's rewritten late-handler test beside them.",
       "reason": "The two edits only touched neighbouring lines; no assertion was dropped."
+    },
+    {
+      "date": "2026-12-30",
+      "commitOrPr": "https://github.com/pingdotgg/t3code/pull/62970",
+      "files": [
+        "packages/provider-acp/src/server/adapter.ts",
+        "packages/provider-acp/src/server/AcpSessionRuntime.ts",
+        "packages/provider-acp/package.json"
+      ],
+      "choice": "Keep the ACP adapter hooks this PR deleted as unused (process-group teardown, restart on interrupt, idle reports, stalled background recycling, runtime-owned subagents, assistant segment events) and take its other cuts.",
+      "reason": "The fork's Copilot runtime uses them; upstream has no caller left. Interrupt combines the fork's restart path with upstream's lastPromptedTurn fallback and cancel error handling."
+    },
+    {
+      "date": "2026-12-30",
+      "commitOrPr": "https://github.com/pingdotgg/t3code/pull/63603",
+      "files": [
+        "apps/web/src/components/chat/useSystemComposerBanners.tsx",
+        "apps/web/src/components/settings/ConnectionDiagnosisDetails.tsx",
+        "apps/web/src/components/settings/EnvironmentsMapDetails.tsx",
+        "apps/web/src/components/settings/LinkMachineSelect.tsx"
+      ],
+      "choice": "Leave out the Clerk preload and auth shells; the new sign-in Reload buttons reload the page.",
+      "reason": "The fork signs in with self-hosted GitHub OAuth, so there is no Clerk script to retry."
+    },
+    {
+      "date": "2026-12-30",
+      "commitOrPr": "https://github.com/pingdotgg/t3code/pull/50756",
+      "files": [
+        "infra/relay/src/environments/EnvironmentPublishSignatures.ts",
+        "infra/relay/src/environments/EnvironmentPublishSignatures.test.ts",
+        "infra/relay/src/agentActivity/AgentActivityRows.test.ts",
+        "infra/relay/src/agentActivity/AgentActivityPublisher.test.ts"
+      ],
+      "choice": "Take the row-based replay guard and move the fork's replay test to the row write and publisher.",
+      "reason": "A publish proof is still refused on reuse: the write is an atomic conditional upsert that remembers proofs longer than they stay valid. The new test runs the real SQL."
+    },
+    {
+      "date": "2026-12-30",
+      "commitOrPr": "https://github.com/pingdotgg/t3code/pull/62998",
+      "files": ["infra/relay/src/environments/ManagedEndpointReaper.test.ts"],
+      "choice": "Take the 2 hour grace for down tunnels and move the fork test timestamps to the new boundary.",
+      "reason": "Longer grace only delays deletion. Every assertion stays, including the one-second-inside case."
+    },
+    {
+      "date": "2026-12-30",
+      "commitOrPr": "https://github.com/robert-crandall/t3code/tree/automation/t3code-integration",
+      "files": [
+        "apps/web/src/components/pullRequest/PullRequestDetailPanel.permissions.browser.test.tsx"
+      ],
+      "choice": "Hold the merge button's 3 second disarm timer in the test and wait for the confirm label before the second press.",
+      "reason": "On a busy machine the second press could land after the button disarmed. With a 3.5 second stall the old test fails and the new one passes; the head pin assertions are unchanged."
+    },
+    {
+      "date": "2026-12-30",
+      "commitOrPr": "https://github.com/pingdotgg/t3code/pull/63868",
+      "files": ["apps/server/src/provider/agentContextBudget.json"],
+      "choice": "Set the MCP tool list budget to the measured 65755 bytes.",
+      "reason": "Fork and upstream tools add up to 208 bytes more than before."
+    },
+    {
+      "date": "2026-12-30",
+      "commitOrPr": "https://github.com/pingdotgg/t3code/pull/63261",
+      "files": [
+        "apps/server/src/orchestration-v2/RestartContinuation.test.ts",
+        "apps/server/src/orchestration-v2/ProviderSessionManager.test.ts",
+        "apps/server/src/orchestration-v2/ProviderTurnStartService.test.ts",
+        "apps/server/src/mcp/OrchestratorMcpService.fork.test.ts"
+      ],
+      "choice": "Adapt the fork's tests to upstream's run ID on cancelled background work (#63261), provider switch history reads (#62961) and paged active thread list.",
+      "reason": "The production changes are upstream's. Expected values stay exact, and the history mock filters by run so the recovery coverage check still catches an extra run."
     }
   ]
 }

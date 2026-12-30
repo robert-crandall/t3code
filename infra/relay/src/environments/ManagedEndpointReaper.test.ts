@@ -314,7 +314,7 @@ describe("ManagedEndpointReaper", () => {
           id: "down-1",
           suffix: "aaaaaaaaaaaaaaaa",
           status: "down",
-          timestamp: "2026-08-25T11:55:00.000Z",
+          timestamp: "2026-08-25T10:00:00.000Z",
         }),
         tunnel({
           id: "inactive-1",
@@ -348,8 +348,8 @@ describe("ManagedEndpointReaper", () => {
           isDeleted: false,
           includePrefix: PREFIX,
           status: "down",
-          existedAt: "2026-08-25T11:55:00.000Z",
-          wasInactiveAt: "2026-08-25T11:55:00.000Z",
+          existedAt: "2026-08-25T10:00:00.000Z",
+          wasInactiveAt: "2026-08-25T10:00:00.000Z",
           page: 1,
           perPage: 100,
         },
@@ -372,14 +372,14 @@ describe("ManagedEndpointReaper", () => {
           id: "recent",
           suffix: "aaaaaaaaaaaaaaaa",
           status: "down",
-          timestamp: "2026-08-25T11:55:01.000Z",
+          timestamp: "2026-08-25T10:00:01.000Z",
         }),
         tunnel({
           id: "other-stage",
           prefix: `${PREFIX}julius-`,
           suffix: "bbbbbbbbbbbbbbbb",
           status: "down",
-          timestamp: "2026-08-25T11:00:00.000Z",
+          timestamp: "2026-08-25T09:00:00.000Z",
         }),
         tunnel({
           id: "missing-time",
@@ -409,7 +409,7 @@ describe("ManagedEndpointReaper", () => {
           id: "legacy",
           suffix: "aaaaaaaaaaaaaaaa",
           status: "down",
-          timestamp: "2026-08-25T11:00:00.000Z",
+          timestamp: "2026-08-25T09:00:00.000Z",
         }),
       ],
       allocations: [allocation({ tunnelId: "legacy", recoveryEnabled: false })],
@@ -505,13 +505,13 @@ describe("ManagedEndpointReaper", () => {
             id: "limited",
             suffix: "aaaaaaaaaaaaaaaa",
             status: "down",
-            timestamp: "2026-08-25T11:00:00.000Z",
+            timestamp: "2026-08-25T09:00:00.000Z",
           }),
           tunnel({
             id: "next",
             suffix: "bbbbbbbbbbbbbbbb",
             status: "down",
-            timestamp: "2026-08-25T11:00:00.000Z",
+            timestamp: "2026-08-25T09:00:00.000Z",
           }),
         ],
         allocations: [
@@ -542,7 +542,7 @@ describe("ManagedEndpointReaper", () => {
         id: `tunnel-${index}`,
         suffix: index.toString(16).padStart(16, "0"),
         status: "down",
-        timestamp: "2026-08-25T11:00:00.000Z",
+        timestamp: "2026-08-25T09:00:00.000Z",
       }),
     );
     const state = harness({
@@ -572,7 +572,7 @@ describe("ManagedEndpointReaper", () => {
           id: "expired",
           suffix: "aaaaaaaaaaaaaaaa",
           status: "down",
-          timestamp: "2026-08-25T11:00:00.000Z",
+          timestamp: "2026-08-25T09:00:00.000Z",
         }),
       ],
       allocations: [allocation({ tunnelId: "expired", recoveryEnabled: true })],
@@ -629,7 +629,7 @@ describe("ManagedEndpointReaper", () => {
           id: "expired",
           suffix: "aaaaaaaaaaaaaaaa",
           status: "down",
-          timestamp: "2026-08-25T11:00:00.000Z",
+          timestamp: "2026-08-25T09:00:00.000Z",
         }),
       ];
       const enabled = harness({ tunnels: entries, allocations: recoverableOwners(entries) });

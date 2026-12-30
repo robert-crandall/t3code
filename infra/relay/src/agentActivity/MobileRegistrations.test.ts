@@ -81,8 +81,7 @@ function makeAgentActivityRows(
   overrides: Partial<AgentActivityRows.AgentActivityRows["Service"]> = {},
 ): AgentActivityRows.AgentActivityRows["Service"] {
   return {
-    upsert: () => Effect.void,
-    remove: () => Effect.void,
+    write: () => Effect.succeed(true),
     prune: Effect.void,
     listForUser: () => {
       const activeState: RelayAgentActivityState = {

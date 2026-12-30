@@ -201,7 +201,7 @@ export interface Preferences {
   readonly showBackgroundThreads?: boolean;
   readonly backgroundThreadTags?: ReadonlyArray<string>;
   readonly boringSidebarEnabled?: boolean;
-  /** Set once the Labs page's unstable-features warning is accepted. */
+  /** Set once the Labs page's experimental-features notice is dismissed. */
   readonly labsWarningAccepted?: boolean;
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
   readonly workflowQuestionKind?: string;

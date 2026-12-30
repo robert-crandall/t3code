@@ -1710,7 +1710,13 @@ function makeLocalCommandHarness(input: {
             readTurnStartHistory().pipe(
               Effect.map((items) => items.reduce((sum, item) => sum + cost(item), 0)),
             ),
-          getHandoffItems: (handoffThreadId, runIds) =>
+          getProviderSwitchHistory: (_threadId, runIds) =>
+            readTurnStartHistory().pipe(
+              Effect.map((items) =>
+                items.filter((item) => runIds === undefined || runIds.includes(item.runId)),
+              ),
+            ),
+          getBoundedHandoffItems: (handoffThreadId, runIds) =>
             getThreadRecords(
               handoffThreadId,
               ["turnItems"],

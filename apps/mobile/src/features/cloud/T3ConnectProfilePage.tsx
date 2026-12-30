@@ -263,8 +263,8 @@ Trace ID: ${{ traceId }}`
 
 function SectionHeader(props: { readonly children: string }) {
   return (
-    <Text className="min-h-4 border-b border-border px-6 pt-8 pb-4 text-xs font-medium tracking-[0.3px] text-foreground-muted uppercase">
-      {props.children}
+    <Text className="min-h-4 border-b border-border px-6 pt-8 pb-4 text-xs font-medium tracking-[0.3px] text-foreground-muted">
+      {props.children.toUpperCase()}
     </Text>
   );
 }

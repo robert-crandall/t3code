@@ -3013,7 +3013,8 @@ describe("OrchestratorMcpService thread list", () => {
               NodeServices.layer,
               NodeCrypto.layer,
               Layer.mock(ThreadManagementService.ThreadManagementService)({
-                listProjectThreads: () => Effect.succeed(localShells),
+                listActiveThreadPage: () =>
+                  Effect.succeed({ total: localShells.length, threads: localShells }),
                 listActiveShellIndex: () =>
                   Effect.succeed(
                     localShells.map((thread) => ({
