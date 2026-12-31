@@ -500,6 +500,7 @@ function layerRelayUnlinkTest(input?: {
         listDeliveryUsersForEnvironment: () => Effect.die("unused listDeliveryUsersForEnvironment"),
         listForUser: () => Effect.die("unused listForUser"),
         getForUser: input?.getForUser ?? (() => Effect.succeed(null)),
+        getWithAllocationForUser: () => Effect.die("unused getWithAllocationForUser"),
         findActiveManagedForEnvironment: () => Effect.die("unused findActiveManagedForEnvironment"),
         updateLiveActivityPreference: () =>
           Effect.die("unexpected Live Activity preference update"),

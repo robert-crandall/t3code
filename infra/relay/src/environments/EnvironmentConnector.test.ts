@@ -164,77 +164,54 @@ function layerConnectorTest(
   ) => Effect.Effect<HttpClientResponse.HttpClientResponse>,
   options?: {
     readonly links?: EnvironmentLinks.EnvironmentLinks["Service"];
-    readonly allocations?: ManagedEndpointAllocations.ManagedEndpointAllocations["Service"];
   },
 ) {
   return EnvironmentConnector.layer.pipe(
     Layer.provide(CloudMintSigner.layer),
     Layer.provide(NodeCryptoLayer.layer),
     Layer.provide(Layer.succeed(EnvironmentLinks.EnvironmentLinks, options?.links ?? makeLinks())),
-    Layer.provide(
-      Layer.succeed(
-        ManagedEndpointAllocations.ManagedEndpointAllocations,
-        options?.allocations ?? makeAllocations(),
-      ),
-    ),
     Layer.provide(RelayConfiguration.layer(settings)),
     Layer.provide(Layer.succeed(HttpClient.HttpClient, HttpClient.make(execute))),
   );
 }
 
-function makeAllocations(
-  allocation: ManagedEndpointAllocations.ManagedEndpointAllocation | null = {
-    userId: "user_123",
-    environmentId: "env-connector-test",
-    hostname: "env.example.test",
-    tunnelId: "tunnel-id",
-    tunnelName: "tunnel-name",
-    dnsRecordId: "dns-record-id",
-    readyAt: "2026-05-25T00:00:00.000Z",
-    origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
-    updatedAt: "2026-05-25T00:00:00.000Z",
-    generation: 1,
-    tunnelReleasedAt: null,
-    connectorToken: null,
-  },
-): ManagedEndpointAllocations.ManagedEndpointAllocations["Service"] {
-  return {
-    getByTunnelName: () => Effect.die("unused getByTunnelName"),
-    get: () => Effect.succeed(allocation),
-    reserve: () => Effect.die("unused"),
-    recordTunnel: () => Effect.die("unused"),
-    recordDns: () => Effect.die("unused"),
-    markReady: () => Effect.die("unused"),
-    recordConnectorToken: () => Effect.die("unused recordConnectorToken"),
-    enableRecovery: () => Effect.die("unused"),
-    listByTunnelNames: () => Effect.die("unused"),
-    claimRelease: () => Effect.die("unused"),
-    withClaimedTunnel: () => Effect.die("unused"),
-    claimDeprovision: () => Effect.die("unused"),
-    removeClaimed: () => Effect.die("unused"),
-  };
-}
+const readyAllocation: ManagedEndpointAllocations.ManagedEndpointAllocation = {
+  userId: "user_123",
+  environmentId: "env-connector-test",
+  hostname: "env.example.test",
+  tunnelId: "tunnel-id",
+  tunnelName: "tunnel-name",
+  dnsRecordId: "dns-record-id",
+  readyAt: "2026-05-25T00:00:00.000Z",
+  origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+  updatedAt: "2026-05-25T00:00:00.000Z",
+  generation: 1,
+  tunnelReleasedAt: null,
+  connectorToken: null,
+};
 
 function makeLinks(
   overrides: Partial<EnvironmentLinks.RelayLinkedEnvironmentRecord> = {},
+  allocation: ManagedEndpointAllocations.ManagedEndpointAllocation = readyAllocation,
 ): EnvironmentLinks.EnvironmentLinks["Service"] {
+  const link: EnvironmentLinks.RelayLinkedEnvironmentRecord = {
+    environmentId: "env-connector-test" as never,
+    label: "Connector Test Environment",
+    endpoint: {
+      httpBaseUrl: "https://env.example.test/",
+      wsBaseUrl: "wss://env.example.test/ws",
+      providerKind: "cloudflare_tunnel",
+    },
+    linkedAt: "2026-05-25T00:00:00.000Z",
+    environmentPublicKey: environmentKeyPair.publicKey,
+    ...overrides,
+  };
   return {
     upsert: () => Effect.void,
     listDeliveryUsersForEnvironment: () => Effect.succeed([]),
     listForUser: () => Effect.succeed([]),
-    getForUser: () =>
-      Effect.succeed({
-        environmentId: "env-connector-test" as never,
-        label: "Connector Test Environment",
-        endpoint: {
-          httpBaseUrl: "https://env.example.test/",
-          wsBaseUrl: "wss://env.example.test/ws",
-          providerKind: "cloudflare_tunnel",
-        },
-        linkedAt: "2026-05-25T00:00:00.000Z",
-        environmentPublicKey: environmentKeyPair.publicKey,
-        ...overrides,
-      }),
+    getForUser: () => Effect.succeed(link),
+    getWithAllocationForUser: () => Effect.succeed({ link, allocation }),
     findActiveManagedForEnvironment: () => Effect.succeed([]),
     updateLiveActivityPreference: () => Effect.die("unexpected Live Activity preference update"),
     setHoldWebhooksWhileOffline: () => Effect.void,
@@ -398,20 +375,10 @@ describe("EnvironmentConnector", () => {
       Effect.succeed(
         HttpClientResponse.fromWeb(request, new Response("tunnel not found", { status: 530 })),
       );
-    const allocations = makeAllocations({
-      userId: "user_123",
-      environmentId: "env-connector-test",
-      hostname: "env.example.test",
-      tunnelId: "tunnel-id",
-      tunnelName: "tunnel-name",
-      dnsRecordId: "dns-record-id",
-      readyAt: "2026-05-25T00:00:00.000Z",
-      origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
-      updatedAt: "2026-05-25T00:00:00.000Z",
-      generation: 2,
-      tunnelReleasedAt: "2026-05-26T00:00:00.000Z",
-      connectorToken: null,
-    });
+    const links = makeLinks(
+      {},
+      { ...readyAllocation, generation: 2, tunnelReleasedAt: "2026-05-26T00:00:00.000Z" },
+    );
 
     return Effect.gen(function* () {
       const connector = yield* EnvironmentConnector.EnvironmentConnector;
@@ -421,7 +388,7 @@ describe("EnvironmentConnector", () => {
       });
 
       expect(result).toMatchObject({ status: "offline", offlineReason: "tunnel_released" });
-    }).pipe(Effect.provide(layerConnectorTest(execute, { allocations })));
+    }).pipe(Effect.provide(layerConnectorTest(execute, { links })));
   });
 
   it.effect("rejects health responses with an unsigned top-level descriptor mutation", () => {

@@ -135,6 +135,7 @@ function layerProjectionStore(
     ProjectionStore.ProjectionStoreV2.of({
       apply: () => Effect.void,
       applyStoredEvents: () => Effect.void,
+      endDeletedThreadProviderWork: Effect.die("unused endDeletedThreadProviderWork"),
       getNodeErrorItems: () => Effect.die("unused getNodeErrorItems"),
       listActiveThreadPage: () => Effect.die("unused listActiveThreadPage"),
       getBoundedHandoffItems: () => Effect.die("unused getBoundedHandoffItems"),

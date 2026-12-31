@@ -136,6 +136,7 @@ function layerTest(input?: {
           listDeliveryUsersForEnvironment: () => Effect.succeed([]),
           listForUser: () => Effect.succeed([]),
           getForUser: input?.getForUser ?? (() => Effect.succeed(null)),
+          getWithAllocationForUser: () => Effect.die("unused getWithAllocationForUser"),
           findActiveManagedForEnvironment: () => Effect.succeed([]),
           updateLiveActivityPreference: () =>
             Effect.die("unexpected Live Activity preference update"),

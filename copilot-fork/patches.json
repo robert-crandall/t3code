@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "22d0e1d6e1b00234b0fc7480de07ba864f838dc5",
+  "lastUpstreamMainSha": "5700cf58a1f4afc22164b6c88ca42622affdd786",
   "patches": [
     {
       "pr": 36617,
@@ -2858,6 +2858,79 @@
       "files": ["packages/contracts/package.json", "apps/server/src/mcp/toolkits/thread/tools.ts"],
       "choice": "Drop the @t3tools/contracts barrel, keep the fork side of each import conflict rewritten to subpaths, and export ./threadTags.",
       "reason": "Upstream removed the barrel. Fork code imports thread tags from other packages, which upstream does not export. Non-import code was compared file by file and matches the fork plus the upstream delta."
+    },
+    {
+      "date": "2026-12-31",
+      "commitOrPr": "#62805",
+      "files": ["packages/provider-acp/src/server/adapter.ts"],
+      "choice": "Took upstream's goal handling, adapted to the fork's prompt-start permit, hard restart and per-subagent late-terminal projection.",
+      "reason": "The fork had no goal behavior of its own. Its carryover subagents already decide projection per subagent, so upstream's per-carryover projectsLateUpdates flag is redundant."
+    },
+    {
+      "date": "2026-12-31",
+      "commitOrPr": "#64030",
+      "files": ["apps/server/src/relay/AgentAwarenessRelay.ts"],
+      "choice": "Took quick follow-up alerts for side chats, expressed through the fork's publishConfirmDeadlines.",
+      "reason": "The fork has no heldCompletions, and settled threads stay silent during the hold on purpose."
+    },
+    {
+      "date": "2026-12-31",
+      "commitOrPr": "#63131",
+      "files": [
+        "infra/relay/src/auth/ClerkHttpClient.ts",
+        "infra/relay/src/auth/IdentityProvider.ts",
+        "infra/relay/src/auth/IdentityProvider.test.ts",
+        "infra/relay/src/worker.ts",
+        "infra/relay/package.json"
+      ],
+      "choice": "Not taken; the Clerk files stay deleted.",
+      "reason": "The self-hosted relay uses GitHub OAuth, not Clerk."
+    },
+    {
+      "date": "2026-12-31",
+      "commitOrPr": "5700cf58a1f",
+      "files": [
+        "infra/relay/src/environments/EnvironmentConnector.ts",
+        "infra/relay/src/environments/EnvironmentConnector.test.ts",
+        "infra/relay/src/environments/EnvironmentLinks.ts"
+      ],
+      "choice": "Took the single link and allocation query and moved the fork's connector fixtures onto it.",
+      "reason": "Same authorization filter with one query; the released-tunnel and rejection assertions are kept."
+    },
+    {
+      "date": "2026-12-31",
+      "commitOrPr": "#63942",
+      "files": ["scripts/build-desktop-artifact.ts", "scripts/build-desktop-artifact.test.ts"],
+      "choice": "Took version-free WSL archive roots and removed the fork-kept test for a version mismatch inside the archive.",
+      "reason": "The archive no longer contains a version. The build rejects a wrong version by file name instead."
+    },
+    {
+      "date": "2026-12-31",
+      "commitOrPr": "5700cf58a1f",
+      "files": ["apps/server/src/mcp/OrchestratorMcpService.fork.test.ts"],
+      "choice": "The no-running-turn guidance test now covers restart only.",
+      "reason": "Upstream makes steer start or queue a turn when nothing is running, so only restart can fail this way."
+    },
+    {
+      "date": "2026-12-31",
+      "commitOrPr": "pingdotgg/t3code#63958",
+      "files": ["apps/server/src/orchestration-v2/ProviderTurnStartService.test.ts"],
+      "choice": "Took upstream's move of the rolled-back turn filter into ProjectionStore.getThreadRecords and made the fork-kept test's store stand-in honor forkSource. The native fork assertions are unchanged.",
+      "reason": "The start service now trusts the store to leave out rolled-back turns, so a stand-in that ignores the filter tests a state the real store does not return."
+    },
+    {
+      "date": "2026-12-31",
+      "commitOrPr": "upstream batch through 5700cf58a1f",
+      "files": ["apps/mobile/src/i18n/translations/*.json"],
+      "choice": "Kept the mobile \"Add\" string and its existing translations.",
+      "reason": "Fork mobile UI still uses the string that upstream dropped."
+    },
+    {
+      "date": "2026-12-31",
+      "commitOrPr": "pingdotgg/t3code#64170",
+      "files": ["apps/server/src/orchestration-v2/RestartContinuation.test.ts"],
+      "choice": "Took upstream's startup cleanup of provider work left by deleted threads and gave the fork-kept restart test's store stand-ins that method. No assertion changed.",
+      "reason": "Startup recovery now calls endDeletedThreadProviderWork, which these tests do not exercise."
     }
   ]
 }

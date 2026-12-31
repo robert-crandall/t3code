@@ -1538,8 +1538,21 @@ function makeLocalCommandHarness(input: {
   const createWorktree = vi.fn<GitWorkflow.GitWorkflowService["Service"]["createWorktree"]>(() =>
     Effect.succeed({} as never),
   );
-  const getThreadRecords = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getThreadRecords"]>((id) =>
-    Effect.succeed(id === parentThreadId ? parentRecords : projection),
+  const getThreadRecords = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getThreadRecords"]>(
+    (id, _collections, filter) =>
+      Effect.succeed(
+        id !== parentThreadId
+          ? projection
+          : filter?.forkSource === undefined
+            ? parentRecords
+            : {
+                ...parentRecords,
+                // The store leaves out turns of rolled-back runs when it reads a fork source.
+                providerTurns: parentTurns
+                  .filter(({ attempt }) => attempt.runId !== parentRolledBackRunId)
+                  .map(({ turn }) => turn),
+              },
+      ),
   );
   const prepareProviderHandoff = vi.fn<
     ContextHandoffService.ContextHandoffServiceV2["Service"]["prepareProviderHandoff"]
