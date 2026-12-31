@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "1d3926b46ead40e053dc3d323e844958cddad3a0",
+  "lastUpstreamMainSha": "6620d0316d30571ec768496fc1e417512b2f6cc9",
   "patches": [
     {
       "pr": 36617,
@@ -2800,6 +2800,50 @@
       ],
       "choice": "Adapt the fork's tests to upstream's run ID on cancelled background work (#63261), provider switch history reads (#62961) and paged active thread list.",
       "reason": "The production changes are upstream's. Expected values stay exact, and the history mock filters by run so the recovery coverage check still catches an extra run."
+    },
+    {
+      "date": "2026-12-31",
+      "commitOrPr": "https://github.com/pingdotgg/t3code/pull/63999",
+      "files": [
+        "apps/web/src/components/ThreadNotificationCoordinator.tsx",
+        "apps/web/src/components/ThreadNotificationCoordinator.badge.browser.test.ts",
+        "apps/server/src/relay/AgentAwarenessRelay.ts",
+        "infra/relay/src/agentActivity/ApnsDeliveries.ts"
+      ],
+      "choice": "Keep the fork's side chat notifications, titles and open behavior. Add upstream's popped-out parent check, first-seen-at-rest skip, side chat relay results and first-result alerts.",
+      "reason": "Both features announce finished side chats. The fork also links to the side panel and handles usage limits, while upstream covers popouts and a first result with no earlier relay state. Upstream's test keeps its assertions with the fork's title."
+    },
+    {
+      "date": "2026-12-31",
+      "commitOrPr": "https://github.com/pingdotgg/t3code/pull/62888",
+      "files": [
+        "packages/client-runtime/src/providerInstanceSettings.ts",
+        "apps/web/src/modelSelection.ts",
+        "apps/mobile/src/Stack.tsx",
+        "apps/mobile/src/features/settings/SettingsRouteScreen.tsx"
+      ],
+      "choice": "Use upstream's shared text generation resolver, with the fork's rule on automatic fallback drivers moved into it. Keep GitHub OAuth screens and leave out the Clerk account screens.",
+      "reason": "One resolver now gives web and mobile the same fork rule."
+    },
+    {
+      "date": "2026-12-31",
+      "commitOrPr": "https://github.com/pingdotgg/t3code/pull/63822",
+      "files": [
+        "apps/server/src/mcp/toolkits/thread/tools.ts",
+        "apps/server/src/provider/agentContextBudget.json"
+      ],
+      "choice": "Describe upstream's archive at turn end together with the fork's tag and untag actions, and set the budget to measured values.",
+      "reason": "Both behaviors are available to agents."
+    },
+    {
+      "date": "2026-12-31",
+      "commitOrPr": "6620d0316d30571ec768496fc1e417512b2f6cc9",
+      "files": [
+        "infra/relay/stories/AgentActivityAndPush.story.ts",
+        "apps/server/src/relay/AgentAwarenessRelay.test.ts"
+      ],
+      "choice": "Keep the Clerk based relay story and the settle-during-hold tests deleted.",
+      "reason": "The fork has no Clerk identity provider and no held completions; its confirm deadlines have their own tests."
     }
   ]
 }

@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import * as ServerConfig from "../config.ts";
 import * as ProviderAdapters from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as Launch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
@@ -29,9 +30,14 @@ import * as Git from "../vcs/GitVcsDriver.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import * as Mcp from "./OrchestratorMcpService.ts";
 
+const layerTestConfig = ServerConfig.layerTest(process.cwd(), {
+  prefix: "t3-mcp-schedules-fork-",
+}).pipe(Layer.provide(NodeServices.layer), Layer.orDie);
+
 const dependencies = Layer.mergeAll(
   NodeCrypto.layer,
   NodeServices.layer,
+  layerTestConfig,
   Sqlite.layerMemory,
   ServerSettings.layerTest(),
   ManagedPolicy.layerTest(),
@@ -110,6 +116,7 @@ it.effect(
     const mcpDeps = Layer.mergeAll(
       NodeCrypto.layer,
       NodeServices.layer,
+      layerTestConfig,
       Sqlite.layerMemory,
       ServerSettings.layerTest(),
       ManagedPolicy.layerTest(),

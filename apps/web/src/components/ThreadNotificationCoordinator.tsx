@@ -69,6 +69,19 @@ interface NotificationState extends ThreadNotificationObservation {
 
 type ToastId = ReturnType<typeof toastManager.add>;
 
+const RESTING_STATUSES: ReadonlySet<OrchestrationV2ThreadShell["status"]> = new Set([
+  "idle",
+  "completed",
+  "failed",
+  "interrupted",
+  "cancelled",
+  "rolled_back",
+]);
+
+/** No run is working or queued, and no background work holds the last run's completion. */
+const isAtRest = (thread: OrchestrationV2ThreadShell) =>
+  RESTING_STATUSES.has(thread.status) && (thread.pendingBackgroundTasks ?? []).length === 0;
+
 interface WatchedEnvironment {
   unsubscribe: () => void;
   previous: Map<ThreadId, NotificationState>;
@@ -164,9 +177,12 @@ export function startThreadNotifications(
   const activePanelThreadKey = (): string | null => {
     const { environmentId, threadId } = activeThread();
     if (environmentId === undefined || threadId === undefined) return null;
+    const activeRef = scopeThreadRef(environmentId, threadId);
+    // The main window has only a placeholder for a popped-out thread, without its panel.
+    if (isThreadPoppedOut(activeRef)) return null;
     const surface = selectActiveRightPanelSurface(
       useRightPanelStore.getState().byThreadKey,
-      scopeThreadRef(environmentId, threadId),
+      activeRef,
     );
     return surface?.kind === "thread"
       ? threadKey({ environmentId, threadId: surface.threadId })
@@ -431,10 +447,10 @@ export function startThreadNotifications(
     const delegatedUnderParent = registry.get(environmentThreadShells.delegatedUnderParentAtom);
     const changed: Array<[NotificationState | undefined, NotificationState]> = [];
     for (const rawThread of threads) {
-      const isSideChat =
+      const sideChat =
         rawThread.lineage.sideChat === true && rawThread.lineage.parentThreadId !== null;
       if (
-        !isSideChat &&
+        !sideChat &&
         isShownUnderParent(
           { environmentId, threadId: rawThread.id },
           rawThread.lineage,
@@ -444,6 +460,8 @@ export function startThreadNotifications(
         continue;
       }
       const prior = previous.get(rawThread.id);
+      // A side chat first seen at rest has nothing to announce, so it is tracked from its next run.
+      if (sideChat && prior === undefined && isAtRest(rawThread)) continue;
       const subagentRequest = subagentRequests.get(rawThread.id) ?? null;
       if (
         !entry.reconnecting &&
@@ -458,7 +476,7 @@ export function startThreadNotifications(
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
       // Side-chat approvals and user-input prompts already roll up to the parent thread; only
       // notify completions, failures, and usage limits directly on the side chat.
-      const needsAttention = isSideChat
+      const needsAttention = sideChat
         ? status === "failed" || status === "limited"
         : status === "input" ||
           status === "action" ||
