@@ -1,4 +1,7 @@
-import { activeBackgroundThreadTags, DEFAULT_BACKGROUND_THREAD_TAGS } from "@t3tools/contracts";
+import {
+  activeBackgroundThreadTags,
+  DEFAULT_BACKGROUND_THREAD_TAGS,
+} from "@t3tools/contracts/threadTags";
 import * as Atom from "effect/reactivity/Atom";
 
 import {

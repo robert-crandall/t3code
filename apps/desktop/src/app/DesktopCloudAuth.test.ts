@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/global-fetch-in-effect -- Tests exercise the real loopback OAuth callback listener against a mocked relay fetch.
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { DesktopCloudAuthState } from "@t3tools/contracts";
+import type { DesktopCloudAuthState } from "@t3tools/contracts/ipc";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

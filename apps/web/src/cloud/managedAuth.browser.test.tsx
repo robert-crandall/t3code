@@ -1,5 +1,5 @@
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
-import type { DesktopCloudAuthBridge, DesktopCloudAuthState } from "@t3tools/contracts";
+import type { DesktopCloudAuthBridge, DesktopCloudAuthState } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import { describe, expect, it, vi } from "vite-plus/test";
 

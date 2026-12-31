@@ -16,7 +16,7 @@ import {
   type RelayAuthTokenStore,
   type RelayStoredSession,
 } from "@t3tools/client-runtime/relay";
-import type { DesktopCloudAuthState } from "@t3tools/contracts";
+import type { DesktopCloudAuthState } from "@t3tools/contracts/ipc";
 import {
   CONNECT_LOOPBACK_CALLBACK_PATH,
   connectLoopbackRedirectUri,

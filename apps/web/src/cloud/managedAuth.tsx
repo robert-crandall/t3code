@@ -15,7 +15,7 @@ import type {
   DesktopCloudAuthBridge,
   DesktopCloudAuthIdentity,
   DesktopCloudAuthState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import { createContext, type ReactNode, use, useEffect, useState } from "react";
 

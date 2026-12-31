@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "6620d0316d30571ec768496fc1e417512b2f6cc9",
+  "lastUpstreamMainSha": "22d0e1d6e1b00234b0fc7480de07ba864f838dc5",
   "patches": [
     {
       "pr": 36617,
@@ -2844,6 +2844,20 @@
       ],
       "choice": "Keep the Clerk based relay story and the settle-during-hold tests deleted.",
       "reason": "The fork has no Clerk identity provider and no held completions; its confirm deadlines have their own tests."
+    },
+    {
+      "date": "2026-12-31",
+      "commitOrPr": "pingdotgg/t3code#64050",
+      "files": ["apps/server/src/orchestration-v2/RunExecutionService.test.ts"],
+      "choice": "Take the namespace-import rule and convert fork-only files to it.",
+      "reason": "The rule is an error upstream; conversion changes imports only, so fork behavior is untouched."
+    },
+    {
+      "date": "2026-12-31",
+      "commitOrPr": "pingdotgg/t3code#64051",
+      "files": ["packages/contracts/package.json", "apps/server/src/mcp/toolkits/thread/tools.ts"],
+      "choice": "Drop the @t3tools/contracts barrel, keep the fork side of each import conflict rewritten to subpaths, and export ./threadTags.",
+      "reason": "Upstream removed the barrel. Fork code imports thread tags from other packages, which upstream does not export. Non-import code was compared file by file and matches the fork plus the upstream delta."
     }
   ]
 }

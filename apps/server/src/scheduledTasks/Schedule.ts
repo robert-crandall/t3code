@@ -2,7 +2,7 @@ import {
   MIN_SCHEDULED_TASK_INTERVAL_MS,
   normalizeScheduledTaskCron,
   type ScheduledTaskSchedule,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
 import * as Cron from "effect/Cron";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";

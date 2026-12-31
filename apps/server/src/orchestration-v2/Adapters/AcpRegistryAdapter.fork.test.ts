@@ -8,10 +8,10 @@ import {
   ProjectId,
   RunAttemptId,
   RunId,
-  ProviderInstanceId,
   ProviderSessionId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import {
   derivePendingBackgroundWork,

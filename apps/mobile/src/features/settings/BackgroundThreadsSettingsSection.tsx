@@ -3,7 +3,7 @@ import {
   DEFAULT_BACKGROUND_THREAD_TAGS,
   normalizeThreadTagList,
   ThreadTag,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadTags";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

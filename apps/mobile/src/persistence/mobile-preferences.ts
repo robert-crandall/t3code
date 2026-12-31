@@ -1,5 +1,5 @@
 import { ThreadSwipePreferences } from "@t3tools/client-runtime/state/thread-list";
-import { ReadAloudSettings } from "@t3tools/contracts";
+import { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -17,19 +17,16 @@ import {
   HostPressureDismissal,
   type HostPressureDismissals,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
+import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import {
   DEFAULT_BACKGROUND_THREAD_TAGS,
-  EnvironmentId,
-  IssueInvolvement,
-  IssueListSort,
-  IssueListState,
   normalizeThreadTagList,
-  ProjectId,
-  type ProviderInstanceId,
-  PullRequestMergeMethod,
-  type SidebarProjectGroupingMode,
   type ThreadTag,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadTags";
 import { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";

@@ -1,4 +1,5 @@
-import { DEFAULT_UNIFIED_SETTINGS, normalizeThreadTagList, ThreadTag } from "@t3tools/contracts";
+import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
+import { normalizeThreadTagList, ThreadTag } from "@t3tools/contracts/threadTags";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";

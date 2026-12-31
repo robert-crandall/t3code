@@ -2,7 +2,7 @@
 // The `$` prefix belongs to other agents, so the skill menu has to match these names
 // against the folders Copilot itself reads.
 
-import type { ServerProviderSkill } from "@t3tools/contracts";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
