@@ -669,7 +669,7 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
           Stream.runHead,
         );
         providerThread = Option.getOrThrow(updated).providerThread;
-        assert.isNull(providerThread.nativeMetadata?.acpInstructions);
+        assert.isNull(providerThread.nativeMetadata?.deliveredInstructions);
         assert.deepEqual(pendingInvalidations, [providerThread]);
         yield* session.runtime.resumeThread({
           providerThread: {
@@ -687,7 +687,8 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
         assert.isTrue(Exit.isFailure(failedResume));
         const afterFailure = yield* session.runtime.readInstructionInvalidations!;
         assert.isNull(
-          afterFailure.find((thread) => thread.id === stored.id)?.nativeMetadata?.acpInstructions,
+          afterFailure.find((thread) => thread.id === stored.id)?.nativeMetadata
+            ?.deliveredInstructions,
         );
         yield* resume();
       }
@@ -2669,7 +2670,7 @@ describe("AcpAdapter", () => {
             if (event.type === "provider_thread.updated") providerThread = event.providerThread;
             if (event.type === "turn.terminal") break;
           }
-          assert.isNotNull(providerThread.nativeMetadata?.acpInstructions);
+          assert.isOk(providerThread.nativeMetadata?.deliveredInstructions);
           backgroundTurn = true;
           yield* runtime.startTurn(
             makeTurnInput({ threadId, providerThread, instanceId, runtimePolicy, now, ordinal: 2 }),
@@ -2740,7 +2741,7 @@ describe("AcpAdapter", () => {
           let rootTerminalStatus: string | null = null;
           while (
             rootTerminalStatus === null ||
-            providerThread.nativeMetadata?.acpInstructions !== null
+            providerThread.nativeMetadata?.deliveredInstructions !== null
           ) {
             const event = yield* Queue.take(events);
             if (event.type === "provider_thread.updated") providerThread = event.providerThread;
@@ -2757,7 +2758,7 @@ describe("AcpAdapter", () => {
             }
           }
           assert.equal(rootTerminalStatus, "completed");
-          assert.isNull(providerThread.nativeMetadata?.acpInstructions);
+          assert.isNull(providerThread.nativeMetadata?.deliveredInstructions);
           assert.equal(completedSubagentUpdates, 1);
           assert.isFalse(
             yield* hasPendingBackgroundWork,

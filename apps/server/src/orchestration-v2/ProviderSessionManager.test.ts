@@ -3677,9 +3677,9 @@ it.effect.each([
           lastRunOrdinal: 1,
           nativeMetadata: {
             title: "current title",
-            acpInstructions: {
-              nativeSessionId: "native-thread",
-              digest: "delivered-instructions",
+            deliveredInstructions: {
+              nativeThreadId: "native-thread",
+              instructions: "delivered-instructions",
             },
           },
         };
@@ -3713,14 +3713,14 @@ it.effect.each([
         });
         const invalidation = {
           ...providerThread,
-          nativeMetadata: { title: "stale title", acpInstructions: null },
+          nativeMetadata: { title: "stale title", deliveredInstructions: null },
         };
         if (owner === "release-before-event") {
           // The adapter has recorded compaction, but the event pump has not seen it.
           yield* Ref.set(adapterInvalidations, [invalidation]);
           yield* manager.release({ providerSessionId, reason: "manual_shutdown" });
           const projection = yield* projectionStore.getThreadRecords(threadId, ["providerThreads"]);
-          assert.isNull(projection.providerThreads[0]?.nativeMetadata?.acpInstructions);
+          assert.isNull(projection.providerThreads[0]?.nativeMetadata?.deliveredInstructions);
           return;
         }
         const subscription = yield* runtime.subscribeEvents!();
@@ -3794,8 +3794,8 @@ it.effect.each([
                 assert.isTrue(yield* manager.isLive(providerSessionId));
                 assert.deepEqual(
                   (yield* projectionStore.getThreadRecords(threadId, ["providerThreads"]))
-                    .providerThreads[0]?.nativeMetadata?.acpInstructions,
-                  before.nativeMetadata?.acpInstructions,
+                    .providerThreads[0]?.nativeMetadata?.deliveredInstructions,
+                  before.nativeMetadata?.deliveredInstructions,
                 );
               }
               if (owner === "released-completion")
@@ -3829,7 +3829,7 @@ it.effect.each([
                 // The subscriber is still open, so it cannot have retried the write.
                 assert.isNull(
                   (yield* projectionStore.getThreadRecords(threadId, ["providerThreads"]))
-                    .providerThreads[0]?.nativeMetadata?.acpInstructions,
+                    .providerThreads[0]?.nativeMetadata?.deliveredInstructions,
                 );
               }
               if (owner === "queued-completion" || owner === "released-completion")
@@ -3885,7 +3885,7 @@ it.effect.each([
                 nativeMetadata: {
                   ...before.nativeMetadata,
                   ...(owner === "contended-close" ? { title: "conflict 4" } : {}),
-                  acpInstructions: null,
+                  deliveredInstructions: null,
                 },
               }
             : before,

@@ -932,7 +932,7 @@ const WorktreeLaunchStrategy = Schema.Struct({
   branch: Schema.optional(GitRefName),
   startFromOrigin: Schema.optional(Schema.Boolean),
   repositories: Schema.optional(
-    Schema.Array(Schema.Struct({ path: TrimmedNonEmptyString }))
+    Schema.Array(Schema.Struct({ path: NonBlankString }))
       .check(Schema.isMaxLength(PROJECT_TRACKED_FOLDERS_MAX))
       .annotate({
         description: "Tracked Git folders to give a worktree. Default: all, or none above 8.",
@@ -1403,14 +1403,6 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
 export type OrchestrationV2PendingBackgroundTask = typeof OrchestrationV2PendingBackgroundTask.Type;
 
 export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
-  acpInstructions: Schema.optional(
-    Schema.NullOr(
-      Schema.Struct({
-        nativeSessionId: TrimmedNonEmptyString,
-        digest: TrimmedNonEmptyString,
-      }),
-    ),
-  ),
   cursorStoreCwd: Schema.optional(TrimmedNonEmptyString),
   modelSelection: Schema.optional(ModelSelection),
   title: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -1422,6 +1414,16 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   ),
   /** MCP app notes already in the Claude session's history: note key to a digest of its text. */
   claudeDeliveredAppContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /** Digests of the T3 instructions already in this native conversation's history; null once lost. */
+  deliveredInstructions: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        nativeThreadId: TrimmedNonEmptyString,
+        instructions: Schema.optional(Schema.String),
+        runtimeInstructions: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
 });
 export type OrchestrationV2ProviderThreadNativeMetadata =
   typeof OrchestrationV2ProviderThreadNativeMetadata.Type;

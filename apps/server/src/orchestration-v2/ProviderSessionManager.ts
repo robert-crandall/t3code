@@ -3471,7 +3471,7 @@ export const layerWithOptions = (
         detachedThreadId?: ThreadId,
       ) {
         const threadId = offered.appThreadId;
-        if (threadId === null || offered.nativeMetadata?.acpInstructions !== null) return;
+        if (threadId === null || offered.nativeMetadata?.deliveredInstructions !== null) return;
         // Idle updates outlive run subscribers; invalidate only the receipt, not newer thread state.
         yield* Effect.gen(function* () {
           if (entry.instructionInvalidations.get(offered.id) !== offered) return true;
@@ -3494,7 +3494,7 @@ export const layerWithOptions = (
             stored.providerSessionId !== entry.runtime.providerSessionId ||
             stored.lastRunOrdinal !== offered.lastRunOrdinal ||
             stored.nativeThreadRef?.nativeId !== offered.nativeThreadRef?.nativeId ||
-            stored.nativeMetadata?.acpInstructions == null
+            stored.nativeMetadata?.deliveredInstructions == null
           )
             return true;
           const events = yield* providerEventIngestor.normalize({
@@ -3506,7 +3506,7 @@ export const layerWithOptions = (
               driver: entry.runtime.driver,
               providerThread: {
                 ...stored,
-                nativeMetadata: { ...stored.nativeMetadata, acpInstructions: null },
+                nativeMetadata: { ...stored.nativeMetadata, deliveredInstructions: null },
               },
             },
           });
@@ -3924,14 +3924,14 @@ export const layerWithOptions = (
                   }
                   if (
                     event.type === "provider_thread.updated" &&
-                    event.providerThread.nativeMetadata?.acpInstructions !== undefined
+                    event.providerThread.nativeMetadata?.deliveredInstructions !== undefined
                   ) {
                     const recorded = yield* Effect.gen(function* () {
                       const current = (yield* Ref.get(sessions)).get(
                         sessionKey(entry.runtime.providerSessionId),
                       );
                       if (current?.runtime !== entry.runtime) return false;
-                      if (event.providerThread.nativeMetadata?.acpInstructions === null) {
+                      if (event.providerThread.nativeMetadata?.deliveredInstructions === null) {
                         entry.instructionInvalidations.set(
                           event.providerThread.id,
                           event.providerThread,
@@ -3954,8 +3954,6 @@ export const layerWithOptions = (
                         ),
                       ),
                     );
-                    yield* publishToSubscribers(entry.eventSubscribers, event);
-                    return;
                   }
                   // Requests and recovered background commands can arrive before a run subscribes.
                   const threadId = sessionScopedArtifactThreadId(event);

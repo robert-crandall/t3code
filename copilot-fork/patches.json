@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "5700cf58a1f4afc22164b6c88ca42622affdd786",
+  "lastUpstreamMainSha": "8ea079a76cad464d6fade1b67b9f1f01aeb9d00e",
   "patches": [
     {
       "pr": 36617,
@@ -68,7 +68,7 @@
       "title": "fix(acp): retain delivered instructions when reopening a conversation",
       "status": "integrated",
       "reviewedHeadSha": "8780330727bf25132d6aeec3d4ae8d650616947b",
-      "notes": "Persists SHA-256 instruction delivery digest in providerThread.nativeMetadata.acpInstructions across session reopen/restart and invalidates on compaction or rollback. Closed unmerged upstream on 2026-12-24 (stale; not fixed on main); retained in fork."
+      "notes": "Persists SHA-256 instruction delivery digest in providerThread.nativeMetadata.acpInstructions across session reopen/restart and invalidates on compaction or rollback. Closed unmerged upstream on 2026-12-24 (stale; not fixed on main); retained in fork. 2027-01-01: delivery tracking superseded by upstream #64752 (providerThread.nativeMetadata.deliveredInstructions). The fork keeps only its persisted invalidation (deliveredInstructions: null after compaction, rollback or lost delivery), its session epoch guard and their tests."
     },
     {
       "pr": 30261,
@@ -2931,6 +2931,62 @@
       "files": ["apps/server/src/orchestration-v2/RestartContinuation.test.ts"],
       "choice": "Took upstream's startup cleanup of provider work left by deleted threads and gave the fork-kept restart test's store stand-ins that method. No assertion changed.",
       "reason": "Startup recovery now calls endDeletedThreadProviderWork, which these tests do not exercise."
+    },
+    {
+      "date": "2027-01-01",
+      "commitOrPr": "pingdotgg/t3code#64752",
+      "files": [
+        "packages/provider-acp/src/server/adapter.ts",
+        "packages/provider-core/src/server/orchestrationInstructions.ts",
+        "packages/contracts/src/orchestrationV2.ts",
+        "apps/server/src/orchestration-v2/ProviderSessionManager.ts",
+        "apps/server/src/orchestration-v2/ProviderSessionManager.test.ts",
+        "apps/server/src/orchestration-v2/Adapters/AcpAdapter.fork.test.ts"
+      ],
+      "choice": "Replaced the fork's acpInstructions digest with upstream's deliveredInstructions. Kept the fork's session epoch guard, command hints and persisted invalidation, which now writes deliveredInstructions: null.",
+      "reason": "Two delivery records would disagree. Fork tests cover races upstream does not: release before the event pump, failed writes, and a late completion restoring an old record. Sessions with only the old record get the instructions once more."
+    },
+    {
+      "date": "2027-01-01",
+      "commitOrPr": "upstream batch A cloud link changes",
+      "files": [
+        "apps/web/src/cloud/useCloudLinkController.ts",
+        "apps/web/src/cloud/useCloudLinkController.browser.test.tsx"
+      ],
+      "choice": "Took upstream's reconcileCloudLink with the fork's useCloudAuth and plain getToken().",
+      "reason": "The fork signs in through self-hosted GitHub OAuth, not Clerk."
+    },
+    {
+      "date": "2027-01-01",
+      "commitOrPr": "upstream batch A mobile sign-in changes",
+      "files": [
+        "apps/mobile/src/Stack.tsx",
+        "apps/mobile/src/features/settings/access/AccessSettings.tsx"
+      ],
+      "choice": "Added upstream's new settings screens and opened the fork's SettingsAuth screen where upstream opens the Clerk account sheet.",
+      "reason": "The fork removed the Clerk sheet."
+    },
+    {
+      "date": "2027-01-01",
+      "commitOrPr": "pingdotgg/t3code#64395",
+      "files": [
+        "apps/server/src/orchestration-v2/RestartContinuation.test.ts",
+        "apps/server/src/orchestration-v2/ProviderTurnControlService.test.ts"
+      ],
+      "choice": "Gave the tests an in-memory database and the two new store methods. No assertion changed.",
+      "reason": "Startup recovery now reads workflow steps from SQL."
+    },
+    {
+      "date": "2027-01-01",
+      "commitOrPr": "upstream batch A text merges",
+      "files": [
+        "apps/mobile/src/i18n/translations/fr.json",
+        "apps/web/src/i18n/translations/*.json",
+        "docs/user/providers-acp.md",
+        "pnpm-lock.yaml"
+      ],
+      "choice": "Merged translations by key, repaired the ACP docs page while keeping its Copilot facts, and regenerated the lockfile from the fork's side.",
+      "reason": "Starting from upstream's lockfile would have downgraded 13 packages."
     }
   ]
 }
