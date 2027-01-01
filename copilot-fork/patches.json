@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "8ea079a76cad464d6fade1b67b9f1f01aeb9d00e",
+  "lastUpstreamMainSha": "3dc645f186a32fff8e2634049da033b2b79ea464",
   "patches": [
     {
       "pr": 36617,
@@ -2987,6 +2987,35 @@
       ],
       "choice": "Merged translations by key, repaired the ACP docs page while keeping its Copilot facts, and regenerated the lockfile from the fork's side.",
       "reason": "Starting from upstream's lockfile would have downgraded 13 packages."
+    },
+    {
+      "date": "2027-01-01",
+      "commitOrPr": "pingdotgg/t3code#64534",
+      "files": [
+        "packages/provider-copilot/src/client.ts",
+        "packages/client-runtime/src/acpAgents.test.ts",
+        "docs/user/providers-copilot.md"
+      ],
+      "choice": "Took upstream's native GitHub Copilot provider, off by default, and kept the ACP Registry Copilot agent in Add provider. Upstream hides it there.",
+      "reason": "The fork's ACP Copilot runtime stays supported, and its threads cannot move to the native provider."
+    },
+    {
+      "date": "2027-01-01",
+      "commitOrPr": "upstream batch B session release",
+      "files": ["apps/server/src/orchestration-v2/ProviderSessionManager.ts"],
+      "choice": "Kept the fork's release ownership inputs and added upstream's retireProcess step first.",
+      "reason": "The two are independent; a session opened during the release must get a new process."
+    },
+    {
+      "date": "2027-01-01",
+      "commitOrPr": "upstream batch B packages and schedule test",
+      "files": [
+        "pnpm-workspace.yaml",
+        "pnpm-lock.yaml",
+        "apps/server/src/scheduledTasks/Schedule.test.ts"
+      ],
+      "choice": "Added the Copilot SDK overrides without upstream's Clerk entries, kept both sides' schedule imports, and regenerated the lockfile from the fork's side.",
+      "reason": "The fork does not ship Clerk. All 24 added package versions are more than 7 days old and none was downgraded."
     }
   ]
 }
