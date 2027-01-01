@@ -1417,8 +1417,8 @@
       "url": "https://github.com/pingdotgg/t3code/pull/64143",
       "title": "fix(server): an Antigravity wake after a usage limit no longer kills its subagents and hangs",
       "status": "skipped",
-      "reviewedHeadSha": "d4390fd087cc8784b6a0bcb957ebfbfa57972651",
-      "skipReason": "Antigravity only."
+      "reviewedHeadSha": "cbadfe40a4b6ce8505695a8e11a52956bd3858fa",
+      "skipReason": "Re-reviewed cbadfe40a4: fixes an Antigravity wake. It rewrites wake and restart code where the fork's Copilot runtime has its own handling."
     },
     {
       "pr": 65542,
@@ -1473,9 +1473,9 @@
       "pr": 66384,
       "url": "https://github.com/pingdotgg/t3code/pull/66384",
       "title": "fix(acp): release command output held by the unread notification stream",
-      "status": "integrated",
+      "status": "merged_upstream",
       "reviewedHeadSha": "8fb56bad83ead920ddf97652f2ed4553a66723cd",
-      "notes": "ACP sessions no longer keep up to 32 unread raw notifications (16Mi characters) that nothing in the server reads. Taken before 7 days: small, tested, and Copilot runs through this runtime. The upstream pipeline could not show the retention in its own heap capture; the author measured it in memory.",
+      "notes": "ACP sessions no longer keep up to 32 unread raw notifications (16Mi characters) that nothing in the server reads. Taken before 7 days: small, tested, and Copilot runs through this runtime. The upstream pipeline could not show the retention in its own heap capture; the author measured it in memory. Merged upstream 2026-12-30 as 5c3207c9de9 with the same runtime code; only tests differ. That commit itself is not in integration yet.",
       "forkCommits": ["bfe32160ad4"]
     },
     {
@@ -1491,8 +1491,8 @@
       "url": "https://github.com/pingdotgg/t3code/pull/66315",
       "title": "fix(copilot): start chats and generate titles on older CLIs",
       "status": "skipped",
-      "reviewedHeadSha": "cb1c083c5d12e994fe9b97aedb84d9b4894a2592",
-      "skipReason": "Changes packages/provider-copilot (native provider, upstream #64534, merged 2026-12-24), which integration does not have yet. Revisit once it does."
+      "reviewedHeadSha": "c7e6241b5d0b64182e009e9d18086a10b4dac8f5",
+      "skipReason": "Native Copilot provider only, which is off by default here; fork Copilot runs through the ACP Registry. Leave it to the upstream merge. Only helps CLIs older than the ones on the fork's hosts."
     },
     {
       "pr": 66685,
@@ -1500,7 +1500,7 @@
       "title": "fix(copilot): your own models show their reasoning levels",
       "status": "skipped",
       "reviewedHeadSha": "c4aa1e607f8f7cd78086472554872bff0e0f273b",
-      "skipReason": "Changes packages/provider-copilot, which integration does not have yet. Upstream #66716 already fixed the same issue; this PR conflicts with main."
+      "skipReason": "Native Copilot provider only, which is off by default here; fork Copilot runs through the ACP Registry. Leave it to the upstream merge. Conflicts upstream, and only affects models from providers.json."
     },
     {
       "pr": 67162,
@@ -1508,7 +1508,7 @@
       "title": "fix(copilot): Copilot Free accounts no longer show as Pro",
       "status": "skipped",
       "reviewedHeadSha": "b4d0cf17351cc7533411d02e5e95fa15d882333f",
-      "skipReason": "Changes packages/provider-copilot, which integration does not have yet. Only corrects the Copilot Free plan label."
+      "skipReason": "Native Copilot provider only, which is off by default here; fork Copilot runs through the ACP Registry. Leave it to the upstream merge. Only corrects the Copilot Free plan label."
     },
     {
       "pr": 67873,
@@ -1523,8 +1523,8 @@
       "url": "https://github.com/pingdotgg/t3code/pull/65717",
       "title": "fix(server): show an ACP agent's fallback model while the turn is running",
       "status": "skipped",
-      "reviewedHeadSha": "511d7480bb0a96db5488cfa30956cd7f6e8aa30b",
-      "skipReason": "The model is already corrected when the turn ends; this only makes it show sooner. Two review findings are open, one about threads on an unadvertised model such as auto."
+      "reviewedHeadSha": "1d626cc494f821acf9f36d543c6676abe84e8367",
+      "skipReason": "Re-reviewed 1d626cc494: the model is already corrected when the turn ends. The finding about threads on an unadvertised model such as auto is still open, and it conflicts with the fork adapter."
     },
     {
       "pr": 67785,
@@ -1563,8 +1563,8 @@
       "url": "https://github.com/pingdotgg/t3code/pull/68519",
       "title": "fix(server): Linux background service terminals and agent shells inherit graphical display env",
       "status": "skipped",
-      "reviewedHeadSha": "31e6c73c0d03d861f9a9639569b5c407494fced1",
-      "skipReason": "Passes desktop display variables to agent shells on Linux. No Copilot need, touches every provider, does not apply to integration, and was opened today with checks still pending."
+      "reviewedHeadSha": "bd86f68992cc9b40fc03df1e77ba250cd778d7e2",
+      "skipReason": "Re-reviewed bd86f68992: still passes desktop display variables to agent shells on Linux, touches every provider and conflicts upstream. No Copilot need."
     },
     {
       "pr": 68471,
@@ -1589,9 +1589,139 @@
       "status": "skipped",
       "reviewedHeadSha": "e714e291fb36456b08d6f8a8899b3e3b3be43f1e",
       "skipReason": "fx provider only."
+    },
+    {
+      "pr": 69690,
+      "url": "https://github.com/pingdotgg/t3code/pull/69690",
+      "title": "fix(provider-copilot): enable the cross-session store in Copilot sessions",
+      "status": "skipped",
+      "skipReason": "Native Copilot provider only, which is off by default here; fork Copilot runs through the ACP Registry. Leave it to the upstream merge. ACP Copilot already has the cross-session store.",
+      "reviewedHeadSha": "d34fad9316ba1ebe8e49e831e55f4fe10dd492dc"
+    },
+    {
+      "pr": 68611,
+      "url": "https://github.com/pingdotgg/t3code/pull/68611",
+      "title": "fix(copilot): request deferred T3 MCP tool exposure",
+      "status": "skipped",
+      "skipReason": "Native Copilot provider only, which is off by default here; fork Copilot runs through the ACP Registry. Leave it to the upstream merge. One finding is open about model switches during background work.",
+      "reviewedHeadSha": "a74e5bfd476f995366070274d3e107325fcd004f"
+    },
+    {
+      "pr": 69708,
+      "url": "https://github.com/pingdotgg/t3code/pull/69708",
+      "title": "fix(copilot): VS Code's copilot-shim on PATH reports a missing Copilot CLI",
+      "status": "skipped",
+      "skipReason": "Native Copilot provider only, which is off by default here; fork Copilot runs through the ACP Registry. Leave it to the upstream merge. Only improves the error when VS Code's shim is on PATH without the CLI.",
+      "reviewedHeadSha": "818d8f7faae94178bdda732208d16a81ab3f60b8"
+    },
+    {
+      "pr": 68887,
+      "url": "https://github.com/pingdotgg/t3code/pull/68887",
+      "title": "fix(copilot): turns no longer hang at \"Starting GitHub Copilot\"",
+      "status": "skipped",
+      "skipReason": "Native Copilot provider only, which is off by default here; fork Copilot runs through the ACP Registry. Leave it to the upstream merge. Large change to session opening, 2 days old, with one finding open.",
+      "reviewedHeadSha": "dcd407b64a77cc5cf91404dcfe59828770a370e1"
+    },
+    {
+      "pr": 70285,
+      "url": "https://github.com/pingdotgg/t3code/pull/70285",
+      "title": "fix(mobile): messages steered during worktree setup join the first prompt",
+      "status": "skipped",
+      "skipReason": "Not about Copilot or ACP. Steering during worktree setup; leave it to the upstream merge.",
+      "reviewedHeadSha": "94599c780a1ef127ca0aa7b96ed490a3306b7ec9"
+    },
+    {
+      "pr": 69385,
+      "url": "https://github.com/pingdotgg/t3code/pull/69385",
+      "title": "feat(server): list only OmniRoute models for routed instances",
+      "status": "skipped",
+      "skipReason": "OmniRoute model filter, a feature. Conflicts upstream.",
+      "reviewedHeadSha": "1ff6164d615b96cd3d58398e53ac12e07b6060c0"
+    },
+    {
+      "pr": 68977,
+      "url": "https://github.com/pingdotgg/t3code/pull/68977",
+      "title": "fix(server): mount linked Git dirs in ACP sandboxes",
+      "status": "skipped",
+      "skipReason": "Grants extra directories only to agents that advertise additionalDirectories, for Antigravity's sandbox. Copilot does not run in that sandbox.",
+      "reviewedHeadSha": "e462478aa9b062995301e32537bf1642f414d88e"
+    },
+    {
+      "pr": 70686,
+      "url": "https://github.com/pingdotgg/t3code/pull/70686",
+      "title": "fix(acp): record before and after token counts on ACP compaction items",
+      "status": "skipped",
+      "skipReason": "Token counts on the compaction card, cosmetic. Opened today, conflicts with the fork adapter, and three findings are open, one rated high.",
+      "reviewedHeadSha": "7e8277bad272fdc2840b477eabcbea365e037980"
+    },
+    {
+      "pr": 69254,
+      "url": "https://github.com/pingdotgg/t3code/pull/69254",
+      "title": "fix(server): a background command's answer is no longer lost after a transient storage error",
+      "status": "skipped",
+      "skipReason": "Retries wakes after a storage failure. Conflicts upstream, and several findings on Stop and provider changes are still open.",
+      "reviewedHeadSha": "55ea5fdd66296eb96f0a59446513157d29f9dcbc"
+    },
+    {
+      "pr": 69218,
+      "url": "https://github.com/pingdotgg/t3code/pull/69218",
+      "title": "fix(antigravity): declining one action no longer ends the whole turn",
+      "status": "skipped",
+      "skipReason": "Antigravity only.",
+      "reviewedHeadSha": "67ff0e12f0d85e942bcf317c3416195055490ced"
+    },
+    {
+      "pr": 68929,
+      "url": "https://github.com/pingdotgg/t3code/pull/68929",
+      "title": "fix(antigravity): keep threads holding active background commands whose task log grows",
+      "status": "skipped",
+      "skipReason": "Antigravity only.",
+      "reviewedHeadSha": "8ac44d5bfa7e79c8e32f3e2fb55ffd08677547e4"
+    },
+    {
+      "pr": 69760,
+      "url": "https://github.com/pingdotgg/t3code/pull/69760",
+      "title": "fix(server): normalize Antigravity Windows slash-prefixed drive paths",
+      "status": "skipped",
+      "skipReason": "Antigravity on Windows only.",
+      "reviewedHeadSha": "829a5c797c6d5940c52ae18956e7a376b4f0244f"
+    },
+    {
+      "pr": 70546,
+      "url": "https://github.com/pingdotgg/t3code/pull/70546",
+      "title": "fix(provider-acp): reject ambiguous Windows paths in clientPolicy",
+      "status": "skipped",
+      "skipReason": "Windows paths only. Opened today, with a finding open about rejected UNC paths.",
+      "reviewedHeadSha": "be47ff598f575bd95ded2c0b926f29c8ea389d7d"
+    },
+    {
+      "pr": 68854,
+      "url": "https://github.com/pingdotgg/t3code/pull/68854",
+      "title": "perf(provider-acp): checkpoint cumulative tool output as it grows",
+      "status": "skipped",
+      "skipReason": "Writes far fewer rows while a command streams output, which would help Copilot. But it adds about 280 lines to an adapter the fork has changed heavily and conflicts with it, and an abrupt exit can lose recent output. Take it from upstream if it merges.",
+      "reviewedHeadSha": "27157ed48a2599618890bc29435e7ee14f5792a2"
+    },
+    {
+      "pr": 69008,
+      "url": "https://github.com/pingdotgg/t3code/pull/69008",
+      "title": "fix(acp): show edits before approval when the diff arrives separately",
+      "status": "integrated",
+      "notes": "In Supervised threads, an edit whose diff arrives in its own update is stored before the approval opens, so the user can read it first. Taken before 7 days: 17 adapter lines, tested, all findings resolved, and it only adds what the user sees before approving.",
+      "forkCommits": ["3f9002f5513"],
+      "reviewedHeadSha": "351b627073bbeb72f8ef5dd21aa15991769694fe"
+    },
+    {
+      "pr": 69084,
+      "url": "https://github.com/pingdotgg/t3code/pull/69084",
+      "title": "fix(acp-registry): keep viewed sessions warm for eight idle minutes",
+      "status": "integrated",
+      "notes": "An open ACP thread keeps its agent process for 8 idle minutes instead of 2, like Codex and Claude. Threads nobody is viewing still close after 2. Taken before 7 days: 2 lines on existing code, and a maintainer measured follow-ups at 0.4 s instead of 4.7 s. Costs the memory of one agent process per viewed thread.",
+      "forkCommits": ["fe38d422051"],
+      "reviewedHeadSha": "ee5c92a1d9979ebea30f25660506e703bcbbe9ee"
     }
   ],
-  "lastAuditedAt": "2026-12-29T11:15:00Z",
+  "lastAuditedAt": "2027-01-01T11:04:23Z",
   "decisions": [
     {
       "date": "2026-12-22",
@@ -3016,6 +3146,13 @@
       ],
       "choice": "Added the Copilot SDK overrides without upstream's Clerk entries, kept both sides' schedule imports, and regenerated the lockfile from the fork's side.",
       "reason": "The fork does not ship Clerk. All 24 added package versions are more than 7 days old and none was downgraded."
+    },
+    {
+      "date": "2027-01-01",
+      "commitOrPr": "pingdotgg/t3code#66315, #66685, #67162, #68611, #68887, #69690, #69708",
+      "files": ["copilot-fork/patches.json"],
+      "choice": "Do not pick open PRs that only change the native Copilot provider. Take them with the upstream merge.",
+      "reason": "The native provider is off by default here and the fork's Copilot threads stay on ACP, so early picks add merge conflicts without a benefit."
     }
   ]
 }
