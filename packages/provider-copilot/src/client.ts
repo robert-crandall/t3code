@@ -7,15 +7,13 @@ export const copilotClient = defineProviderClient({
   driverKind: ProviderDriverKind.make("githubCopilot"),
   label: "GitHub Copilot",
   settingsSchema: CopilotSettings,
-  environmentFields: [
-    {
-      name: "COPILOT_GITHUB_TOKEN",
-      label: "GitHub token",
-      description: "Optional. Overrides the Copilot CLI sign-in for this provider.",
-      placeholder: "Paste token",
-      sensitive: true,
-    },
-  ],
+  signInKey: {
+    name: "COPILOT_GITHUB_TOKEN",
+    label: "GitHub token",
+    placeholder: "Paste token",
+    action: "Use GitHub token",
+    choice: "Sign in, or use a GitHub token.",
+  },
   icon: {
     viewBox: "0 0 24 24",
     fill: { light: "#0F0F0F", dark: "#F5F5F5" },

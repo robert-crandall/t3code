@@ -481,6 +481,15 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
                     pathOrDescriptor: target,
                   }),
                 ),
+              readLink: (target: string) =>
+                Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "FileSystem",
+                    method: "readLink",
+                    pathOrDescriptor: target,
+                  }),
+                ),
               makeDirectory: () => Effect.void,
               writeFileString: (target: string) =>
                 Effect.sync(() => pendingSetupMarkers.add(target)),

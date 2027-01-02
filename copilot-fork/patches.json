@@ -4,7 +4,7 @@
   "forkRepo": "robert-crandall/t3code",
   "integrationBranch": "main",
   "upstreamBaseBranch": "main",
-  "lastUpstreamMainSha": "3dc645f186a32fff8e2634049da033b2b79ea464",
+  "lastUpstreamMainSha": "3060b7258021359193a01c162942c49f641a4a9d",
   "patches": [
     {
       "pr": 36617,
@@ -1368,9 +1368,9 @@
       "pr": 65574,
       "url": "https://github.com/pingdotgg/t3code/pull/65574",
       "title": "fix(acp): restore replayed prompts with attachments",
-      "status": "skipped",
+      "status": "merged_upstream",
       "reviewedHeadSha": "62b4c2c3ac0a533f6ffba4d35e56c18def31f140",
-      "skipReason": "Merged upstream 2026-12-26 (48bc56b2353), not yet in integration; it arrives with the aged upstream merge. Only affects text shown when an imported session replays a prompt with an attachment, and one review finding is open, so not picked early."
+      "notes": "Included through the upstream merge up to 3060b725802."
     },
     {
       "pr": 65023,
@@ -1392,9 +1392,9 @@
       "pr": 64911,
       "url": "https://github.com/pingdotgg/t3code/pull/64911",
       "title": "fix(acp): cancelled tools no longer wake a thread after a steering restart",
-      "status": "skipped",
+      "status": "merged_upstream",
       "reviewedHeadSha": "608af29a00909898569c43d1a33151666a5dc9d9",
-      "skipReason": "Steering restart path, which is off for Copilot in the fork."
+      "notes": "Included through the upstream merge up to 3060b725802."
     },
     {
       "pr": 63898,
@@ -3153,6 +3153,69 @@
       "files": ["copilot-fork/patches.json"],
       "choice": "Do not pick open PRs that only change the native Copilot provider. Take them with the upstream merge.",
       "reason": "The native provider is off by default here and the fork's Copilot threads stay on ACP, so early picks add merge conflicts without a benefit."
+    },
+    {
+      "date": "2027-01-02",
+      "commitOrPr": "upstream 3dc645f1..3060b725 sign-in",
+      "files": [
+        "apps/web/src/cloud/managedAuth.tsx",
+        "apps/web/src/components/cloud/ConnectOnboardingDialog.tsx",
+        "apps/web/src/main.tsx"
+      ],
+      "choice": "Kept the self-hosted GitHub sign-in and left out upstream code that only serves Clerk, including #64858.",
+      "reason": "The fork does not ship Clerk."
+    },
+    {
+      "date": "2027-01-02",
+      "commitOrPr": "upstream 3dc645f1..3060b725 rollback",
+      "files": [
+        "packages/provider-acp/src/server/adapter.ts",
+        "apps/server/src/orchestration-v2/Adapters/AcpAdapter.fork.test.ts"
+      ],
+      "choice": "Took upstream's rollback, which opens the replacement session on the next turn, and kept the fork's subagent retirement. Two fork rollback tests now start that turn.",
+      "reason": "The user sees a faster rollback and the fork still leaves no stale subagents."
+    },
+    {
+      "date": "2027-01-02",
+      "commitOrPr": "upstream 3dc645f1..3060b725 server sessions",
+      "files": [
+        "apps/server/src/orchestration-v2/EffectWorker.ts",
+        "apps/server/src/orchestration-v2/ProviderSessionManager.ts"
+      ],
+      "choice": "Combined both sides.",
+      "reason": "The changes are independent."
+    },
+    {
+      "date": "2027-01-02",
+      "commitOrPr": "upstream 3dc645f1..3060b725 notifications",
+      "files": ["apps/web/src/components/ThreadNotificationCoordinator.tsx"],
+      "choice": "Kept the fork's coordinator with upstream's compatible changes.",
+      "reason": "It carries the background thread behavior."
+    },
+    {
+      "date": "2027-01-02",
+      "commitOrPr": "upstream 3dc645f1..3060b725 packages",
+      "files": ["pnpm-workspace.yaml", "pnpm-lock.yaml"],
+      "choice": "Regenerated the lockfile from the fork's side with the 7 day minimum age and no new exclusions.",
+      "reason": "All 25 added package versions are more than 7 days old and none was downgraded."
+    },
+    {
+      "date": "2027-01-02",
+      "commitOrPr": "pingdotgg/t3code#62975",
+      "files": ["infra/relay/src/http/Api.test.ts"],
+      "choice": "Took the relay DNS recovery and covered it with a unit test instead of the upstream story.",
+      "reason": "It works with the self-hosted relay, and the fork does not carry that story."
+    },
+    {
+      "date": "2027-01-02",
+      "commitOrPr": "upstream 3dc645f1..3060b725 tests",
+      "files": [
+        "apps/server/src/orchestration-v2/Adapters/AcpAdapter.test.ts",
+        "apps/server/src/orchestration-v2/ProviderTurnStartService.test.ts",
+        "apps/web/src/components/ChatView.browser.test.tsx"
+      ],
+      "choice": "Adapted three tests: tools left open by a finished child end as interrupted, the file system mock covers the new worktree check, and the project switch test lists same-title projects separately.",
+      "reason": "The fork ends those tools on purpose and groups same-title projects that have no repository."
     }
   ]
 }

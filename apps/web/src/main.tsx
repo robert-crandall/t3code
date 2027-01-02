@@ -10,6 +10,7 @@ import { ManagedRelayAuthProvider } from "./cloud/managedAuth";
 import { hasCloudPublicConfig } from "./cloud/publicConfig";
 import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
+import { preloadConnectOnboardingDialog } from "./components/cloud/ConnectOnboardingDialogHost";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
 
@@ -20,8 +21,10 @@ const router = startAppServices();
 
 const app = <AppRoot router={router} />;
 
-export const startup = router
-  .load()
+export const startup = Promise.all([
+  router.load(),
+  hasCloudPublicConfig() ? preloadConnectOnboardingDialog().catch(() => undefined) : null,
+])
   // Chained so settings have usually hydrated; English resolves without a chunk load.
   .then(whenLocaleReady)
   .then(() => {

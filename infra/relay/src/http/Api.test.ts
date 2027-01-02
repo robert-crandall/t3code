@@ -775,6 +775,7 @@ describe("relay managed tunnel recovery", () => {
       readonly tunnelId: string;
       readonly environmentPublicKey: string;
     } | null = null;
+    const reuseReadyTunnel: Array<boolean | undefined> = [];
     const runtime = {
       providerKind: "cloudflare_tunnel" as const,
       connectorToken: "replacement-token",
@@ -788,6 +789,7 @@ describe("relay managed tunnel recovery", () => {
           environmentId: "environment-1",
           environmentPublicKey: "public-key",
           origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+          dnsMissing: false,
         }),
       ).toEqual({
         endpoint: linkedEnvironmentRecord.endpoint,
@@ -800,15 +802,24 @@ describe("relay managed tunnel recovery", () => {
         environmentPublicKey: "public-key",
         origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
       });
+      yield* recoverEnvironmentTunnelRecord({
+        userId: "user-1",
+        environmentId: "environment-1",
+        environmentPublicKey: "public-key",
+        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+        dnsMissing: true,
+      });
+      // A lost DNS record needs a full provision; the stored record cannot be reused.
+      expect(reuseReadyTunnel).toEqual([true, false]);
     }).pipe(
       Effect.provide(
         Layer.merge(
           layerRelayUnlinkTest({
             getForUser: () => Effect.succeed(linkedEnvironmentRecord),
-            provision: () =>
-              Effect.succeed({
-                endpoint: linkedEnvironmentRecord.endpoint,
-                runtime,
+            provision: (input) =>
+              Effect.sync(() => {
+                reuseReadyTunnel.push(input.reuseReadyTunnel);
+                return { endpoint: linkedEnvironmentRecord.endpoint, runtime };
               }),
           }),
           Layer.mock(ManagedEndpointAllocations.ManagedEndpointAllocations)({
@@ -833,6 +844,7 @@ describe("relay managed tunnel recovery", () => {
           environmentId: "environment-1",
           environmentPublicKey: "different-public-key",
           origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+          dnsMissing: false,
         }),
       );
       expect(error).toMatchObject({ _tag: "Unauthorized" });

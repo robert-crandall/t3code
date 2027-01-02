@@ -1710,6 +1710,7 @@ describe("AcpAdapter", () => {
       const availableCommandUpdates: Array<ReadonlyArray<EffectAcpSchema.AvailableCommand>> = [];
       let registeredExtensionOrdinal = 0;
       let runtimeOrdinalSeen = 0;
+      const warmUpFailed = yield* Deferred.make<void>();
       const runtimeInputs: AcpAdapterRuntimeInput[] = [];
       const makeRuntime = makeMockRuntime({
         childProcessSpawner,
@@ -1725,11 +1726,15 @@ describe("AcpAdapter", () => {
             ...(runtimeOrdinal === 2
               ? {
                   start: () =>
-                    Effect.fail(
-                      new EffectAcpErrors.AcpTransportError({
-                        detail: "Forced first rollback replacement failure",
-                        cause: "test",
-                      }),
+                    Deferred.succeed(warmUpFailed, undefined).pipe(
+                      Effect.andThen(
+                        Effect.fail(
+                          new EffectAcpErrors.AcpTransportError({
+                            detail: "Forced first rollback replacement failure",
+                            cause: "test",
+                          }),
+                        ),
+                      ),
                     ),
                 }
               : runtimeOrdinal === 3
@@ -1818,7 +1823,7 @@ describe("AcpAdapter", () => {
           cause: "test",
         }),
       );
-      yield* runtime.rollbackThread({
+      const rolledBack = yield* runtime.rollbackThread({
         providerThread,
         providerThreadTurns: [],
         target: {
@@ -1827,6 +1832,21 @@ describe("AcpAdapter", () => {
           appRunOrdinal: 0,
         },
       });
+      assert.isNull(rolledBack.providerThread.nativeThreadRef);
+
+      // The warm-up after the rollback fails, so the next turn starts another replacement.
+      yield* TestClock.adjust("150 millis");
+      yield* Deferred.await(warmUpFailed);
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread: rolledBack.providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+        }),
+      );
+      while ((yield* Queue.take(events)).type !== "turn.terminal") {}
 
       assert.equal(runtimeOrdinalSeen, 3);
       assert.deepEqual(
@@ -2006,12 +2026,11 @@ describe("AcpAdapter", () => {
           }
         }
 
-        const rollbackFiber = yield* runtime
+        const targetThreadId = ThreadId.make("thread-acp-rollback-elicitation-deadlock-target");
+        // The rolled back thread gets its session on the next turn, which replaces the scope.
+        const turnFiber = yield* runtime
           .rollbackThread({
-            providerThread: {
-              ...providerThread,
-              appThreadId: ThreadId.make("thread-acp-rollback-elicitation-deadlock-target"),
-            },
+            providerThread: { ...providerThread, appThreadId: targetThreadId },
             providerThreadTurns: [],
             target: {
               type: "thread_start",
@@ -2019,11 +2038,25 @@ describe("AcpAdapter", () => {
               appRunOrdinal: 0,
             },
           })
-          .pipe(Effect.forkScoped);
+          .pipe(
+            Effect.flatMap((rolledBack) =>
+              Effect.flatMap(DateTime.now, (now) =>
+                runtime.startTurn(
+                  makeTurnInput({
+                    threadId: targetThreadId,
+                    providerThread: rolledBack.providerThread,
+                    instanceId,
+                    runtimePolicy,
+                    now,
+                  }),
+                ),
+              ),
+            ),
+            Effect.forkScoped,
+          );
         yield* Deferred.await(ackTimerStarted);
         yield* TestClock.adjust("2 seconds");
-        const rolledBack = yield* Fiber.join(rollbackFiber);
-        assert.isString(rolledBack.providerThread.nativeThreadRef?.nativeId);
+        yield* Fiber.join(turnFiber);
         assert.equal(runtimeCount, 2);
         yield* Fiber.await(elicitationFiber);
       }).pipe(Effect.provide(layerTest)),
